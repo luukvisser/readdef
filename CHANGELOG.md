@@ -1,0 +1,54 @@
+# Changelog
+
+## 0.1.0 (unreleased)
+
+### Added
+
+- `readdef NAME`: whole functions, methods, classes, types, constants and variables with line numbers, in Python,
+  JavaScript, TypeScript, TSX, Go, Rust, Java, Kotlin, C, C++ and bash; Markdown sections by heading.
+- `readdef FILE:LINE` and `FILE:A-B`: the definition around a line, or a range of lines.
+- `readdef -e PATTERN`: the functions around the hits.
+- `readdef --outline FILE...` (experimental): the definitions of each file with their line ranges, without their
+  bodies; in a Markdown file, the headings with their sections.
+- `readdef --call-lines NAME...` (experimental), and `calls` in the MCP tool: one `path:line:text` line per call of
+  NAME, not the code around each; a NAME with no call, and a `-e` pattern with no hit, get the near defined names a
+  name lookup suggests for it.
+- `readdef --agents`: the lines that tell an agent when to use it.
+- `readdef-mcp`, optional and registered nowhere by itself: an MCP server with one tool, `read`, that runs
+  readdef. `readdef-mcp --agents` prints the lines for an agent that has the tool.
+- `readdef-mcp` runs calls side by side: the server keeps reading requests while calls run, each call gets its own
+  worker or subprocess, and each reply is one whole line with its own request id, so a slow call never delays
+  another and a call's timeout, crash or output cap fails only that call. A cancel notification or a signal ends
+  the calls in flight; at the end of stdin they finish and answer first — nothing is left running.
+- `READDEF_STAY_ALIVE=1` on `readdef-mcp`: each call runs in a worker forked from the server, which keeps
+  readdef_core imported, its lazy regexes compiled and its lazy imports preloaded, instead of starting the
+  readdef command per call. Every server with it keeps its own warm parent.
+  The worker behaves as the command does — same limit, environment and cleanup — and is ended with its children
+  on a timeout; a crash ends only that call. Off by default; needs `os.fork` and no `READDEF_BIN`.
+- A warning when a printed definition holds code the grammar could not parse (not in C or C++), and a hint that a
+  name not found may be hidden by a syntax error in a file that holds it. The check rides along in searches of at
+  most 2 MB and otherwise runs once over the files whose blocks are printed.
+- In Python, that warning is not given for a node whose file the running Python compiles, or whose one logical
+  line compiles alone: valid newer syntax the bundled grammar cannot read yet, such as 3.13 type-parameter
+  defaults. An older running Python keeps the warning rather than hide a real error.
+- A `NAME` with `*` or `?` is a pattern over definition names, as in `'test_*'`.
+- `FILE A B` (two line numbers after an existing file) means `FILE:A-B`; a folder may come first (`src parse`); when
+  all arguments are existing files readdef does not parse, all are printed whole.
+- Quiet spellings, not in the usage text: `--grep`, `--around`, `--containing` for `-e`; `--list`, `--signatures`
+  for `--outline`; `--calls` for `--callers`; `--head N`, `--tail N`, `--last N`, `--from N` for `FILE:1-N`,
+  `FILE:-N`, `FILE:N-`. The word right after `-e`, or after an alias of it, is always the text searched for.
+- An option readdef does not know gets one line: the command without it when every argument left is a real name or
+  path, else the valid forms, not the whole usage.
+- At most one `tip: <command>` line after the answer, shell-quoted, when a better command exists: a misspelled
+  name, a name that is also a file (when it can be read whole), a file printed whole while other places were
+  given, `-e` with a bare defined name (the name over the files the blocks came from), a range cutting a
+  definition or equal to one (the command that prints it alone: by name, with its container where needed, or its
+  first line), a large code file printed whole that holds definitions, a quiet spelling used in a call that
+  exits 0.
+  `READDEF_HINTS=0` turns the tips off; no tip follows a bad-use line or a failed call, and none suggests a
+  command that fails: a tip carries only paths the suggested command can search, and only the `-e` command for
+  the text of a file's name may find no hit.
+- `READDEF_RANGES=0` (experimental, for tests) refuses a range: it is not printed, and one line gives the better
+  command, with exit code 2.
+- A read that runs out of memory gets one line `readdef: cannot read FILE: Cannot allocate memory` and exit code
+  2, never a traceback; the other files asked are still answered.

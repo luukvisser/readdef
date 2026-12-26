@@ -1,0 +1,87 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_call: # release.yml runs this and publishes the dist that the package job uploads
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  checks:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv run --locked ruff check
+      - run: uv run --locked ruff format --check
+      - run: uv run --locked ty check
+
+  test:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest]
+        python: ["3.11", "3.12", "3.13", "3.14"]
+        # No run on macOS or Windows has passed yet, so they report without blocking. Drop `experimental` once they pass.
+        include:
+          - { os: macos-latest, python: "3.11", experimental: true }
+          - { os: macos-latest, python: "3.14", experimental: true }
+          - { os: windows-latest, python: "3.11", experimental: true }
+          - { os: windows-latest, python: "3.14", experimental: true }
+    runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.experimental || false }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          python-version: ${{ matrix.python }}
+      - name: Install ripgrep and zsh (Linux)
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y ripgrep zsh
+      - name: Install ripgrep (macOS)
+        if: runner.os == 'macOS'
+        run: brew install ripgrep
+      - name: Install ripgrep (Windows)
+        if: runner.os == 'Windows'
+        run: choco install ripgrep -y
+      - run: uv run --locked pytest -n auto
+
+  package:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false # what a release publishes is not built from a cache
+      - run: uv build
+      - name: Install the wheel in a clean container, without and with rg
+        run: |
+          docker run --rm -v "$PWD/dist:/dist:ro" python:3.11-slim-trixie sh -euc '
+            pip install -q /dist/*.whl
+            printf "def plain():\n    pass\n" > /tmp/a.py
+            if out=$(readdef plain /tmp/a.py); then exit 1; fi
+            echo "$out" | grep -F "needs ripgrep"
+            apt-get update -qq && apt-get install -y -qq ripgrep >/dev/null
+            readdef plain /tmp/a.py
+            readdef-mcp --agents | grep -F "mcp__readdef__read"
+            call="{\"jsonrpc\":\"2.0\",\"id\":1,\"method\":\"tools/call\",\"params\":{\"name\":\"read\",\"arguments\":{\"names\":[\"plain\"]}}}"
+            (cd /tmp && echo "$call" | readdef-mcp) | grep -F "def plain():"
+          '
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: dist
+          path: dist/
+          if-no-files-found: error

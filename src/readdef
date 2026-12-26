@@ -1,0 +1,20 @@
+#!/usr/bin/env -S python3 -I
+"""readdef NAME... [PATH...]: print functions, classes, constants and variables, whole and with line numbers.
+
+This starts readdef_core.py, which holds the tool and its documentation and belongs beside this file or beside the
+file that a link to it leads to. As a module, Python keeps its bytecode, when the folder can be written.
+"""
+
+import os
+import sys
+
+# Last, so that no file beside this one stands for a module of Python's.
+sys.path.append(os.path.dirname(os.path.realpath(__file__)))
+try:
+    import readdef_core
+except ModuleNotFoundError as e:
+    if e.name != "readdef_core":
+        raise
+    print(f"readdef: readdef_core.py is missing beside {os.path.realpath(__file__)}; install both files")
+    sys.exit(2)
+readdef_core.cli()

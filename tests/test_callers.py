@@ -1,0 +1,591 @@
+"""readdef --callers NAME... [PATH...]: the function around each call of a name, matched by its last name."""
+
+import pytest
+from helpers import USAGE, answer, capped
+
+PYTHON = """\
+import os
+
+
+def target(a, b):
+    return a + b
+
+
+class Thing:
+    def method(self):
+        return 1
+
+
+def caller():
+    x = target(1, 2)
+    y = os.path.join("a", "b")
+    z = Thing().method()
+    w = target(
+        1,
+        2)
+    # target(9, 9) in a comment
+    s = "target(8, 8) in a string"
+    return x + y + z + w + s
+
+
+top = target(3, 4)
+"""
+
+CALLER = """\
+== a.py:13-22
+13:def caller():
+14:    x = target(1, 2)
+15:    y = os.path.join("a", "b")
+16:    z = Thing().method()
+17:    w = target(
+18:        1,
+19:        2)
+20:    # target(9, 9) in a comment
+21:    s = "target(8, 8) in a string"
+22:    return x + y + z + w + s
+"""
+
+
+def test_calls_of_a_name_print_the_function_around_each_and_a_call_in_no_function_as_a_line(tmp_path):
+    (tmp_path / "a.py").write_text(PYTHON)
+    # The multi-line call counts on its first line; the comment and the string are not calls.
+    assert answer("--callers", "target", "a.py", cwd=tmp_path) == (0, "a.py:25:top = target(3, 4)\n" + CALLER)
+
+
+def test_a_method_is_matched_by_its_last_name_and_a_nested_call_counts_too(tmp_path):
+    (tmp_path / "a.py").write_text(PYTHON)
+    # `Thing().method()` holds two calls, of Thing and of method, both on line 16; one line gives one hit.
+    assert answer("--callers", "method", "a.py", cwd=tmp_path) == (0, CALLER)
+    assert answer("--callers", "Thing", "a.py", cwd=tmp_path) == (0, CALLER)
+
+
+def test_a_name_without_a_call_gets_a_line_and_exit_1(tmp_path):
+    (tmp_path / "a.py").write_text(PYTHON)
+    assert answer("--callers", "nosuch", "a.py", cwd=tmp_path) == (1, "readdef: no call found: nosuch\n")
+    # Of two names, the one without a call is named; the exit code is 1.
+    assert answer("--callers", "target,nosuch", "a.py", cwd=tmp_path) == (
+        1,
+        "readdef: no call found: nosuch\na.py:25:top = target(3, 4)\n" + CALLER,
+    )
+
+
+def test_a_folder_is_searched_and_a_file_range_counts_only_its_lines(tmp_path):
+    (tmp_path / "a.py").write_text(PYTHON)
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "b.py").write_text("def other():\n    return target(5, 6)\n")
+    assert answer("--callers", "target", ".", cwd=tmp_path) == (
+        0,
+        "a.py:25:top = target(3, 4)\n"
+        + CALLER
+        + """\
+== sub/b.py:1-2
+1:def other():
+2:    return target(5, 6)
+""",
+    )
+    # Only the call in lines 17-19 is in the range; the one on line 14 is not.
+    assert answer("--callers", "target", "a.py:17-19", cwd=tmp_path) == (0, CALLER)
+
+
+def test_bad_use(tmp_path):
+    (tmp_path / "a.py").write_text(PYTHON)
+    assert answer("--callers", cwd=tmp_path) == (2, USAGE)
+    # A qualified name is refused: the match is by last name only.
+    assert answer("--callers", "Thing.method", "a.py", cwd=tmp_path) == (
+        2,
+        "readdef: --callers matches the last name only: give method, not Thing.method\n",
+    )
+    assert answer("--callers", "-e", "target", "a.py", cwd=tmp_path) == (2, USAGE)
+    # Right after -e, --callers is the pattern, as any other word; the plain name it holds gets a suggestion.
+    assert answer("-e", "--callers", "a.py", cwd=tmp_path) == (
+        1,
+        "readdef: no hit: --callers\nreaddef: not found: callers; near: caller a.py:13\n",
+    )
+
+
+LONG = """\
+def target():
+    pass
+
+
+def caller():
+    x = target()
+"""
+LONG += "".join(f"    y{n} = {n}\n" for n in range(40))
+LONG += """    z = target()
+    return x + z
+"""
+
+
+def test_a_long_function_is_printed_in_part(tmp_path):
+    (tmp_path / "a.py").write_text(LONG)
+    assert answer("--callers", "target", "a.py", cwd=tmp_path) == (
+        0,
+        """\
+== a.py:5-48 excerpt, whole: a.py:5-48
+5:def caller():
+6:    x = target()
+7:    y0 = 0
+8:    y1 = 1
+9:    y2 = 2
+10:    y3 = 3
+11:    y4 = 4
+12:    y5 = 5
+13:    y6 = 6
+14:    y7 = 7
+...
+44:    y37 = 37
+45:    y38 = 38
+46:    y39 = 39
+47:    z = target()
+48:    return x + z
+""",
+    )
+
+
+def test_the_size_limit_holds(tmp_path, monkeypatch):
+    (tmp_path / "a.py").write_text(LONG)
+    code, out = capped("--callers", "target", "a.py", cwd=tmp_path, cap=300, monkeypatch=monkeypatch)
+    assert code == 0
+    assert len(out) <= 300
+
+
+# One sample per language: a call of `target` in a function, and the word in a comment and a string outside any
+# function, which are not calls and so print nothing. The whole output is compared.
+SAMPLES = {
+    "a.js": (
+        """\
+// target(9) in a comment
+const s = "target(8) in a string";
+function target(a) { return a; }
+function caller() {
+  return target(1) + obj.target(2);
+}
+""",
+        """\
+== a.js:4-6
+4:function caller() {
+5:  return target(1) + obj.target(2);
+6:}
+""",
+    ),
+    "a.ts": (
+        """\
+// target(9) in a comment
+const s = "target(8) in a string";
+function target(a: number): number { return a; }
+function caller(): number {
+  const t = new Thing();
+  return target(1) + t.method();
+}
+class Thing { method(): number { return 1; } }
+""",
+        """\
+== a.ts:4-7
+4:function caller(): number {
+5:  const t = new Thing();
+6:  return target(1) + t.method();
+7:}
+""",
+    ),
+    "a.tsx": (
+        """\
+// target(9) in a comment
+const s = "target(8) in a string";
+function target(a: number): number { return a; }
+export function Widget() {
+  return <div>{target(1)}</div>;
+}
+""",
+        """\
+== a.tsx:4-6
+4:export function Widget() {
+5:  return <div>{target(1)}</div>;
+6:}
+""",
+    ),
+    "a.go": (
+        """\
+package p
+
+// target(9) in a comment
+const s = "target(8) in a string"
+func target(a int) int { return a }
+func caller() int {
+	return target(1) + t.target(2)
+}
+""",
+        """\
+== a.go:6-8
+6:func caller() int {
+7:	return target(1) + t.target(2)
+8:}
+""",
+    ),
+    "a.rs": (
+        """\
+// target(9) in a comment
+const S: &str = "target(8) in a string";
+fn target(a: i32) -> i32 { a }
+fn caller() -> i32 {
+    target(1) + t.target(2)
+}
+""",
+        """\
+== a.rs:4-6
+4:fn caller() -> i32 {
+5:    target(1) + t.target(2)
+6:}
+""",
+    ),
+    "A.java": (
+        """\
+class A {
+    // target(9) in a comment
+    String s = "target(8) in a string";
+    static int target(int a) { return a; }
+    int caller() {
+        return target(1) + this.target(2);
+    }
+}
+""",
+        """\
+== A.java:5-7
+5:    int caller() {
+6:        return target(1) + this.target(2);
+7:    }
+""",
+    ),
+    "a.c": (
+        """\
+/* target(9) in a comment */
+const char *s = "target(8) in a string";
+static int target(int a) { return a; }
+int caller(void) {
+    return target(1);
+}
+""",
+        """\
+== a.c:4-6
+4:int caller(void) {
+5:    return target(1);
+6:}
+""",
+    ),
+    "a.cpp": (
+        """\
+// target(9) in a comment
+const char *s = "target(8) in a string";
+namespace ns { int target(int a) { return a; } }
+template <typename T> int target(T a) { return a; }
+int caller() {
+    return ns::target(1) + target<int>(2);
+}
+""",
+        """\
+== a.cpp:5-7
+5:int caller() {
+6:    return ns::target(1) + target<int>(2);
+7:}
+""",
+    ),
+    "a.kt": (
+        """\
+// target(9) in a comment
+const val s = "target(8) in a string"
+fun target(a: Int): Int = a
+fun caller(): Int {
+    return target(1) + t.target(2)
+}
+""",
+        """\
+== a.kt:4-6
+4:fun caller(): Int {
+5:    return target(1) + t.target(2)
+6:}
+""",
+    ),
+    "a.sh": (
+        """\
+#!/bin/bash
+# target 9 in a comment
+s="target 8 in a string"
+target() { echo "$1"; }
+caller() {
+  target 1
+}
+""",
+        """\
+== a.sh:5-7
+5:caller() {
+6:  target 1
+7:}
+""",
+    ),
+}
+
+
+@pytest.mark.parametrize("name", sorted(SAMPLES))
+def test_one_language(name, tmp_path):
+    source, expected = SAMPLES[name]
+    (tmp_path / name).write_text(source)
+    # The comment and the string outside any function are not calls: nothing prints for them.
+    assert answer("--callers", "target", name, cwd=tmp_path) == (0, expected)
+
+
+def test_a_constructor_counts_as_a_call(tmp_path):
+    (tmp_path / "A.java").write_text(
+        "class A {\n"
+        "    Object z = new Thing();\n"
+        "    A() {\n"
+        "        Object w = new Outer.Thing();\n"
+        "    }\n"
+        "}\n"
+        "class Thing {}\n"
+    )
+    # A field initializer is in no function: it prints as path:line:text. A qualified type matches by its last name.
+    assert answer("--callers", "Thing", "A.java", cwd=tmp_path) == (
+        0,
+        """\
+A.java:2:    Object z = new Thing();
+== A.java:3-5
+3:    A() {
+4:        Object w = new Outer.Thing();
+5:    }
+""",
+    )
+
+
+def test_a_define_in_c_is_no_call(tmp_path):
+    (tmp_path / "a.c").write_text("#define target 1\nint caller(void) {\n    return 0;\n}\n")
+    assert answer("--callers", "target", "a.c", cwd=tmp_path) == (1, "readdef: no call found: target\n")
+
+
+def test_a_call_through_a_macro_in_rust_is_not_seen(tmp_path):
+    (tmp_path / "a.rs").write_text(
+        "macro_rules! t { () => { target(1) } }\n"
+        "fn caller() -> i32 {\n"
+        "    t!();\n"
+        "    target(2)\n"
+        "}\n"
+        "fn target(a: i32) -> i32 { a }\n"
+    )
+    # `t!()` is a macro invocation, not a call expression; the call inside the macro is not read either.
+    assert answer("--callers", "target", "a.rs", cwd=tmp_path) == (
+        0,
+        """\
+== a.rs:2-5
+2:fn caller() -> i32 {
+3:    t!();
+4:    target(2)
+5:}
+""",
+    )
+
+
+def test_a_folder_with_a_plain_name_after_the_names_is_a_path(tmp_path):
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "a.py").write_text("def target():\n    pass\n\n\ntarget()\n")
+    assert answer("--callers", "target", "sub", cwd=tmp_path) == (0, "sub/a.py:5:target()\n")
+
+
+def test_call_lines_prints_one_line_per_call_and_nothing_around_them(tmp_path):
+    (tmp_path / "a.py").write_text(PYTHON)
+    # The multi-line call counts on its first line; the comment and the string are not calls.
+    assert answer("--call-lines", "target", "a.py", cwd=tmp_path) == (
+        0,
+        "a.py:14:    x = target(1, 2)\na.py:17:    w = target(\na.py:25:top = target(3, 4)\n",
+    )
+
+
+def test_call_lines_matches_a_method_by_its_last_name_and_one_line_gives_one_hit(tmp_path):
+    (tmp_path / "a.py").write_text(PYTHON)
+    # `Thing().method()` holds two calls on one line; one line gives one hit.
+    assert answer("--call-lines", "method", "a.py", cwd=tmp_path) == (0, "a.py:16:    z = Thing().method()\n")
+    assert answer("--call-lines", "Thing", "a.py", cwd=tmp_path) == (0, "a.py:16:    z = Thing().method()\n")
+
+
+def test_call_lines_skips_rust_macro_bodies_and_go_generic_calls(tmp_path):
+    (tmp_path / "a.rs").write_text(
+        'fn target() {}\nfn caller() {\n    target();\n    let v = vec![target()];\n    println!("{}", target());\n}\n'
+    )
+    # A call inside a macro invocation's token tree is not a call expression.
+    assert answer("--call-lines", "target", "a.rs", cwd=tmp_path) == (0, "a.rs:3:    target();\n")
+    (tmp_path / "b.go").write_text(
+        "package main\n\n"
+        "func target[T any](x T) T { return x }\n\n"
+        "func caller() {\n    target(1)\n    target[int](2)\n}\n"
+    )
+    # A generic call f[int](x) wraps the name in an index expression, which the call rule does not match.
+    assert answer("--call-lines", "target", "b.go", cwd=tmp_path) == (0, "b.go:6:    target(1)\n")
+
+
+def test_call_lines_suggests_the_near_defined_names_for_a_name_without_a_call(tmp_path):
+    (tmp_path / "a.py").write_text(PYTHON)
+    # A name that is not defined gets what a name lookup suggests for it.
+    assert answer("--call-lines", "targett", "a.py", cwd=tmp_path) == (
+        1,
+        "readdef: no call found: targett; near: target a.py:4\n",
+    )
+    # A name that is defined but never called gets the plain line, as --callers prints it.
+    assert answer("--call-lines", "caller", "a.py", cwd=tmp_path) == (1, "readdef: no call found: caller\n")
+
+
+def test_call_lines_of_several_names_names_each_without_a_call(tmp_path):
+    (tmp_path / "a.py").write_text(PYTHON)
+    assert answer("--call-lines", "target,nosuch", "a.py", cwd=tmp_path) == (
+        1,
+        "readdef: no call found: nosuch\n"
+        "a.py:14:    x = target(1, 2)\n"
+        "a.py:17:    w = target(\n"
+        "a.py:25:top = target(3, 4)\n",
+    )
+
+
+def test_call_lines_searches_a_folder_and_counts_only_the_lines_of_a_range(tmp_path):
+    (tmp_path / "a.py").write_text(PYTHON)
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "b.py").write_text("def other():\n    return target(5, 6)\n")
+    assert answer("--call-lines", "target", ".", cwd=tmp_path) == (
+        0,
+        "a.py:14:    x = target(1, 2)\n"
+        "a.py:17:    w = target(\n"
+        "a.py:25:top = target(3, 4)\n"
+        "sub/b.py:2:    return target(5, 6)\n",
+    )
+    # Only the call in lines 17-19 is in the range; the ones on lines 14 and 25 are not.
+    assert answer("--call-lines", "target", "a.py:17-19", cwd=tmp_path) == (0, "a.py:17:    w = target(\n")
+
+
+def test_call_lines_bad_use(tmp_path):
+    (tmp_path / "a.py").write_text(PYTHON)
+    assert answer("--call-lines", cwd=tmp_path) == (2, USAGE)
+    # A qualified name is refused: the match is by last name only.
+    assert answer("--call-lines", "Thing.method", "a.py", cwd=tmp_path) == (
+        2,
+        "readdef: --call-lines matches the last name only: give method, not Thing.method\n",
+    )
+    assert answer("--call-lines", "-e", "target", "a.py", cwd=tmp_path) == (2, USAGE)
+    # Right after -e, --call-lines is the pattern, as any other word.
+    assert answer("-e", "--call-lines", "a.py", cwd=tmp_path) == (1, "readdef: no hit: --call-lines\n")
+
+
+def test_call_lines_keeps_the_size_limit(tmp_path, monkeypatch):
+    (tmp_path / "a.py").write_text("def target():\n    pass\n\n\n" + "".join(f"x{n} = target()\n" for n in range(50)))
+    code, out = capped("--call-lines", "target", "a.py", cwd=tmp_path, cap=600, monkeypatch=monkeypatch)
+    assert code == 0
+    assert len(out) <= 600
+    assert "readdef: over 600 characters; hit lines not printed" in out
+
+
+# A callee qualified at any depth or with template arguments nests its last name inside qualified_identifier,
+# template_function and template_method nodes; the call rules recurse through them down to the bare name.
+SHAPES_CPP = """\
+// target(9) in a comment
+namespace ns { template <typename T> int target(T a) { return a; } }
+namespace a { namespace b { template <typename T> int target(T a) { return a; } } }
+struct S { template <typename T> int target(T a) { return a; } };
+const char *s = "target(8) in a string";
+int caller(S& r, S* p) {
+    auto w = target(1);
+    auto x = ns::target(2);
+    auto y = a::b::target(3);
+    auto z = ns::target<int>(4);
+    auto u = a::b::target<int>(5);
+    auto v = r.target<int>(6);
+    auto t = p->target<int>(7);
+    return w + x + y + z + u + v + t;
+}
+"""
+
+# A header in the style of fmt: macros the grammar reads poorly around a template definition, and calls whose
+# callee is qualified and templated.
+MACRO_HEADER_H = """\
+#define FMT_INLINE inline
+#define FMT_CONSTEXPR constexpr
+
+namespace fmt {
+template <typename T>
+FMT_CONSTEXPR auto format_to(T out, int v) -> T {
+  return out;
+}
+}  // namespace fmt
+
+// fmt::format_to(out, 1) in a comment
+int caller() {
+  auto a = fmt::format_to(0, 1);
+  auto b = fmt::format_to<int>(0, 2);
+  return a + b;
+}
+"""
+
+# Rust wraps a turbofished callee in a generic_function node.
+TURBO_RS = """\
+// target(9) in a comment
+mod ns { pub fn target<T>(a: T) -> T { a } }
+struct S;
+impl S { fn target<T>(&self, a: T) -> T { a } }
+fn caller(s: &S) -> i32 {
+    let a = target(1);
+    let b = ns::target(2);
+    let c = target::<i32>(3);
+    let d = ns::target::<i32>(4);
+    let e = s.target::<i32>(5);
+    a + b + c + d + e
+}
+fn target<T>(a: T) -> T { a }
+"""
+
+
+def test_call_lines_of_qualified_and_templated_callees(tmp_path):
+    (tmp_path / "a.cpp").write_text(SHAPES_CPP)
+    # Every callee shape is a call: plain, qualified at any depth, templated, and a templated member.
+    # The comment, the string and the definitions are not calls and print nothing.
+    assert answer("--call-lines", "target", "a.cpp", cwd=tmp_path) == (
+        0,
+        """\
+a.cpp:7:    auto w = target(1);
+a.cpp:8:    auto x = ns::target(2);
+a.cpp:9:    auto y = a::b::target(3);
+a.cpp:10:    auto z = ns::target<int>(4);
+a.cpp:11:    auto u = a::b::target<int>(5);
+a.cpp:12:    auto v = r.target<int>(6);
+a.cpp:13:    auto t = p->target<int>(7);
+""",
+    )
+
+
+def test_call_lines_of_a_templated_callee_in_a_macro_heavy_header(tmp_path):
+    (tmp_path / "a.h").write_text(MACRO_HEADER_H)
+    assert answer("--call-lines", "format_to", "a.h", cwd=tmp_path) == (
+        0,
+        "a.h:13:  auto a = fmt::format_to(0, 1);\na.h:14:  auto b = fmt::format_to<int>(0, 2);\n",
+    )
+    # --callers shares the rules: the function around the calls prints whole.
+    assert answer("--callers", "format_to", "a.h", cwd=tmp_path) == (
+        0,
+        """\
+== a.h:11-16
+11:// fmt::format_to(out, 1) in a comment
+12:int caller() {
+13:  auto a = fmt::format_to(0, 1);
+14:  auto b = fmt::format_to<int>(0, 2);
+15:  return a + b;
+16:}
+""",
+    )
+
+
+def test_call_lines_of_turbofished_callees(tmp_path):
+    (tmp_path / "a.rs").write_text(TURBO_RS)
+    # Plain, qualified and member callees, each also with a turbofish; the comment and definitions print nothing.
+    assert answer("--call-lines", "target", "a.rs", cwd=tmp_path) == (
+        0,
+        """\
+a.rs:6:    let a = target(1);
+a.rs:7:    let b = ns::target(2);
+a.rs:8:    let c = target::<i32>(3);
+a.rs:9:    let d = ns::target::<i32>(4);
+a.rs:10:    let e = s.target::<i32>(5);
+""",
+    )

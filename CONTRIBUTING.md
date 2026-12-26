@@ -1,0 +1,59 @@
+# Working on readdef
+
+## Set up
+
+You need [uv](https://docs.astral.sh/uv/) and `rg`; the tests also use `git` and `zsh`.
+
+```sh
+uv sync
+```
+
+## Check
+
+```sh
+uv run ruff check
+uv run ruff format --check
+uv run ty check
+uv run pytest -n auto
+```
+
+The tests run `src/readdef` as a user does, with the `ast-grep` of the environment and the `rg` of the system.
+
+## Pull requests
+
+Open an issue first for a larger change. A change in behaviour has a test of the output, and `docs/reference.md` and
+`CHANGELOG.md` follow it.
+
+## Add a language
+
+All of it is in [`src/readdef_core.py`](src/readdef_core.py).
+
+1. Add its suffixes to `EXTENSIONS`, under ast-grep's name for the language, and remove them from `UNREAD`.
+2. Add the node kinds that define a name: to `BY_NAME_FIELD` when the grammar has a `name` field, else a rule of its
+   own in `rules()`. Add constants and variables there too.
+3. Add what a `#!` line names to `INTERPRETERS`, its comment forms to `COMMENTS`, and a suffix to `PATH_SUFFIXES`.
+4. Check `is_function()` and `FUNCTION_WORDS`, which decide what `-e` prints a block of.
+5. Put a sample in `tests/fixtures/<language>/`, name it in `NAMES` of `tests/helpers.py`, and write tests that
+   compare the whole output.
+6. Update the usage text, `docs/languages.md` and `docs/reference.md`.
+
+## Release
+
+1. Set `version` in `pyproject.toml`, run `uv lock`, and give the version its date in `CHANGELOG.md`.
+2. Merge to `main`, then push the tag `v` followed by that version, for example `v0.1.0`.
+
+`.github/workflows/release.yml` checks that tag and version match, runs CI and publishes the wheel and sdist that CI
+built and installed. No token is stored: PyPI trusts the workflow (Trusted Publishing).
+
+Before the first release, create the environment `pypi` in the repository's settings, and add a pending publisher for
+GitHub at <https://pypi.org/manage/account/publishing/>:
+
+| Field | Value |
+|---|---|
+| PyPI project name | `readdef` |
+| Owner | `luukvisser` |
+| Repository name | `readdef` |
+| Workflow name | `release.yml` |
+| Environment name | `pypi` |
+
+A pending publisher does not reserve the name; the first release does.

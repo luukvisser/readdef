@@ -1,0 +1,16 @@
+name: Feature or language
+description: Something readdef should read or do
+labels: [enhancement]
+body:
+  - type: textarea
+    id: need
+    attributes:
+      label: What you or your agent tried to read
+      description: The task, and what was done without the feature.
+    validations:
+      required: true
+  - type: textarea
+    id: proposal
+    attributes:
+      label: Call and output you would expect
+      render: console

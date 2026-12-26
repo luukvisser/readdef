@@ -1,0 +1,663 @@
+# Reference: what readdef does with each call
+
+    readdef NAME... [PATH...] [FILE:LINE|FILE:A-B...]
+    readdef -e PATTERN [PATH...] [FILE:A-B...]
+    readdef --outline FILE...
+    readdef --callers NAME... [PATH...]
+    readdef --call-lines NAME... [PATH...]
+
+Prints the functions, methods, classes, types, constants and variables named
+`NAME`, or a Markdown section by its heading, whole and with line numbers. An
+agent then reads the definition and not the whole file. For code it asks
+[ast-grep](https://ast-grep.github.io/) for the syntax tree, so a call or a
+comment with the same word is not a match. The forms it knows are listed below.
+
+Installing: [README](../README.md#install). This page: [calls](#what-to-ask),
+[hits](#the-function-around-a-hit), [forms found](#what-it-finds),
+[Markdown](#markdown-sections), [outline](#an-outline-of-a-file),
+[callers](#callers-of-a-name),
+[long results](#several-names-and-long-results),
+[size](#size-of-one-call), [not found](#names-that-are-not-found),
+[spellings and tips](#quiet-spellings-and-tips),
+[exit codes](#messages-and-exit-codes), [MCP server](#mcp-server),
+[limits](#limits).
+
+## What to ask
+
+- `NAME`: one or several, split by spaces or commas. A name with `*` or `?`
+  among name characters is a pattern, as in `'test_*'`: every definition
+  whose name matches it. A pattern matches definition names only, not
+  headings.
+- A Markdown heading, in quotes: see [Markdown sections](#markdown-sections).
+  An argument with a space is a heading when it starts with `#`, a Markdown file
+  is named, or it is no list of names.
+- `Class.method`, `ns::Class::f` or `Class#method`: only the definitions in that
+  container. A container is an enclosing definition, a Go receiver, a Rust
+  `impl` or `mod`, or a C++ namespace or `Class::`. The outer ones may be left
+  out (`f`, `Class::f` and `ns::Class::f` all find it). If the name is only
+  elsewhere, one line says where.
+- `PATH`: a later argument that exists. The first argument is a name even when a
+  file or folder is called so, unless it has a `/` or a known file suffix, so
+  `./x` is always a path. A folder named first is a path after all when a later
+  argument is a name that exists nowhere, and it is looked up as a name too: a
+  real definition in the given paths wins, and when none is found it stays the
+  path, so `src parse` looks up `parse` under `src`. An argument with a `/` or such a suffix that does not
+  exist is an error. So write a method called like a suffix as `Class::go`, not
+  `Class.go`.
+- An existing file of a type readdef does not parse — no known suffix and no
+  `#!` line that names a language, such as `a.log` or a file without a suffix —
+  is a path too, even as a first argument without a `/`. One that is no valid
+  name or `Class.method` is a path at once. One that is, is looked up as that
+  name first: a definition or heading that is found wins, and when none is,
+  the file is printed whole instead of the not-found line. A file of a type
+  readdef does parse keeps the rule above: the first argument is a name.
+  When all arguments are such files, two or more, all are printed whole,
+  split by spaces or commas, with no lookup first.
+- Without a name or heading, each `PATH` that is a file is printed whole, as
+  `FILE:1-<last line>` would be, and a folder gets a line that says so.
+- A `PATH` or the `FILE` of a `FILE:LINE` that is not there gets one line, the
+  others are searched and the exit code is 2. When no `PATH` exists, or nothing
+  is left to read, only the first such line is printed and nothing is searched.
+- `FILE:LINE` (also `FILE:LINE:COL`): the innermost function, method or class
+  around that line, whole. For a class of more than 150 lines, its header and a
+  list of its members. On a line in no definition, one line names the one before
+  and the one after it. In a Markdown file: the section around that line, whole.
+  In a file type that is not covered: the 5 lines on each side of that line,
+  each cut at 200 characters, with one line that says the file is not parsed,
+  or past the end how many lines it has; the exit code stays 2.
+  A line number of more than 18 digits is bad use.
+- `FILE:A-B`: lines `A` to `B` of any text file. `FILE A B`, the two line
+  numbers as separate arguments after an existing file, means the same,
+  unless files so named exist. A function or method that
+  starts in the range and ends after `B` is printed to its end when that makes
+  at most 250 lines. Where the lines printed still begin or end inside a
+  function, one line names the innermost one there:
+  `readdef: NAME runs from A to B`. Past the end of the file, one line says how
+  many lines it has. Ranges of one file that overlap print each line once. Of a
+  file that ast-grep cannot read, the lines are printed all the same, and one
+  line says why its definitions were not searched.
+- `FILE:A-`: from line `A` to the end of the file. `FILE:-N`: the last `N`
+  lines, the whole file when it has fewer than `N` lines. Both work as `FILE:A-B`
+  does, also in the list below and with `-e`.
+- `FILE:A-B,C-D` or `FILE:A,B`: several of these lines and ranges in one file,
+  the same as one argument for each.
+
+## The function around a hit
+
+`readdef -e PATTERN [PATH...] [FILE:A-B...]` prints the innermost function
+or method around each line that `PATTERN` finds: ripgrep's regex, case-sensitive,
+taken as it is also when it starts with `-`. The other arguments are paths or
+lines of a file, `.` when there is none; names do not go with `-e`. `FILE:A-B`
+(also `FILE:LINE`, `FILE:LINE:COL`, `FILE:A-`, `FILE:-N`, `FILE:A-B,C`) counts
+only the hits in those lines, unless `FILE` is also given whole. For a file with hits only outside them,
+one line says `no hit in ...; hits elsewhere in the file: N`. With no hit at all, each plain name the
+pattern holds — its runs of name characters, an escaped character counting as a separator — gets the line a
+name lookup prints for it when it has no definition: `readdef: not found: NAME; near: ...`, with the defined
+names close to it in spelling or words.
+
+- The files are those a `NAME` is looked up in: hidden ones too, gitignored ones
+  only when named. Binary files in folders are passed over.
+- A function inside another printed one is not printed again.
+- A function or section is printed whole, or in part when that leaves out 25
+  lines or more: its heading, or the 10 lines from the one with its name, which
+  hold its signature or the start of it (a comment or decorator above is not
+  among them), the same of the innermost function around each hit in it, and 3
+  lines on each side of each hit. A nested function past the first 50 hit lines
+  may lack its first lines. Every counted hit in it is printed (with `FILE:A-B`,
+  those in the range), with line numbers and `...` where lines are left out, and
+  the first line names what prints it whole:
+  `== app.py:10-90 excerpt, whole: app.py:10-90`. So an excerpt does not show
+  the rest of the function: a branch, a return or a later assignment away from
+  the hits needs that next call. A file with a NUL byte, which `FILE:A-B` takes
+  as binary, is not printed in part.
+- Where the size limit leaves out or cuts an excerpt, the next call it names is
+  a plain `FILE:A-B`, which prints every line. For a file with a NUL byte, which
+  `FILE:A-B` does not print, it names a `sed` call.
+- A hit in no function prints as `path:line:text`, before the blocks: at module
+  or class level, or in a file type without definitions or a file that ast-grep
+  cannot read, for which one line says why:
+  `readdef: not searched for definitions: PATH (reason)`. A class is never
+  printed for a hit in its body.
+- When no hit is in a function or method, each hit in a Markdown file prints its
+  section instead, from the heading above it to the next heading of any level
+  (without one above, the text before the first heading), under the same limit.
+- When the functions and lines to print have more than 250 lines together, the
+  first 50 hit lines count. Their functions are printed, whole or in part, those
+  with the fewest lines to print first, while they fit in 250 lines together
+  with the hit lines, also when only one does not. Each other one is `==
+  path:start-end name` with its hits as `line:text`, and a first line says how
+  many these are. Blocks are in file order, after the hits in no function. The
+  hits past the 50th that are in no printed function are counted per file as
+  `path: N hits`, most hits first, 50 files at most, and one line counts what is
+  beyond them.
+- A hit line is cut at 200 characters and marked `[cut]`.
+
+## What it finds
+
+Languages, by file extension. A file without one is read as its `#!` line says
+(`sh`, `bash`, `zsh`, `python`, `uv`, `node`, `deno`, `bun` and a few more, also
+behind `env`):
+
+- Python: functions, classes, `type NAME =`.
+- JavaScript, TypeScript and TSX: functions, methods, classes. Also `const NAME
+  =` and class fields that hold an arrow or function, also in parentheses or in
+  `memo`, `forwardRef` or `useCallback` (with or without `React.`).
+- JavaScript, TypeScript and TSX also: a function or class set to a member,
+  `res.json = function () {}`, `exports.name = () => 1`, `this.name = ...` or
+  `X.prototype.name = ...`, in the same forms and as `function*` or `class`. It
+  is found by the last name, also as `res::json`, and printed from the start of
+  its statement, a whole chain `a.x = a.y = ...` as one block. `X.name` finds
+  `X.prototype.name`, and `this.name` in `X` or in its constructor. A function
+  or class expression with a name of its own, such as an argument
+  `f(function g() {})`, is found by that name too. Where the two names differ,
+  as in `res.send = function sendIt`, both give the same block, and what is
+  inside is in the member: `send.inner`, not `sendIt.inner`.
+- TypeScript and TSX also: interfaces and their methods, type aliases,
+  namespaces, `declare function`, overload signatures, abstract methods, and
+  such a value behind `as` or `satisfies`.
+- Go: funcs, methods, types. Kotlin: funs, classes, objects, interfaces,
+  `typealias`. Rust: fns, structs, enums, unions, traits, type aliases and
+  `macro_rules!`. Java: classes, interfaces, `@interface`, enums, records,
+  methods. Bash: functions.
+- C and C++: functions and methods, classes, structs, unions and enums with a
+  body, typedefs, `using NAME =`, concepts and `#define`. A `.h` file is read as
+  C++, which reads C headers too.
+
+Constants, variables and enums are printed too, the whole statement. A local of
+a function is not a result.
+
+- Python: assignments at module or class level, also annotated ones and those
+  in a top-level `if` or `try`.
+- JavaScript and TypeScript: top-level `const`, `let` and `var`, exported or
+  not, except what `require()` or `import()` gives. TypeScript also: enums, and
+  the variables of namespaces and `declare` blocks.
+- Go: top-level `const` and `var`. Of a group, only the entry is printed; for a
+  constant without a value of its own, `in group path:start-end` follows.
+- Rust: `const` and `static` outside blocks. Java: fields and interface
+  constants. Kotlin: `val` and `var` of a file, an object or a companion object.
+- C and C++: variables of a file or namespace that begin in the first column.
+- Bash: assignments outside functions and subshells.
+
+Of several assignments to one name in a Python or bash file, the first is
+printed, followed by `NAME also assigned: path:N, path:M` (at most 50 places).
+A function and a variable with one name are both printed.
+
+A definition starts at its first decorator (Python, JavaScript, TypeScript,
+TSX), attribute (Rust) or `template <...>` line (C++). Java and Kotlin
+annotations are part of it. Lines are printed whole.
+
+The comment above a definition, back to the code before it, is printed with it
+and counts as its lines: whole comment blocks up to 30 lines, the rest named as
+`[comment: FILE:A-B, N lines]`, and never a licence comment at the top of a file.
+
+In C and C++, prototypes and forward declarations are not printed; pure virtual
+methods and methods with `= default` or `= delete` are. `ns::Foo<T>::bar` is
+found as `bar`. Constructors and destructors are found under the class name,
+operators under no name.
+
+C and C++ are read without the preprocessor, and the grammar does not know
+macros. So readdef reads a C or C++ file that holds a `NAME` a second time, from a
+temporary copy with blanks for comments, preprocessor lines, macros in all
+capitals (three characters or more) and each branch of an `#if` but the first
+that is not `#if 0`. It finds a `#define` by itself: a comment in it does not end
+it, but a comment of several lines behind its last code is not part of it, so the
+block can stop inside that comment. What is printed is always your file. readdef
+counts the braces of a printed C or C++ block twice, with and without the lines
+that the second read leaves out. When neither count matches, a line under its
+`==` line says so, on stdout: the block may be cut short or run too long. Where
+the two reads differ about where a block ends, one count that does not match is
+enough for that line.
+
+A printed block that holds a node the grammar could not parse gets a line under
+its `==` line as well: `readdef: the code of this block does not parse near
+line N: it may be cut wrong`. This is not said in C or C++ (also not in `.h`):
+valid code there holds such nodes often, from macros and the like. The node may
+be a bracket the grammar inserted as a zero-width token where one is missing; it
+sits where the grammar put it, which can be far from the mistake, so the line is
+named only as near. In Python the line is not given when the running Python
+compiles the file, or the one logical line the node sits in, with a dummy body
+when that line is a header: a compiling file has no syntax error, so its
+unparsed nodes are valid syntax the bundled grammar cannot read yet, such as
+Python 3.13 type-parameter defaults. The running Python must be at least as new
+as the file's syntax; an older one keeps the false warning rather than hide a
+real error.
+
+readdef gives ast-grep a configuration of its own, so a project's `sgconfig.yml`
+plays no part: in a temporary folder that also holds the copy, or an empty one
+when you only name files that are not C or C++ and have a suffix. When no
+temporary folder can be written, ast-grep gets an empty configuration (`/dev/null`, or
+`nul` on Windows, which is not tested): other languages are searched as usual,
+but `.h` files are read as C and there is no second read; readdef says so for C
+and C++ files that hold a `NAME`.
+
+The temporary folder is removed when readdef ends, also on a signal that would
+end it, such as `SIGINT`, `SIGQUIT` or `SIGTERM`, unless the signal was ignored
+when readdef started. `SIGKILL` and a crash of Python itself leave it behind, with
+the copy in it; so do `SIGSEGV`, `SIGBUS`, `SIGFPE`, `SIGILL` and `SIGTRAP`,
+which stand for such a crash, also when they are sent.
+
+`PATH` defaults to the current directory. In a folder, hidden files are searched
+and gitignored ones are not; a file you name is searched even when gitignored.
+ast-grep gets only the files in a folder that hold a `NAME` as a word,
+and `.rgignore` files count too. ripgrep 14 reads some patterns of an ignore file
+above the searched folder differently from git and ast-grep. So in a folder of a
+git repository, `rg` searches from the repository's root, only on the way to the
+folder and in it. There, and below any other folder with `.git`, `.gitignore`,
+`.ignore` or `.rgignore`, this step is skipped, so the search is not faster, when:
+
+- the folder is in no git repository;
+- a folder above the repository has `.ignore` or `.rgignore`;
+- an `.rgignore` file lies on the way to the folder or in it;
+- git's global ignore file has a pattern with a `/` that reads differently from
+  the current folder, when that is not the repository's root;
+- `rg` finds no file in the folder, as when the repository ignores the folder.
+
+## Markdown sections
+
+`readdef "What it finds" docs/reference.md` prints from that heading to the
+next heading of any level, then its subheadings, one per line, as
+`path:line heading`. `readdef docs/reference.md:60` prints the section that
+line 60 is in. Files are `.md` and `.markdown`.
+
+A heading matches as a whole, ignoring case, leading and trailing `#`, backticks,
+`*`, `_` and link targets. A name is also looked up in the headings of a named
+Markdown file, and in those of a folder only when no code has a definition with
+it, and there only in the same case: a heading that differs in case is named as
+near (`readdef: not found: hellO; near: Hello README.md:1`). A heading that is a
+list of names, such as `"## Install steps"`, needs a `#` where no Markdown file
+is named: without one, its words are two names. So does a heading of one word
+that is no identifier: `"#Sign-in"`.
+
+A `#` line in front matter or in a code fence is no heading; one in an HTML
+comment is. An underlined heading (`===` or `---`) is one only when its text is a
+single line.
+
+## An outline of a file
+
+`readdef --outline FILE [FILE...]` (experimental) prints, for each file, one
+line per definition, in file order and without the bodies:
+`path:first-last name`, or `path:line name` for a definition of one line. A
+definition wholly inside another is indented under it, so a method stands under
+its class and a nested function under its method. Constants and variables are
+not listed. Every line starts with `path:first-last`, so it reads back as
+`FILE:A-B`. A Go method with a receiver and a Rust function in an `impl` stand
+at the top level: a receiver or an `impl` is not a definition with lines of its
+own.
+
+In a Markdown file the headings are listed with their section's range, indented
+by their level; a section runs to the next heading, as `readdef "# Heading"`
+prints it.
+
+A folder, a name, `-e` or `FILE:LINE` together with `--outline` is bad use. A
+file that is not there or not searched is reported and the exit code is 2. A
+searched file without definitions gets one line
+`readdef: no definitions found in FILE` and the exit code is 1. The size limit
+holds as for the other calls.
+
+## Callers of a name
+
+`readdef --callers NAME [NAME...] [PATH...]` (experimental) prints the calls
+of `NAME`: every real call expression whose callee's last name is one of the
+names, for `a.b.c(1)` that is `c`, found with ast-grep in every language
+readdef reads. A comment or a string with the word is not a match, and a call
+spread over lines is found. A constructor counts: `Thing()` and `new Thing()`
+are calls of `Thing`, also `new Outer.Thing()` in Java. The names are plain
+names, split by spaces or commas; a qualified name such as `Class.method` is
+refused, with one line that names the last name to give. `PATH` and `FILE:A-B`
+work as with `-e`, and `.` is searched when there is no path.
+
+The calls print as `-e` prints hits: the innermost function or method around
+each, whole or in part, and a call in no function, at module or class level or
+in a field initializer, as `path:line:text`, before the blocks, under the same
+limits. Two calls on one line, as in `Thing().method()`, give one hit, as one
+line of ripgrep output would.
+
+It matches by name only, as written at the call site. It cannot see an alias:
+`import { target as t }` is found as a call of `t`, not of `target`, and
+`from os.path import join as target` is found as a call of `target`. Nor a
+call through a variable or a function value, dynamic dispatch, or a macro: a
+Rust `m!()` is a macro invocation, not a call expression, a call inside a
+macro definition is not read, and a C `#define` is no call. In bash a command
+name is the callee, so `command target` is a call of `command`, not of
+`target`. A function reference passed as a value, as `exec(f)` with `f`, is
+not a call of `f`.
+
+A NAME with no call gets one line `readdef: no call found: NAME` and the exit
+code is 1, as for a name that is not found; of several names, each without a
+call is named. A file that is not searched is reported as elsewhere, and the
+exit code is 2.
+
+`readdef --call-lines NAME [NAME...] [PATH...]` (experimental) finds the same
+calls and prints one `path:line:text` per call and nothing around them, under
+the same limits: for listing where a name is called, not for reading the code
+around each call. Its limit is `--callers`' own: it matches by the callee's
+last name only, so an alias or a call through a variable is missed. Calls
+inside a Rust macro body and a Go generic call like `f[int](x)` are not listed
+either. A NAME with no call gets `readdef: no call found: NAME`, with the near
+defined names a name lookup suggests for it when it has no definition, and the
+exit code is 1.
+
+## Several names and long results
+
+`readdef a b` searches for both at once, and a name given twice counts once.
+Blocks are ordered by file and line (in a call that prints a whole file, by the
+order of the arguments and line), and a block that two names share is printed
+once. Asking for a class and one of its methods prints the method twice: inside
+the class and by itself. A definition that lies wholly inside another one of the
+same name, such as a constructor in its class, is not a second one: only the
+outer one is counted, printed and listed. `Class.Class` asks for the
+constructor. A definition reached through several `PATH`s counts and is printed
+once, under a path you named its file with, or else its shortest one.
+
+Each name has a limit of 250 lines for its definitions in files found in
+folders, a line that two of them hold counted once. One definition is printed
+however long it is. Of two or more, the smallest are printed while they fit;
+at most 50 of the others are listed as `== path:start-end` lines, after a line
+that says how many these are and how many lines. Constants and variables come
+second: the others are chosen first. When exactly one definition of a `NAME`
+would be listed, it is printed too if all of them then have at most 500 lines.
+Definitions in a file you name are printed in full and do not count.
+
+## Size of one call
+
+One call prints at most 24,000 characters, so that the harness keeps the result:
+Claude Code replaces a Bash result of more than 30,000 by its first 2 KB and a
+file path. So several big calls go as separate tool calls in one step, not
+chained with `;`. `READDEF_MAX_CHARS` sets another limit, a positive integer;
+anything else, or more than 18 digits, is bad use. It counts characters, not
+bytes, and Mistral Vibe captures 16,000 bytes by default: set it below that
+there.
+
+Longer output keeps whole blocks, in the usual order, while they fit; a smaller
+later block may still fit. The last line names the others as arguments for the
+next call, from the same folder:
+
+    readdef: over 24000 characters; not printed, read next: src/a.c:10-90 src/b.c:5-300
+
+A range named there is read as any other, so it can run on to the end of a
+function that starts in it. What is said of a block that is cut or left out, such
+as `NAME also assigned` or a comment that is not printed, is said all the same;
+of more than 10 subheadings, the first 10 and a command that lists them all.
+
+Only when no block fits is the first one cut, at the end of a line: the last line
+then says after which line and names the rest as `FILE:A-B`; where a class's list
+of members is cut, it names the whole class that way. A single line that is too
+long ends in `[cut]`. Messages such as "not found", the hit lines of `-e` and the
+places of definitions listed without source are kept before blocks, messages
+first. Such hit lines and places that do not fit are named as `FILE:A-B,C` for the
+next call, or, when these do not fit either, by file with their number; of a very
+long list of other messages, a line counts those left out. The exit code is the
+same as without the limit. A very small limit is exceeded, so that each call still
+gets further, and so can a limit that is small for the number of files with hits
+or listed definitions.
+
+In these next calls, a name that is not UTF-8 is written as `$'b\351.py:2-4'`,
+which bash and zsh read back as the file's bytes. A path that starts with `#` is
+printed everywhere as `./#...`: without it, readdef would take it for a heading.
+
+## Names that are not found
+
+Each gets one line, `readdef: not found: NAME`, with what applies of these,
+unless NAME is an existing file of a type readdef does not parse: that file is
+printed whole instead, as `FILE:1-<last line>` would be (see
+[What to ask](#what-to-ask)).
+
+- Defined names close to it, as `near:`, three at most, and
+  where the word occurs, three places at most. Close is, in this order: another
+  case or underscores; when the word does not occur in the searched code, a typo;
+  sharing words with it (`setTypeConvertFromHT` shares `convert` with
+  `htConvertFrom`), rarer words weighing more. For that last one `rg` looks in
+  code files alone for words that hold a word of at least 4 characters of a name
+  of two words or more; scripts without a suffix are left out, and it names
+  nothing when that output passes 40 million bytes or holds more than 200,000
+  such words.
+- Where the git repository of a `PATH` you named defines it, outside the searched
+  files, three places at most: `readdef: not found: NAME; defined at a.c:5`. What
+  is said of the searched files stays before it:
+  `...; the word is at b.c:2; defined at a.c:5`. This needs `rg`, leaves out
+  ignored files, and is not said when the files that hold the names not found are
+  together over 800,000 bytes.
+- A searched file that holds the word and does not parse, so the definition may
+  be hidden by a syntax error: `...; may be hidden by a syntax error in a.py near
+  line 6`, with the line of its unparsed node nearest the word, three files at
+  most. This is said in every language, C and C++ included.
+
+The line also names at most three files in searched folders that hold
+the word and code in a language that is not read, such as Ruby, PHP, Lua, C# or
+Swift, so the name may be defined there. Text and data files, such as Markdown,
+JSON, YAML and lock files, do not count.
+
+Up to 5 lines that hold the word in code that is not parsed follow that line as
+`path:line:text`: of files in such a language, named or in a searched folder, and
+of files ast-grep did not search. Data and text files, such as Markdown,
+give none, and neither does a file in a folder when `rg` cannot tell
+whether git ignores it. A long line is cut to 200 characters around the word.
+
+For this line ripgrep reads the searched files again, so a miss takes longer
+than a hit.
+
+`--near` is experimental and may change or go. With it, a name that is not found
+and has a `near:` list also gets the definitions, or the section, of the first
+one in that list. Each such block says
+so on its header: `== a.py:1-9 (not found: get_valuez; showing get_value)`. It is
+a guess: nothing checks that it is the name meant. The line above stays as it is,
+and so does the exit code. The listing rules and the size limit hold for these
+blocks too; those that were not asked for come last, so the limit leaves them out
+first. `--near` does not go with `-e`.
+
+## Quiet spellings and tips
+
+Some spellings work but stay out of the usage text, to keep it short:
+`--grep`, `--around` and `--containing` mean `-e`, `--list` and
+`--signatures` mean `--outline`, `--calls` means `--callers`, and `--head N`,
+`--tail N`, `--last N` and `--from N`, with a file named, mean `FILE:1-N`,
+`FILE:-N` and `FILE:N-` of each file named. The word right after `-e`, or
+after an alias of it, is the text searched for, also when it looks like an
+option.
+
+After the answer, at most one line `tip: COMMAND` names a better command for
+the call, shell-quoted so it can be pasted as it is, and only when one of
+these is clearly better: a misspelled name (the whole command with the
+suggestion in its place, when that finds all that was asked), a name that is
+also a file (`./NAME` reads the file, when it can be read whole and is not
+empty), a file printed whole while other places
+were given (the `-e` command for that text over those places), `-e` with a
+bare defined name and no other hit (the name over the files the blocks came
+from), a range that cuts a definition (the definition by name, with its
+container where the bare name would print more, or its first line when no
+name form prints it alone), a large code file printed whole that was
+found to hold definitions (`--outline FILE`), a quiet spelling or `FILE A B`
+used in a call that exits 0 (the command it means), and a single range that is exactly one
+definition (the command that prints it alone, as for a range that cuts one).
+No tip follows a bad-use line, which itself says what to do, or a call that
+fails with exit 2, and no tip suggests a command that fails: a tip carries
+only paths the command it suggests can search. The `-e` command for the text
+of a file's name may find no hit (exit 1).
+`READDEF_HINTS=0` turns the tips off. They change no exit code and no other
+line.
+
+## Messages and exit codes
+
+Everything is printed on stdout. When that cannot be written, as on a full disk
+or when it is closed, one line on stderr says so and the exit code is 2; a closed
+pipe ends readdef by `SIGPIPE` without a message.
+
+Bytes that are not UTF-8, in a source line or a file name, are printed as U+FFFD.
+For source lines, `readdef: not UTF-8: PATH, replaced characters in lines 3, 7-9`
+says which of the printed lines have one; of more than 10 runs of lines, the first
+10 and how many more lines.
+
+A line `readdef: not searched: PATH` with a reason says that a file or
+folder was not looked into. The reason: not valid UTF-8, no permission, or too
+large (`fileTooLarge`: over 3,000,000 bytes and 200,000 lines or more). For a
+path you name, the reason can also be that it is neither a file nor a folder. Or
+it is a file type without a rule here, such as a script whose `#!` line names
+another language.
+A file in a folder that does not hold a `NAME` as a word is not
+reported.
+
+The reason can also be `ast-grep crashed or ran out of memory`. readdef then
+searches what that run was given again in halves, until the one that does it is
+alone, and prints what it finds in the others. After 50 such runs it halves no
+more, and one line can name several files, as `N files, such as PATH`. When
+ast-grep also crashes on an empty file, the search fails.
+
+A folder that ast-grep gets whole (where that step is skipped)
+is not split into its files: after a crash in it, the line names the whole folder
+and says to name a file or a smaller folder, and readdef exits with 2.
+
+After a crash, each `readdef: not found` line also says how much was not
+searched, such as `readdef: not found: b (1 file was not searched)`. For a hint,
+ast-grep reads further files; a crash there is reported the same way and only
+makes the hint say less.
+
+`readdef: second search failed` or `readdef: no writable temporary folder` says
+that a definition, with `--callers` a call, in C or C++ may be missing or cut
+short. After a crash in the second read, the line names the file, and the
+result of the first read stands for it.
+
+An option readdef does not know gets one line instead of the whole usage:
+`readdef: unknown option: --file; try: readdef a.log`, with the command
+without the unknown options when every argument left is a real name or path.
+When what was meant cannot be known — an option with a value, or a leftover
+that is no name or path — the line names the valid forms instead:
+`readdef: unknown option: --lines; forms: readdef NAME... [PATH...], -e PATTERN [PATH...], --outline FILE...,
+--callers NAME... [PATH...]`.
+
+`READDEF_RANGES=0` (experimental, for tests) refuses a range: it is not
+printed, and one line gives the better command instead,
+`readdef: ranges are refused (READDEF_RANGES=0); use: readdef NAME FILE`,
+with exit code 2 and nothing else printed. A file without definitions gets
+`use: readdef FILE`. A `FILE:LINE` and a whole file are still printed.
+
+| Exit | Meaning |
+|---|---|
+| 0 | everything asked for found; with `-e`, a hit; with `--callers` or `--call-lines`, a call of every NAME; `-h` and `--help` |
+| 1 | a name not found, no definition around a line, no hit, with `--outline` a file without definitions, or with `--callers` or `--call-lines` a NAME without a call |
+| 2 | bad use, a `PATH` that does not exist or is neither a file nor a folder, a named file that was not searched, a named folder that cannot be listed or that ast-grep crashed on and readdef cannot split, a match that cannot be read, a second read of C or C++ that failed or could not be made, no usable `ast-grep`, output that cannot be written, or with `-e` a pattern that ripgrep refuses or no `rg` |
+
+## MCP server
+
+`readdef-mcp` is optional: nothing registers it, and [agents.md](agents.md#optional-an-mcp-tool-instead-of-the-command)
+says how to. Over stdin and stdout it serves one tool, `read`, which runs readdef without a shell in the server's
+current folder. Its arguments are `names`, `locations` (`FILE:LINE`, `FILE:A-B,C-D` or `FILE`), `pattern` (as `-e`,
+not with `names`), `calls` (names to list the calls of, as `--call-lines`, not with `names`, `locations` or
+`pattern`) and `paths`. A name, location or path that starts with `-` is refused, and so is a value that holds
+a NUL or a lone surrogate.
+
+The result is what readdef prints, under the same size limit. Exit codes 0 and 1 are results; exit 2, a crash and a
+timeout are tool errors. `READDEF_TIMEOUT_S` sets the seconds one call may take (default 60, also used for a value
+that is not above 0 and at most 2000000). The server runs the
+readdef installed beside it, or else the one on `PATH`; `READDEF_BIN` names another.
+
+`READDEF_STAY_ALIVE=1` on the server process runs each call in a worker forked from the server instead, which keeps
+readdef_core imported, its lazy regexes compiled and its lazy imports preloaded between calls: a call then costs
+what the search itself costs, without starting a Python and readdef. Every server with it keeps its own warm
+parent. The worker runs the same core with the same limit, environment and temporary-folder cleanup as the command,
+and the server ends it with its children when the limit passes; a crash ends only that call. It needs `os.fork` (not Windows) and no `READDEF_BIN`; without them the server starts the
+command per call, as above.
+
+Calls run side by side in both modes: the server keeps reading requests while calls run, and each call gets its
+own forked worker or its own readdef subprocess, so a slow call never delays another. Each reply is one whole
+line with its own request id — replies never interleave and may arrive in any order — and a call's timeout,
+crash or output cap fails only that call. A client that does not read its replies stalls no call. The requests of a
+batch are answered one by one, each with its own reply line, not with an array.
+
+A cancel notification ends that call's processes without a reply; a signal ends every call in flight; at the end of
+stdin the calls in flight finish and answer before the server exits, so nothing is left running. A call is ended with
+`SIGTERM`, on which readdef removes its temporary folder; what still runs half a second later is killed. A server
+killed with `SIGKILL` cannot do this: on Linux its readdef processes or workers and their `ast-grep` die with it, but
+an `rg` or `git` that one of them had started runs until it ends by itself, and a temporary folder stays behind.
+
+The server is a single thread and forks only from it. On Windows, where selectors cannot watch pipes and `os.fork`
+is absent, calls run one at a time.
+
+## Limits
+
+- Not found: the constants inside an enum (a Go `const` is an entry of its
+  own). In JavaScript and TypeScript, a function stored in an object
+  key or set to `a["name"]`, a private `#name`, a method with a quoted name,
+  `namespace A.B`, `declare module M`, a name bound by destructuring, a `var` in
+  a top-level `if` or loop, and a decorated TypeScript abstract method signature
+  (`@logged abstract jog(): void;`).
+- `FILE:LINE` gives no constant or variable. A line of a Rust `impl` outside its
+  methods is in no definition. A JavaScript object literal is no container for
+  `Class.method`.
+- Inside a function or class, a JavaScript or TypeScript value counts only when
+  it is an arrow or function, also in the wrappers named above. Not one in any
+  other call (`debounce(...)`), behind two casts, `class`, `function*`, a wrapper
+  given a name (`memo(Comp)`), or written `(memo(...))`, `<Foo>(...)` or
+  `(...)!`.
+- Kotlin: properties of a class outside its companion object are not found. A
+  `private set` on a line of its own can hide the declarations after it. The
+  grammar misses some top-level functions that have an annotation and a
+  modifier.
+- Java: the methods of an `@interface`, such as `int v() default 1;`, are not
+  found.
+- Also not found: in C and C++, namespaces, data members and `= delete` on a
+  free function. Of the names that one `typedef` declares, one search finds only
+  one, so ask for each alone.
+- C and C++ variables: not found in an indented namespace or `#if` block. A
+  macro inside a value can cut the statement short, and in a file the grammar
+  cannot read as a whole, those of a later `#if` branch are missed.
+- Bash: not found are an assignment in front of a command (`X=1 make`) and an
+  array element (`m[key]=1`).
+- Also not found: a pure virtual method that returns a function pointer, has its
+  name in parentheses or a macro before `= 0`; a K&R function in a `.h`; a
+  `main() {}` without a type in a `.c`; `export template`.
+- In redis, leveldb and fmt, 99.3 % of the functions were found whole, leaving
+  out operators and, in a `.c`, macro calls with a body. A brace matcher counted
+  this: it accepts a block with the right lines under whatever name, and does not
+  count blocks printed where none belongs. About six in ten of the misses are
+  blocks without lines that it counts as their first, such as a macro line without
+  a `;`.
+- Some definitions in C and C++ are not found, mostly where macros stand in or
+  before the header, and nothing says so when others of that name are found. A
+  lowercase macro can hide one too, as in `class dll K : public B, private C`.
+- The places that are only listed have no line about braces. A `#define` with a
+  line break between it and its name can be cut at a comment.
+- The warnings about code that does not parse miss breakage that gives the
+  grammar no node to report: a missing bracket in TypeScript, Kotlin, C or C++
+  (the pattern rule that reads the zero-width token the grammar inserts for it
+  fired on valid code in those languages, so readdef does not use it there), and
+  broken code the grammar recovers from without any unparsed node, such as some
+  indentation errors in Python. They can also fire on valid code that uses
+  syntax the grammar does not know yet, such as zsh read as bash, or Python
+  syntax newer than the running Python, such as 3.13 type-parameter defaults
+  under an older one.
+- In C and C++, a macro call with a body, such as `TEST(a, b) {`, is printed as
+  a definition of `TEST` (not in a `.c`). A search for a macro that follows
+  parameters, such as `LOCKS_EXCLUDED`, can print the functions it follows. An
+  unusual macro can make a block show up under the macro or a keyword too. Macro
+  lines right before a definition are printed with it.
+- When each branch of an `#if` has its own body for one signature, only the
+  first is printed.
+- A C or C++ file that the grammar cannot read at all, such as a large and deeply
+  nested generated one, can take ast-grep about 2 GB of memory for each MB, and
+  the second read doubles the time.
+- On Linux each ast-grep run gets 1 GiB of address space, or less where a lower
+  limit is set already, so a file that needs more is not searched. Other systems
+  get no limit. Under a limit far below that, such as 200 MiB, ast-grep can hang.
+- On Linux ast-grep ends when readdef is killed. Elsewhere it can run on after
+  `SIGKILL`, or on Windows after readdef is ended.
+- `.hxx`, `.h++`, `.inl`, `.ipp`, `.tpp`, `.cppm`, `.ixx`, `.inc`, `.C` and `.H`
+  files are not searched.
+- Symbolic links inside a searched folder are not followed, and nothing says so.
+- In a folder that ast-grep gets whole, files under `.git` are searched too.
+- An `ast-grep-ignore` comment hides the definition under it from ast-grep. In C
+  and C++ the second read finds it all the same, except in a folder that ast-grep
+  gets whole: there such a comment on the first line of a file, followed by a
+  blank line, or behind code on a first line that is not blank, skips the second
+  read of the file.
+- A file without a known extension or `#!` line inside a folder is passed over
+  without a message.
+- A comment above a definition is not printed, or lines of code are printed as
+  one, when further up: a `case` pattern stands in a `$(` inside a shell string;
+  a here-document has a quote and is the second to start on its line, or has a
+  delimiter quoted only in part (`EN'D'`); or a TypeScript statement that starts
+  with a regular expression follows an object type without a `;`.
+- Each `NAME` is an ASCII identifier or a pattern with `*` and `?` (see
+  [What to ask](#what-to-ask)); a pattern matches definition names only, not
+  headings or words in the code.
+- File names and source lines are printed as they are, escape sequences
+  included, as `cat` does.

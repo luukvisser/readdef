@@ -1,0 +1,30 @@
+name: Bug
+description: readdef prints something wrong, misses a definition or fails
+labels: [bug]
+body:
+  - type: textarea
+    id: call
+    attributes:
+      label: Call and output
+      description: The command, what it printed and its exit code.
+      render: console
+    validations:
+      required: true
+  - type: textarea
+    id: source
+    attributes:
+      label: Smallest source file that shows it
+      description: Do not paste code that you may not publish.
+  - type: textarea
+    id: expected
+    attributes:
+      label: Expected output
+    validations:
+      required: true
+  - type: input
+    id: versions
+    attributes:
+      label: Versions
+      description: readdef (version or commit), operating system, `python3 --version`, `ast-grep --version`, `rg --version`.
+    validations:
+      required: true

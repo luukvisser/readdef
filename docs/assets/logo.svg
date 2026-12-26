@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120" width="120" height="120" role="img" aria-label="A page of faint lines with one block lit up between brackets">
+  <rect x="8" y="8" width="104" height="104" rx="22" fill="#e10500"/>
+  <path d="M34 27h40M34 93h52" stroke="#ff8a70" stroke-width="7" stroke-linecap="round"/>
+  <path d="M30 43h-8v34h8M90 43h8v34h-8" fill="none" stroke="#ffaf00" stroke-width="6" stroke-linecap="round" stroke-linejoin="round"/>
+  <path d="M38 47h32M46 60h34M46 73h20" stroke="#fff" stroke-width="8" stroke-linecap="round"/>
+</svg>

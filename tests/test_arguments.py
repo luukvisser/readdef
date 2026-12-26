@@ -1,0 +1,172 @@
+"""readdef: how the arguments are read."""
+
+import sys
+
+import pytest
+from helpers import PAIR, USAGE, answer, block, readdef
+
+
+@pytest.mark.parametrize("args", [("one", "two"), ("one,two",), ("one, two",), ("one two",), (",one", "two,")])
+def test_names_are_split_by_spaces_or_commas(tmp_path, args):
+    (tmp_path / "a.py").write_text(PAIR)
+    assert answer(*args, "a.py", cwd=tmp_path) == (0, block("a.py", PAIR, 1, 2) + block("a.py", PAIR, 5, 6))
+
+
+def test_a_first_argument_that_is_also_a_folder_is_a_name(tmp_path):
+    source = "def lib():\n    pass\n"
+    (tmp_path / "a.py").write_text(source)
+    (tmp_path / "lib").mkdir()
+    (tmp_path / "lib" / "b.py").write_text(source)
+    both = block("a.py", source, 1, 2) + block("lib/b.py", source, 1, 2)
+    assert answer("lib", cwd=tmp_path) == (0, both)
+    assert answer("lib", "lib", cwd=tmp_path) == (0, block("lib/b.py", source, 1, 2))
+    assert answer("./lib", cwd=tmp_path) == (2, "readdef: ./lib is a folder: give a NAME, or files\n")
+
+
+@pytest.mark.parametrize("missing", ["src/", "b.py", "sub/b", "notes.md"])
+def test_an_argument_that_looks_like_a_path_and_is_not_there_is_an_error(tmp_path, missing):
+    (tmp_path / "a.py").write_text(PAIR)
+    said = "readdef: no such file or directory: %s\n" % missing
+    assert answer("one", missing, "a.py", cwd=tmp_path) == (2, said + block("a.py", PAIR, 1, 2))
+
+
+LINES_OF = "def one():\n    pass\n\n\ndef two():\n    pass\n\n\ndef three():\n    pass\n"
+
+
+@pytest.mark.parametrize(
+    ("spots", "spans"),
+    [
+        ("1-2,9-10", [(1, 2), (9, 10)]),
+        ("2,6", [(1, 2), (5, 6)]),
+        ("2,9-10", [(1, 2), (9, 10)]),
+        ("10,1-2:", [(1, 2), (9, 10)]),
+        ("2:5,6", [(1, 2), (5, 6)]),
+    ],
+)
+def test_several_lines_and_ranges_of_one_file_are_each_answered(tmp_path, spots, spans):
+    (tmp_path / "a.py").write_text(LINES_OF)
+    expected = "".join(block("a.py", LINES_OF, *span) for span in spans)
+    assert answer("a.py:" + spots, cwd=tmp_path) == (0, expected)
+
+
+@pytest.mark.parametrize("spots", ["2,6-5", "0-1,2"])
+def test_a_bad_range_in_a_list_is_bad_use(tmp_path, spots):
+    (tmp_path / "a.py").write_text(LINES_OF)
+    assert answer("a.py:" + spots, cwd=tmp_path) == (2, USAGE)
+
+
+def test_a_file_named_like_a_list_of_lines_is_a_path(tmp_path):
+    (tmp_path / "a.py:1,2").write_text("def one():\n    pass\n")
+    (tmp_path / "a.py").write_text(LINES_OF)
+    done = readdef("one", "a.py:1,2", cwd=tmp_path)
+    assert done.stdout.startswith("readdef: not searched: a.py:1,2 (file type not covered)\n"), done.stdout
+
+
+def test_a_list_of_lines_of_a_file_that_is_not_there_is_reported_once(tmp_path):
+    assert answer("b.py:1,2-3", cwd=tmp_path) == (2, "readdef: no such file or directory: b.py\n")
+
+
+ONE = "def one():\n    pass\n"
+
+
+def gone(*paths):
+    return "".join("readdef: no such file or directory: %s\n" % path for path in paths)
+
+
+@pytest.mark.parametrize(
+    ("args", "missing"),
+    [
+        (("one", "no/x", "a.py"), ["no/x"]),
+        (("one", "a.py", "b.py", "sub/"), ["b.py", "sub/"]),
+        (("one", "a.py", "no-such"), ["no-such"]),
+        (("one", "a.py", "a.py:x"), ["a.py:x"]),
+        (("one", "a.py", "b.py:3"), ["b.py"]),
+        (("a.py:1", "b.py:1"), ["b.py"]),
+        (("a.py:1", "no/x"), ["no/x"]),
+    ],
+)
+def test_a_path_that_is_not_there_is_named_and_the_others_are_searched(tmp_path, args, missing):
+    (tmp_path / "a.py").write_text(ONE)
+    assert answer(*args, cwd=tmp_path) == (2, gone(*missing) + block("a.py", ONE, 1, 2))
+
+
+# Where every PATH is wrong, a name is not looked up in the current folder instead, which holds it.
+@pytest.mark.parametrize(
+    ("args", "missing"),
+    [
+        (("one", "no/x", "b.py"), "no/x"),
+        (("one", "no/x", "a.py:1"), "no/x"),
+        (("one", "b.py:1"), "b.py"),
+        (("no.py:1", "b.py:1"), "no.py"),
+        (("no/one",), "no/one"),
+    ],
+)
+def test_when_every_path_is_not_there_one_line_and_nothing_is_searched(tmp_path, args, missing):
+    (tmp_path / "a.py").write_text(ONE)
+    assert answer(*args, cwd=tmp_path) == (2, gone(missing))
+
+
+def test_a_name_that_is_not_found_beside_a_missing_path_exits_2(tmp_path):
+    (tmp_path / "a.py").write_text(ONE)
+    expected = gone("b.py") + "readdef: not found: two\n"
+    assert answer("two", "a.py", "b.py", cwd=tmp_path) == (2, expected)
+
+
+def test_e_searches_the_paths_that_are_there(tmp_path):
+    (tmp_path / "a.py").write_text(ONE)
+    found = block("a.py", ONE, 1, 2)
+    assert answer("-e", "pass", "no/x", "a.py", cwd=tmp_path) == (2, gone("no/x") + found)
+    # No hit for a plain name: the near defined name a name lookup suggests for it follows.
+    assert answer("-e", "none", "a.py", "no/x", cwd=tmp_path) == (
+        2,
+        gone("no/x") + "readdef: no hit: none\nreaddef: not found: none; near: one a.py:1\n",
+    )
+    assert answer("-e", "pass", "no/x", "b.py", cwd=tmp_path) == (2, gone("no/x"))
+
+
+def test_an_existing_file_readdef_does_not_parse_is_printed_whole_when_named(tmp_path):
+    (tmp_path / "a.log").write_text("one\ntwo\n")
+    (tmp_path / "notes").write_text("three\nfour\n")
+    assert answer("a.log", cwd=tmp_path) == (0, block("a.log", "one\ntwo\n", 1, 2))
+    assert answer("notes", cwd=tmp_path) == (0, block("notes", "three\nfour\n", 1, 2))
+
+
+def test_a_definition_wins_over_the_file_it_is_named_like(tmp_path):
+    (tmp_path / "a.log").write_text("one\ntwo\n")
+    source = "class a:\n    def log(self):\n        pass\n"
+    (tmp_path / "b.py").write_text(source)
+    # The definition wins, and a tip names the file, which ./- always means.
+    assert answer("a.log", cwd=tmp_path) == (0, block("b.py", source, 2, 3) + "tip: readdef ./a.log\n")
+    (tmp_path / "notes").write_text("three\n")
+    (tmp_path / "c.py").write_text("def notes():\n    pass\n")
+    assert answer("notes", cwd=tmp_path) == (
+        0,
+        block("c.py", "def notes():\n    pass\n", 1, 2) + "tip: readdef ./notes\n",
+    )
+
+
+def test_a_file_readdef_does_not_parse_named_as_no_name_can_be_is_a_path(tmp_path):
+    (tmp_path / "my-log.log").write_text("one\ntwo\n")
+    assert answer("my-log.log", cwd=tmp_path) == (0, block("my-log.log", "one\ntwo\n", 1, 2))
+    # With a name it is a place to search, as a later argument is.
+    (tmp_path / "a.py").write_text(ONE)
+    said = "readdef: not searched: my-log.log (file type not covered)\n" + block("a.py", ONE, 1, 2)
+    assert answer("one", "my-log.log", "a.py", cwd=tmp_path) == (2, said)
+
+
+def test_a_file_readdef_parses_is_still_a_name_as_the_first_argument(tmp_path):
+    script = "#!/usr/bin/env python3\ndef wanted():\n    pass\n"
+    (tmp_path / "tool").write_text(script)
+    assert answer("tool", cwd=tmp_path) == (1, "readdef: not found: tool\n")
+
+
+def test_a_folder_and_a_missing_file_keep_their_meaning(tmp_path):
+    (tmp_path / "sub").mkdir()
+    assert answer("sub", cwd=tmp_path) == (1, "readdef: not found: sub\n")
+    assert answer("missing.log", cwd=tmp_path) == (1, "readdef: not found: missing.log\n")
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a file that cannot be read")
+def test_a_binary_file_named_is_said_to_be_binary(tmp_path):
+    (tmp_path / "a.log").write_bytes(b"one\n\0two\n")
+    assert answer("a.log", cwd=tmp_path) == (2, "readdef: not searched: a.log (binary file)\n")
