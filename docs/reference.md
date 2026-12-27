@@ -328,14 +328,18 @@ call is named. A file that is not searched is reported as elsewhere, and the
 exit code is 2.
 
 `readdef --call-lines NAME [NAME...] [PATH...]` (experimental) finds the same
-calls and prints one `path:line:text` per call and nothing around them, under
-the same limits: for listing where a name is called, not for reading the code
-around each call. Its limit is `--callers`' own: it matches by the callee's
-last name only, so an alias or a call through a variable is missed. Calls
-inside a Rust macro body and a Go generic call like `f[int](x)` are not listed
-either. A NAME with no call gets `readdef: no call found: NAME`, with the near
-defined names a name lookup suggests for it when it has no definition, and the
-exit code is 1.
+calls and prints one line per call and nothing around them, under the same
+limits: for listing where a name is called, not for reading the code around
+each call. A call in a function or method prints as `path:line: name: text`,
+with the name of the innermost function or method that holds it, chosen as
+`--callers` chooses it, so that `readdef name` looks the definition up again;
+a call in no function, at module or class level or in a field initializer,
+keeps the bare `path:line:text`. Its limit is `--callers`' own: it matches by
+the callee's last name only, so an alias or a call through a variable is
+missed. Calls inside a Rust macro body and a Go generic call like `f[int](x)`
+are not listed either. A NAME with no call gets `readdef: no call found: NAME`,
+with the near defined names a name lookup suggests for it when it has no
+definition, and the exit code is 1.
 
 ## Several names and long results
 

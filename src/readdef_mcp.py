@@ -62,7 +62,8 @@ USAGE = (
 AGENTS = (
     "When reading code, use the `mcp__readdef__read` tool to print a whole function or class by name instead of Read "
     "with line ranges; give all names you need in one call.\n"
-    "To list where a name is called, give `calls`: one `path:line:text` line per call, not the code around each.\n"
+    "To list where a name is called, give `calls`: one `path:line: name: text` line per call, naming the function "
+    "around it, not the code around each.\n"
     "Use Grep to find where a word occurs, and Read only for whole files or ranges you already know. Keep each call to "
     "a few definitions: its output counts against your context."
 )
@@ -71,9 +72,9 @@ TOOL = {
     "name": "read",
     "description": (
         "Print whole definitions (functions, classes, constants) and Markdown sections, with line numbers: by "
-        "name, by FILE:LINE or FILE:A-B range, or around each regex hit. With calls, one path:line:text line per "
-        "call of the names: use it to list where something is called. Replaces Read with line ranges and "
-        "sed -n. For where a word occurs, a plain search tool (rg) is better."
+        "name, by FILE:LINE or FILE:A-B range, or around each regex hit. With calls, one path:line: name: text line "
+        "per call of the names, naming the function around each: use it to list where something is called. Replaces "
+        "Read with line ranges and sed -n. For where a word occurs, a plain search tool (rg) is better."
     ),
     "inputSchema": {
         "type": "object",
@@ -99,8 +100,8 @@ TOOL = {
                 "type": "array",
                 "items": {"type": "string"},
                 "description": (
-                    "Names to list the calls of, one path:line:text line per call."
-                    " Not with names, locations or pattern."
+                    "Names to list the calls of, one path:line: name: text line per call, with the function around "
+                    "it named. Not with names, locations or pattern."
                 ),
             },
             "paths": {

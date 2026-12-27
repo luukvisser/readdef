@@ -209,8 +209,8 @@ def test_pattern(client):
 def test_calls(client):
     text, failed = client.call({"calls": ["greet"], "paths": ["."]})
     assert not failed
-    # One line per call, and no code around it.
-    assert text == "sample.py:13:        return greet(name)\n"
+    # One line per call, named by the method around it, and no code around it.
+    assert text == "sample.py:13: greet:         return greet(name)\n"
 
 
 def test_calls_suggests_the_near_defined_name_for_a_misspelling(client):

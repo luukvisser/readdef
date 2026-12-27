@@ -10,9 +10,10 @@
 - `readdef -e PATTERN`: the functions around the hits.
 - `readdef --outline FILE...` (experimental): the definitions of each file with their line ranges, without their
   bodies; in a Markdown file, the headings with their sections.
-- `readdef --call-lines NAME...` (experimental), and `calls` in the MCP tool: one `path:line:text` line per call of
-  NAME, not the code around each; a NAME with no call, and a `-e` pattern with no hit, get the near defined names a
-  name lookup suggests for it.
+- `readdef --call-lines NAME...` (experimental), and `calls` in the MCP tool: one line per call of NAME, not the
+  code around each, as `path:line: name: text` with the name of the innermost function or method around the call
+  (a call in no function keeps the bare `path:line:text`); a NAME with no call, and a `-e` pattern with no hit,
+  get the near defined names a name lookup suggests for it.
 - `readdef --agents`: the lines that tell an agent when to use it.
 - `readdef-mcp`, optional and registered nowhere by itself: an MCP server with one tool, `read`, that runs
   readdef. `readdef-mcp --agents` prints the lines for an agent that has the tool.

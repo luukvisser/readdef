@@ -45,7 +45,7 @@ Then give the agent these lines instead of the ones above, not both. `readdef-mc
 
 ```markdown
 When reading code, use the `mcp__readdef__read` tool to print a whole function or class by name instead of Read with line ranges; give all names you need in one call.
-To list where a name is called, give `calls`: one `path:line:text` line per call, not the code around each.
+To list where a name is called, give `calls`: one `path:line: name: text` line per call, naming the function around it, not the code around each.
 Use Grep to find where a word occurs, and Read only for whole files or ranges you already know. Keep each call to a few definitions: its output counts against your context.
 ```
 

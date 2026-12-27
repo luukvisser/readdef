@@ -51,11 +51,14 @@ part, and a call in no function as path:line:text, under the same limits. It mat
 through a variable, a dynamic call and a macro are not seen, and in bash a command name is the callee. A NAME with
 no call gets one line `readdef: no call found: NAME` and the exit code is 1, as for a name that is not found.
 
-`readdef --call-lines NAME[,NAME...] [PATH...]` (experimental) finds the same calls and prints one path:line:text
-per call, and nothing around them, under the same limits: for listing where a name is called, not for reading the
-code around each call. Its limit is --callers' own: it matches by the callee's last name only, so an alias or a
-call through a variable is missed. A NAME with no call gets `readdef: no call found: NAME`, with the near defined
-names a name lookup suggests for it when it has no definition, and the exit code is 1.
+`readdef --call-lines NAME[,NAME...] [PATH...]` (experimental) finds the same calls and prints one line per call,
+and nothing around them, under the same limits: for listing where a name is called, not for reading the code
+around each call. A call in a function or method prints as path:line: name: text, with the name of the innermost
+function or method that holds it, which a name lookup finds again; a call in no function, at module or class
+level or in a field initializer, keeps the bare path:line:text. Its limit is --callers' own: it matches by the
+callee's last name only, so an alias or a call through a variable is missed. A NAME with no call gets
+`readdef: no call found: NAME`, with the near defined names a name lookup suggests for it when it has no
+definition, and the exit code is 1.
 
 Languages, by file extension, or without one by the `#!` line: Python, JavaScript, TypeScript, TSX, Go, Kotlin,
 Rust, Java, C, C++ (also in .h) and bash. The repository's docs/languages.md
@@ -4170,10 +4173,12 @@ def unprinted(start: int, end: int) -> None:
         del REPLACED[at]
 
 
-def print_hit(path: str, number: int, text: str, before: str = "") -> None:
+def print_hit(path: str, number: int, text: str, before: str = "", name: str = "") -> None:
+    """One hit line: `before`, the number and the text; with `name`, the enclosing function's name after the
+    number, as --call-lines prints a call that is in one."""
     HITS[sys.stdout.tell()] = path, number, number, 1
     seen_line(path, number, text)
-    print(f"{before}{number}:{text}")
+    print(f"{before}{number}: {name}: {text}" if name else f"{before}{number}:{text}")
 
 
 def alone(path: str, ref: str, tail: list[str]) -> list[str]:
@@ -4432,12 +4437,12 @@ def functions_in(
     return functions, doubt, cut, defs, skipped
 
 
-def functions_around(
+def innermost_defs(
     hits: list[tuple[str, int, str]],
-) -> tuple[dict[tuple[str, int], tuple[str, int, int]], dict[tuple[str, int, int], str], dict, set, bool] | None:
-    """For each of `hits` that is in a function or method, by its path and line, the block to print: the innermost one,
-    or one around it that is printed for another hit. Then the name of each block, the line of that name,
-    definitions()'s doubtful ends, and whether the second search of C and C++ failed. None when ast-grep fails.
+) -> tuple[dict[tuple[str, int], Def], set, bool] | None:
+    """For each of `hits` that is in a function or method, by its path and line, the innermost definition that
+    holds it, chosen as around() chooses. Then definitions()'s doubtful ends and whether the second search of C
+    and C++ failed. None when ast-grep fails.
     """
     numbers: dict[str, list[int]] = {}
     for path, number, _ in hits:
@@ -4446,16 +4451,32 @@ def functions_around(
     if found is None:
         return None
     functions, doubt, cut, _, _ = found
-    inner: dict[tuple[str, int], tuple[str, int, int]] = {}
-    names: dict[tuple[str, int, int], str] = {}
-    at: dict[tuple[str, int, int], int] = {}
+    inner: dict[tuple[str, int], Def] = {}
     for path, in_file in functions.items():
         for line in numbers[path]:
             holding = [d for d in in_file if holds(d, line)]
             if holding:
-                d = min(holding, key=lambda d: (d.last - d.first, -d.first, -d.line, -d.column))  # as around()
-                inner[path, line] = span = with_comment((path, d.first, d.last))
-                names[span], at[span] = d.name, d.line
+                inner[path, line] = min(holding, key=lambda d: (d.last - d.first, -d.first, -d.line, -d.column))
+    return inner, doubt, cut
+
+
+def functions_around(
+    hits: list[tuple[str, int, str]],
+) -> tuple[dict[tuple[str, int], tuple[str, int, int]], dict[tuple[str, int, int], str], dict, set, bool] | None:
+    """For each of `hits` that is in a function or method, by its path and line, the block to print: the innermost one,
+    or one around it that is printed for another hit. Then the name of each block, the line of that name,
+    definitions()'s doubtful ends, and whether the second search of C and C++ failed. None when ast-grep fails.
+    """
+    found = innermost_defs(hits)
+    if found is None:
+        return None
+    defs, doubt, cut = found
+    inner: dict[tuple[str, int], tuple[str, int, int]] = {}
+    names: dict[tuple[str, int, int], str] = {}
+    at: dict[tuple[str, int, int], int] = {}
+    for key, d in defs.items():
+        inner[key] = span = with_comment((d.path, d.first, d.last))
+        names[span], at[span] = d.name, d.line
     blocks = set(inner.values())
     for key, (path, a, b) in inner.items():
         holders = [span for span in blocks if span[0] == path and span[1] <= a and b <= span[2]]
@@ -4799,9 +4820,10 @@ def call_hits(matches: list[dict]) -> tuple[list[tuple[str, int, str]], set[str]
 def callers(argv: list[str], *, lines: bool = False) -> int:
     """`readdef --callers NAME[,NAME...] [PATH...]` (experimental): print the function or method around each
     call whose callee's last name is one of NAME, whole or in part, and a call in no function as path:line:text.
-    With `lines`, `readdef --call-lines NAME[,NAME...] [PATH...]` prints one path:line:text per call instead, and
-    nothing around them. Exit 0 when every NAME has a call, 1 when one has none, 2 on bad use or a search that
-    failed.
+    With `lines`, `readdef --call-lines NAME[,NAME...] [PATH...]` prints one line per call instead, and nothing
+    around them: path:line: name: text, with the name of the innermost function or method that holds the call, or
+    the bare path:line:text when no function holds it. Exit 0 when every NAME has a call, 1 when one has none, 2
+    on bad use or a search that failed.
     """
     if argv[:1] in (["-h"], ["--help"]):
         print(USAGE)
@@ -4873,13 +4895,21 @@ def callers(argv: list[str], *, lines: bool = False) -> int:
         print(line)
     missing = [name for name in names if name not in called]
     if lines:
-        # One line per call; a NAME with no call gets --callers' line, with what a name lookup suggests for it
-        # when it has no definition.
+        # One line per call, with the name of the innermost function or method that holds it, as --callers chooses
+        # it; a call in no function, at module or class level or in a field initializer, keeps the bare
+        # path:line:text. A NAME with no call gets --callers' line, with what a name lookup suggests for it when
+        # it has no definition.
         said = not_found_hints(missing, paths) if missing else {}
         for name in missing:
             print(f"readdef: no call found: {name}" + (f"; {said[name]}" if name in said else ""))
+        enclosing = innermost_defs(hits) if hits else None
+        if hits and enclosing is None:  # as present() answers when the search for functions fails
+            return 2
+        defs, _, more = enclosing or ({}, set(), False)
+        failed |= more
         for path, number, text in hits:
-            print_hit(path, number, text, f"{path}:")
+            d = defs.get((path, number))
+            print_hit(path, number, text, f"{path}:", d.name if d else "")
     else:
         for name in missing:
             print(f"readdef: no call found: {name}")
