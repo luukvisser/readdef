@@ -480,10 +480,10 @@ def speed_chart(speeds):
         parts.append(text(20, y + 8, heading, "head"))
         y += 20
         for tool in sorted(medians, key=medians.__getitem__):
-            width = 500 * medians[tool] / max(medians.values())
+            width = 460 * medians[tool] / max(medians.values())
             parts.append(text(20, y + 11, "rg (search only)" if tool == "rg" else TOOLS[tool]))
-            parts.append(bar(130, y, width, 14, "main" if tool == "readdef" else "other"))
-            parts.append(text(136 + width, y + 11, f"{1000 * medians[tool]:.0f} ms"))
+            parts.append(bar(200, y, width, 14, "main" if tool.startswith("readdef") else "other"))
+            parts.append(text(206 + width, y + 11, f"{1000 * medians[tool]:.0f} ms"))
             y += 24
         y += 16
     notes = [
