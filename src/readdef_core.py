@@ -99,6 +99,7 @@ that cannot be read, a failed second read of C or C++, no usable ast-grep or out
 that cannot be written.
 """
 
+import atexit
 import binascii
 import contextlib
 import errno
@@ -111,6 +112,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 from bisect import bisect_left, bisect_right
 from collections import Counter, namedtuple
 from collections.abc import Callable, Iterable, Iterator
@@ -372,6 +374,37 @@ C_TOKEN = lazy(r"[A-Za-z_]\w*|\d[\w.]*|::|->|[^\w\s]")
 MACRO = lazy(r"_*[A-Z][A-Z0-9_]{2,}")
 QUALIFIERS = ("const", "noexcept", "override", "final", "volatile")
 SPECIFIERS = ("static", "inline", "extern", "constexpr", "virtual", "explicit", "const", "friend", "typedef")
+
+# An empty file that ast-grep and rg can read as a target or configuration, created on first use.
+# os.devnull is `nul` on Windows, which neither program can open as a file; there an empty temporary file is
+# made instead. The prefix is not `readdef-`, which the tests of a temporary folder's cleanup look for;
+# cli() ends with os._exit(), which skips atexit. When no temporary folder can be made, os.devnull is the
+# best there is, and on Windows the searches that need a real file say so themselves.
+_EMPTY_FILE: list[str] = []
+
+
+def empty_file() -> str:
+    """The path of an empty file: os.devnull, which works on POSIX, or on Windows a temporary file, made once."""
+    if not _EMPTY_FILE:
+        if os.name == "posix":
+            _EMPTY_FILE.append(os.devnull)
+        else:
+            try:
+                fd, path = tempfile.mkstemp(prefix="rd-")
+                os.close(fd)
+                _EMPTY_FILE.append(path)
+                atexit.register(remove_empty_file)
+            except OSError:
+                _EMPTY_FILE.append(os.devnull)
+    return _EMPTY_FILE[0]
+
+
+def remove_empty_file() -> None:
+    """Remove the empty file of empty_file(), if it was made; called before os._exit(), which skips atexit."""
+    if _EMPTY_FILE and _EMPTY_FILE[0] != os.devnull:
+        with contextlib.suppress(OSError):
+            os.unlink(_EMPTY_FILE[0])
+        _EMPTY_FILE.clear()
 
 
 def rules(
@@ -1604,7 +1637,7 @@ def scan(
         batch = todo.pop()
         r = run(command + batch, cwd)
         # When it also crashes on an empty file, it is ast-grep that does not work, whatever the targets are.
-        if crashed(r.returncode) and (crashes or not crashed(run([*command, os.devnull], cwd).returncode)):
+        if crashed(r.returncode) and (crashes or not crashed(run([*command, empty_file()], cwd).returncode)):
             crashes += 1
             if len(batch) > 1 and crashes <= CRASHES:
                 half = len(batch) // 2
@@ -1774,7 +1807,7 @@ def error_spans(files: list[str]) -> None:
     plain = [path for path in files if path not in scripts]
 
     def run_in(folder: str | None) -> None:
-        config = os.devnull
+        config = empty_file()
         if folder is not None:
             config = os.path.join(folder, "sgconfig.yml")
             with open(config, "w") as f:
@@ -2011,7 +2044,7 @@ def search_both(
     """
     # A configuration of our own, so that an sgconfig.yml of the searched project is not read; without a folder to
     # write one in, an empty one.
-    config = os.devnull
+    config = empty_file()
     if folder is not None:
         config = os.path.join(folder, "sgconfig.yml")
         with open(config, "w") as f:
@@ -3085,7 +3118,7 @@ def defined_elsewhere(names: list[str], paths: list[str]) -> dict[str, str]:
         "--json=compact",
     ]
     try:
-        matches = scan([*command, "--no-ignore", "hidden", "--config", os.devnull, "--"], files, BATCH)[0]
+        matches = scan([*command, "--no-ignore", "hidden", "--config", empty_file(), "--"], files, BATCH)[0]
     except (ScanError, ValueError):
         return {}
     one_spelling(matches, [])
@@ -3671,7 +3704,7 @@ def parsed_comments(path: str, language: str, lines: list[str], shift: int) -> l
     rule = f"{{id: comment, language: {language}, rule: {{kind: comment}}}}"
     command = ["ast-grep", "scan", "--inline-rules", rule, "--json=compact", "--no-ignore", "hidden"]
     try:
-        r = run([*command, "--config", os.devnull, "--", path], None)
+        r = run([*command, "--config", empty_file(), "--", path], None)
         found = [m["range"] for m in json.loads(r.stdout)]
     except (ScanError, ValueError):
         return None
@@ -4643,7 +4676,9 @@ def print_listed(
 
 def pattern_refused(pattern: str) -> str:
     """Why `pattern` cannot be searched for, as a line to print, or ""."""
-    command = ["rg", "--no-config", "--crlf", "-e", pattern, "--", os.devnull]
+    # `-` reads the pattern's input from stdin, which is DEVNULL: os.devnull is `nul` on Windows, which rg
+    # cannot open as a file.
+    command = ["rg", "--no-config", "--crlf", "-e", pattern, "-"]
     try:
         r = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, check=False)
     except (OSError, MemoryError):
@@ -5386,6 +5421,13 @@ def answer(argv: list[str]) -> int:
 
 def cli() -> None:
     """What the start file readdef calls: main() for the command line, then the end of the process."""
+    if sys.platform == "win32":
+        # Windows' stdout and stderr default to a legacy encoding such as cp1252, which cannot encode the
+        # Unicode that a source line or a file name may hold; UTF-8 with replacement prints every character.
+        for stream in (sys.stdout, sys.stderr):
+            if stream is not None and hasattr(stream, "reconfigure"):
+                with contextlib.suppress(OSError, ValueError):
+                    stream.reconfigure(encoding="utf-8", errors="replace")
     for number in STOPPED:  # what the caller has set to be ignored, as nohup does, stays ignored
         if signal.getsignal(number) != signal.SIG_IGN:
             signal.signal(number, stop)
@@ -5401,6 +5443,7 @@ def cli() -> None:
         sys.stdout.flush()
     except OSError as e:  # a full disk or a closed pipe; 1 would read as not found
         # `readdef X | head` ends by the signal, without a traceback. Only here, after the temporary folder is gone.
+        remove_empty_file()
         if isinstance(e, BrokenPipeError) and hasattr(signal, "SIGPIPE"):  # absent on Windows
             signal.signal(signal.SIGPIPE, signal.SIG_DFL)
             os.kill(os.getpid(), signal.SIGPIPE)
@@ -5408,4 +5451,5 @@ def cli() -> None:
         with contextlib.suppress(OSError):
             print(f"readdef: the output is not complete: {e.strerror or e}", file=sys.stderr, flush=True)
     # Without Python's shutdown, which takes longer than some searches: nothing is left that it would have to do.
+    remove_empty_file()
     os._exit(code)
