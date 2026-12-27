@@ -180,6 +180,17 @@ def test_heading(client):
     assert "Setup body line one." in text
 
 
+def test_a_release_by_version(client, tree):
+    (tree / "CHANGELOG.md").write_text(
+        "## [Unreleased]\n\n## [1.2.3] - 2024-05-01\n\n### Added\n\n- Feature A\n\n## [1.2.2] - 2024-04-01\n\n- Old\n"
+    )
+    text, failed = client.call({"names": ["1.2.3"], "paths": ["CHANGELOG.md"]})
+    assert not failed
+    assert "== CHANGELOG.md:3-7" in text
+    assert "### Added" in text and "- Feature A" in text
+    assert "1.2.2" not in text  # the whole release, not up to its first subsection
+
+
 def test_paths_restrict_the_search(client):
     text, failed = client.call({"names": ["f007"], "paths": ["big.py"]})
     assert not failed

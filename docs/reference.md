@@ -31,6 +31,9 @@ Installing: [README](../README.md#install). This page: [calls](#what-to-ask),
 - A Markdown heading, in quotes: see [Markdown sections](#markdown-sections).
   An argument with a space is a heading when it starts with `#`, a Markdown file
   is named, or it is no list of names.
+- A release of a Markdown changelog, by its version: `1.2.3`, `v1.2.3`,
+  `[1.2.3]`, `Unreleased` or `[Unreleased]`, with or without a date or link
+  after it. See [Markdown sections](#markdown-sections).
 - `Class.method`, `ns::Class::f` or `Class#method`: only the definitions in that
   container. A container is an enclosing definition, a Go receiver, a Rust
   `impl` or `mod`, or a C++ namespace or `Class::`. The outer ones may be left
@@ -272,6 +275,24 @@ A `#` line in front matter or in a code fence is no heading; one in an HTML
 comment is. An underlined heading (`===` or `---`) is one only when its text is a
 single line.
 
+A release is asked for by its version, as the common changelog formats write
+it: `readdef 1.2.3 CHANGELOG.md` prints that release's whole section, from its
+heading to the next heading of the same or a higher level, so its
+`### Added`-style subsections are inside it, not listed below it. The version
+may be typed as `1.2.3`, `v1.2.3`, `[1.2.3]`, `Unreleased` or `[Unreleased]`,
+with or without the date or link the heading carries, and it matches a heading
+that starts with the version — `[1.2.3] - 2024-05-01`,
+`[1.2.3](https://.../compare/...) (2024-05-01)`, `v1.2.3`, an underlined
+`1.2.3 - 2024-05-01` — as Keep a Changelog (keepachangelog.com),
+release-please, conventional-changelog, towncrier's Markdown mode and GitHub's
+release notes write them. Only the version is compared: without brackets, a
+leading `v` or case, and nothing after it. A release is matched without regard
+to case, also in a folder, where a name is matched only in the same case.
+`--outline` gives a release heading its whole section's range. Not covered:
+reStructuredText news files (`.rst` is not parsed), GNU-style `NEWS` and
+`debian/changelog` (no Markdown headings), and changelog files without a `.md`
+suffix (readdef tells Markdown by its suffix).
+
 ## An outline of a file
 
 `readdef --outline FILE [FILE...]` (experimental) prints, for each file, one
@@ -286,7 +307,9 @@ own.
 
 In a Markdown file the headings are listed with their section's range, indented
 by their level; a section runs to the next heading, as `readdef "# Heading"`
-prints it.
+prints it. A heading that is a release by its version gets its whole section's
+range, subsections inside it, as `readdef 1.2.3 CHANGELOG.md` prints it, so the
+outline of a changelog lists the versions with the lines of each release.
 
 A folder, a name, `-e` or `FILE:LINE` together with `--outline` is bad use. A
 file that is not there or not searched is reported and the exit code is 2. A

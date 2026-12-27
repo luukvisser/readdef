@@ -6,6 +6,9 @@
 
 - `readdef NAME`: whole functions, methods, classes, types, constants and variables with line numbers, in Python,
   JavaScript, TypeScript, TSX, Go, Rust, Java, Kotlin, C, C++ and bash; Markdown sections by heading.
+- `readdef 1.2.3 CHANGELOG.md`: a release of a Markdown changelog by its version (`1.2.3`, `v1.2.3`, `[1.2.3]`,
+  `Unreleased`, `[Unreleased]`, with or without a date or link after it), its whole section with its `### Added`-style
+  subsections inside it; `--outline` lists a release heading with its whole section's range.
 - `readdef FILE:LINE` and `FILE:A-B`: the definition around a line, or a range of lines.
 - `readdef -e PATTERN`: the functions around the hits.
 - `readdef --outline FILE...` (experimental): the definitions of each file with their line ranges, without their

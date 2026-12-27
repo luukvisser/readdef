@@ -82,7 +82,10 @@ TOOL = {
             "names": {
                 "type": "array",
                 "items": {"type": "string"},
-                "description": "Definition names, Class.method or '# Heading'; looked up in paths.",
+                "description": (
+                    "Definition names, Class.method, '# Heading' or a changelog release by version like '1.2.3',"
+                    " 'v1.2.3' or 'Unreleased'; looked up in paths."
+                ),
             },
             "locations": {
                 "type": "array",

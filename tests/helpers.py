@@ -26,6 +26,7 @@ USAGE = (
     'example: readdef parse_args Config.load "## Setup" src/ app.py:42\n'
     "a NAME with * or ? is a pattern, as in 'test_*'; FILE A B means FILE:A-B; a folder may come first\n"
     "FILE:A- prints line A to the end of the file, FILE:-N the last N lines\n"
+    "a release by version (1.2.3, v1.2.3, [1.2.3], Unreleased) prints its whole section in a Markdown file\n"
     "an existing file readdef does not parse is printed whole when named and no name is found\n"
     "or: readdef -e PATTERN [PATH...] [FILE:A-B...]"
     "   (the function, or Markdown section, around each line the regex finds; long ones in part)\n"

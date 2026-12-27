@@ -13,6 +13,11 @@ first, with a name after it, is looked up as a name too:
   heading when it starts with `#`, or has a space and a Markdown file is named or it is no list of names. In a
   folder, headings are searched only for a heading and for a NAME without a definition in code, and for a NAME only in
   the same case: one that differs in case is named as near.
+- A release of a Markdown changelog, by its version: `1.2.3`, `v1.2.3`, `[1.2.3]`, `Unreleased` or `[Unreleased]`,
+  with or without a date or link after it. Its whole section is printed, up to the next heading of the same or a
+  higher level, so subsections like `### Added` are inside it, and `--outline` gives the heading that range. Only the
+  version is compared, without brackets, a leading `v` or case, as Keep a Changelog, release-please,
+  conventional-changelog, towncrier's Markdown mode and GitHub's release notes write them.
 - PATH: a later argument that exists, and a first one that also has a `/` or a known file suffix, so `./x` is always
   a path. A first argument that is an existing folder is a path too when a name follows it, and is looked up as a
   name as well: a real definition wins, and when none is found it stays the path, so `src parse` looks up parse
@@ -124,6 +129,7 @@ USAGE = (
     'example: readdef parse_args Config.load "## Setup" src/ app.py:42\n'
     "a NAME with * or ? is a pattern, as in 'test_*'; FILE A B means FILE:A-B; a folder may come first\n"
     "FILE:A- prints line A to the end of the file, FILE:-N the last N lines\n"
+    "a release by version (1.2.3, v1.2.3, [1.2.3], Unreleased) prints its whole section in a Markdown file\n"
     "an existing file readdef does not parse is printed whole when named and no name is found\n"
     "or: readdef -e PATTERN [PATH...] [FILE:A-B...]"
     "   (the function, or Markdown section, around each line the regex finds; long ones in part)\n"
@@ -283,6 +289,11 @@ SETEXT = lazy(r" {0,3}(=+|-+)\s*$")
 FENCE = lazy(r"\s*(`{3,}|~{3,})")
 # A line that starts a quote, table, list item or indented code, so an underline below it makes no setext heading.
 BLOCK_START = lazy(r" {4}|\t| {0,3}(?:[>|]|[-*+](?:\s|$)|\d+[.)]\s)")
+# A release by its version, as the common changelog formats write the heading: `1.2.3`, `v1.2.3`, `[1.2.3]`,
+# `Unreleased`, `[Unreleased]`, with or without a date or link after it (Keep a Changelog, release-please,
+# conventional-changelog, towncrier's Markdown mode, GitHub's release notes). release_key() compares the version
+# alone: without the brackets and a leading `v`, casefolded, and nothing after it.
+RELEASE = lazy(r"\[?\s*(?:v)?(\d+(?:\.\d+)+(?:[-+.]?[0-9A-Za-z][0-9A-Za-z.-]*)?|unreleased(?![0-9A-Za-z]))\s*\]?", re.I)
 # Path characters for one ast-grep run. Windows allows 32,767 for the whole command line: there the rules, which
 # grow with the names, the configuration's path and 200 for the other arguments come off that.
 # Elsewhere, larger batches start ast-grep less often.
@@ -1061,6 +1072,14 @@ def plain_title(text: str) -> str:
     return " ".join(re.sub(r"[`*_]", "", text).split())
 
 
+def release_key(text: str) -> str | None:
+    """The release `text` names, as it is compared: its version without brackets, a leading `v` and case, and
+    nothing after it — a date or link is not part of it. None when `text` starts with no version or `Unreleased`.
+    """
+    m = RELEASE.match(text.strip().lstrip("#").strip())
+    return m[1].casefold() if m else None
+
+
 def md_headings(lines: list[str]) -> list[tuple[int, int, str]]:
     """The line (from 0), level and text of each heading; none in front matter or in a code fence."""
     headings: list[tuple[int, int, str]] = []
@@ -1102,18 +1121,25 @@ def md_lines(path: str) -> list[str]:
 
 
 def md_section(
-    path: str, lines: list[str], headings: list[tuple[int, int, str]], i: int
+    path: str, lines: list[str], headings: list[tuple[int, int, str]], i: int, *, whole: bool = False
 ) -> tuple[tuple[str, int, int], list[str]]:
-    """Heading `i`'s text up to the next heading as (path, first line, last line), and its subheadings."""
+    """Heading `i`'s text up to the next heading as (path, first line, last line), and its subheadings.
+    With `whole`, a release's whole section: up to the next heading of its own level or higher, so that its
+    subsections are printed inside it and none is listed below it.
+    """
     first, level, _ = headings[i]
-    last = headings[i + 1][0] if i + 1 < len(headings) else len(lines)
+    if whole:
+        last = next((n for n, depth, _ in headings[i + 1 :] if depth <= level), len(lines))
+    else:
+        last = headings[i + 1][0] if i + 1 < len(headings) else len(lines)
     while last > first + 1 and not lines[last - 1].strip():
         last -= 1
     below = []
-    for n, depth, _ in headings[i + 1 :]:
-        if depth <= level:
-            break
-        below.append(f"{path}:{n + 1} {lines[n].strip()}")
+    if not whole:
+        for n, depth, _ in headings[i + 1 :]:
+            if depth <= level:
+                break
+            below.append(f"{path}:{n + 1} {lines[n].strip()}")
     return (path, first + 1, last), below
 
 
@@ -1123,7 +1149,8 @@ def sections_by_heading(
     """The sections of a Markdown file under `heading`, each with its subheadings.
 
     Case is ignored; with a list `other_case` it is not, and a heading that differs only in case goes there, as
-    (title, path, line).
+    (title, path, line). A `heading` that is a release by its version is compared by the version alone, without
+    case or the same-case rule, and each match gets its whole section, subsections inside it.
     """
     if lines is None:
         try:
@@ -1131,16 +1158,21 @@ def sections_by_heading(
         except OSError:
             return {}  # a hint says less when the file cannot be read
     headings, wanted = md_headings(lines), plain_title(heading)
+    key = release_key(wanted)
     hits = []
     for i, (n, _, text) in enumerate(headings):
         title = plain_title(text)
+        if key is not None:
+            if release_key(title) == key:
+                hits.append(i)
+            continue
         if title.casefold() != wanted.casefold():
             continue
         if other_case is None or title == wanted:
             hits.append(i)
         else:
             other_case.append((title, path, n + 1))
-    return dict(md_section(path, lines, headings, i) for i in hits)
+    return dict(md_section(path, lines, headings, i, whole=key is not None) for i in hits)
 
 
 def section_at(path: str, line: int) -> tuple[tuple[str, int, int], list[str]] | None:
@@ -1160,7 +1192,9 @@ def markdown_files(folders: list[str], queries: list[str]) -> list[str]:
     command += ["--type-add", "doc:*.{[mM][dD],[mM][aA][rR][kK][dD][oO][wW][nN]}", "--type", "doc"]
     command += ["--ignore-case", "--fixed-strings"]
     for query in queries:  # the longest word of each: marks and links stand between words
-        command += ["-e", max(re.findall(r"[^\W_]+", query), key=len, default="")]
+        # A release is searched by its version's digits, not by a `v` or brackets the heading may not have.
+        word = release_key(plain_title(query)) or query
+        command += ["-e", max(re.findall(r"[^\W_]+", word), key=len, default="")]
     command += ["--", *folders]
     try:
         r = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, check=False)
@@ -2189,10 +2223,12 @@ FORMS = "readdef NAME... [PATH...], -e PATTERN [PATH...], --outline FILE..., --c
 
 def real_argument(a: str) -> bool:
     """Whether `a` can be part of a command that does what was meant: a kept option, a name or list of names, an
-    existing path, a FILE:LINE, or a heading."""
+    existing path, a FILE:LINE, a heading, or a release by its version."""
     if a in MODES or os.path.lexists(a) or LOCATION.fullmatch(a):
         return True
     if a[:1] == "#" and plain_title(a):
+        return True
+    if release_key(plain_title(a)):
         return True
     names = [part for part in re.split(r"[,\s]+", a) if part]
     return bool(names) and all(valid_name(name) for name in names)
@@ -2321,7 +2357,7 @@ def arguments(
             or os.path.splitext(argv[0])[1][1:] in PATH_SUFFIXES
         )
         and any(
-            valid_name(a)
+            (valid_name(a) or release_key(plain_title(a)))
             and not os.path.lexists(a)
             and not a.startswith("-")
             and not LOCATION.fullmatch(a)
@@ -2367,6 +2403,9 @@ def arguments(
                 # An existing file readdef does not parse, named as no name can be: a file, as a later one is.
                 paths.append(not_stdin(arg))
                 locations.append((paths[-1], 1, 0))
+            elif not pathlike and arg[:1] != "-" and release_key(plain_title(arg)):
+                # A release by its version, as a heading query: `1.2.3`, `v1.2.3`, `[1.2.3]`, `[Unreleased]`.
+                headings.append(arg)
             elif pathlike or (i and arg[:1] != "-" and not (names and valid)):
                 paths.append(arg)  # it does not exist
             elif arg == "--agents":
@@ -2503,7 +2542,8 @@ def outline_lines(defs: list[Def]) -> list[str]:
 
 def md_outline_lines(path: str) -> list[str] | None:
     """One line per heading of the Markdown file `path`: its section's range and the heading, indented by its level.
-    None, with the reason printed, when the file cannot be read.
+    A heading that is a release by its version gets its whole section, subsections inside it. None, with the reason
+    printed, when the file cannot be read.
     """
     try:
         lines = md_lines(path)
@@ -2512,8 +2552,9 @@ def md_outline_lines(path: str) -> list[str] | None:
         return None
     headings = md_headings(lines)
     out = []
-    for i, (n, level, _) in enumerate(headings):
-        (_, first, last), _ = md_section(path, lines, headings, i)
+    for i, (n, level, text) in enumerate(headings):
+        # A release heading gets its whole section, as `readdef VERSION FILE` prints it.
+        (_, first, last), _ = md_section(path, lines, headings, i, whole=release_key(plain_title(text)) is not None)
         span = f"{first}" if first == last else f"{first}-{last}"
         out.append(f"{path}:{span} {'  ' * (level - 1)}{lines[n].strip()}")
     return out
