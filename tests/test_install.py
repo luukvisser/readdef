@@ -6,7 +6,11 @@ import shutil
 import subprocess
 import sys
 
+import pytest
 from helpers import ROOT
+
+# Windows needs admin rights for a symlink; a copy of rg beside the interpreter is what the test means to check.
+no_symlink = pytest.mark.skipif(sys.platform == "win32", reason="needs symlink rights")
 
 # What an installer's command does, without `-I`: the arguments are the program's.
 START = (
@@ -36,6 +40,7 @@ def test_a_module_of_the_searched_folder_does_not_stand_for_one_of_python(tmp_pa
     assert (done.returncode, done.stdout, done.stderr) == (0, "== a.py:1-2\n1:def plain():\n2:    pass\n", "")
 
 
+@no_symlink
 def test_the_ast_grep_beside_the_interpreter_is_found_without_it_on_path(tmp_path):
     (tmp_path / "a.py").write_text("def plain():\n    pass\n")
     (tmp_path / "bin").mkdir()
@@ -48,6 +53,7 @@ def test_the_ast_grep_beside_the_interpreter_is_found_without_it_on_path(tmp_pat
 SERVE = "import sys; sys.path.insert(0, sys.argv.pop(1)); import readdef_start; sys.exit(readdef_start.mcp())"
 
 
+@no_symlink
 def test_the_stay_alive_server_finds_the_ast_grep_beside_the_interpreter(tmp_path):
     (tmp_path / "a.py").write_text("def plain():\n    pass\n")
     (tmp_path / "bin").mkdir()

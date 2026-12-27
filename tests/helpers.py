@@ -142,12 +142,23 @@ SOURCES = {
 
 def readdef(*args, cwd, path=None, text=True):
     env = {**os.environ, "PATH": str(path)} if path else None
+    # The product prints UTF-8 on every platform; decode it as such, not as the platform's default encoding.
+    if text:
+        return subprocess.run(
+            [sys.executable, "-I", str(READDEF), *map(str, args)],
+            cwd=cwd,
+            env=env,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            timeout=60,
+        )
     return subprocess.run(
         [sys.executable, "-I", str(READDEF), *map(str, args)],
         cwd=cwd,
         env=env,
         capture_output=True,
-        text=text,
         check=False,
         timeout=60,
     )
@@ -304,7 +315,8 @@ def without_a_temporary_folder(*args, cwd):
         [sys.executable, "-I", "-c", code, str(cwd / "missing"), str(READDEF), *args],
         cwd=cwd,
         capture_output=True,
-        text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
         timeout=60,
     )
@@ -320,7 +332,8 @@ def patched(patch, *args, cwd):
         [sys.executable, "-I", "-c", code, str(READDEF), *args],
         cwd=cwd,
         capture_output=True,
-        text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
         timeout=60,
     )

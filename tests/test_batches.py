@@ -15,6 +15,7 @@ from helpers import (
     TWO,
     block,
     listing,
+    needs_scripts,
     put_same,
     readdef,
     stand_in,
@@ -110,7 +111,7 @@ def test_a_block_that_is_listed_for_one_name_and_printed_for_another_is_printed(
     assert done.stdout.endswith(block("many/z.js", source, 1, 251))
 
 
-@pytest.mark.skipif(shutil.which("true") is None, reason="needs a POSIX system")
+@needs_scripts
 def test_the_listing_does_not_read_the_files(tmp_path):
     def match(n):
         name = {"text": "plain", "range": {"start": {"line": 1, "column": 4}}}

@@ -817,7 +817,7 @@ def has_any(folder: os.PathLike, files: tuple[str, ...]) -> bool:
 
 def read_if_there(path: str) -> str:
     try:
-        with open(path, errors="replace") as f:
+        with open(path, encoding="utf-8", errors="replace") as f:
             return f.read()
     except (OSError, MemoryError):
         return ""
@@ -2441,7 +2441,7 @@ def scripts_under(folders: list[str], names: list[str]) -> list[str]:
         if not script_suffix(file):
             continue
         try:
-            with open(file, errors="replace") as f:
+            with open(file, encoding="utf-8", errors="replace") as f:
                 text = f.read()
         except (OSError, MemoryError):
             continue
@@ -2630,7 +2630,7 @@ def read_lines(path: str) -> list[str]:
     """The lines of `path`, split as ast-grep counts them. A read that runs out of memory raises OSError
     (ENOMEM) instead, so that the callers' cannot-read handling answers for the file and still answers the rest."""
     try:
-        with open(path, errors="replace", newline="") as f:
+        with open(path, encoding="utf-8", errors="replace", newline="") as f:
             lines = f.read().split("\n")
     except MemoryError:
         raise OSError(errno.ENOMEM, os.strerror(errno.ENOMEM)) from None
@@ -2930,7 +2930,7 @@ def unparsed_lines(
         if not (unread or holds_unread_code(file)):
             return False
         try:
-            with open(file, errors="surrogateescape") as f:
+            with open(file, encoding="utf-8", errors="surrogateescape") as f:
                 return not any("\0" in part for part in iter(lambda: f.read(1 << 20), ""))
         except (OSError, MemoryError):
             return False
@@ -2952,7 +2952,7 @@ def unparsed_lines(
     for file, numbers in wanted.items():
         last = max(numbers)
         try:  # split on "\n" only, as ripgrep counts lines, and read no further than needed
-            with open(file, errors="surrogateescape", newline="\n") as f:
+            with open(file, encoding="utf-8", errors="surrogateescape", newline="\n") as f:
                 for number, line in enumerate(f, 1):
                     if number in numbers:
                         texts[file, number] = line.removesuffix("\n")
@@ -4264,7 +4264,8 @@ def print_blocks(
             continue
         try:
             # Split on "\n" only, as ast-grep counts lines: splitlines() also splits on a form feed.
-            with open(path, errors="surrogateescape", newline="") as f:  # kept apart from a U+FFFD of the file
+            # Kept apart from a U+FFFD of the file.
+            with open(path, encoding="utf-8", errors="surrogateescape", newline="") as f:
                 text = f.read()
         except (OSError, MemoryError) as e:
             print(f"readdef: cannot read {path}: {cannot_read(e)}")
@@ -4346,16 +4347,18 @@ def shown(text: str) -> str:
 
 def not_stdin(path: str) -> str:
     """`path` as it is given to other programs and printed: they read `-` as their input, and readdef reads an argument
-    that starts with `#` as a heading.
+    that starts with `#` as a heading. Printed with `/` on every platform, so that output is byte-identical everywhere.
     """
-    return os.path.join(".", path) if path == "-" or path.startswith("#") else path
+    path = path.replace(os.sep, "/")
+    return "./" + path if path == "-" or path.startswith("#") else path
 
 
 def as_argument(path: str) -> str:
     """`path` as a command argument of readdef's own: a leading `-` reads as an option and a leading `#` as a
     heading, so both get a `./` prefix. ripgrep drops a leading `./` from the paths it prints, so a spelling it
-    gave can need one."""
-    return os.path.join(".", path) if path[:1] in ("-", "#") else path
+    gave can need one. Printed with `/` on every platform."""
+    path = path.replace(os.sep, "/")
+    return "./" + path if path[:1] in ("-", "#") else path
 
 
 def missing_path(paths: list[str], *, file: bool = False) -> dict[str, str]:
@@ -4413,7 +4416,8 @@ def rg_lines(pattern: str, paths: list[str]) -> tuple[list[tuple[str, int, str]]
                 text = "[binary line]"
             elif len(text) > CUT:
                 text = f"{text[:CUT]} [cut]"
-            found.append((os.fsdecode(json_bytes(data["path"])), data["line_number"], text))
+            file = os.fsdecode(json_bytes(data["path"])).replace(os.sep, "/")
+            found.append((file, data["line_number"], text))
     return sorted(found), errors
 
 
@@ -5424,10 +5428,11 @@ def cli() -> None:
     if sys.platform == "win32":
         # Windows' stdout and stderr default to a legacy encoding such as cp1252, which cannot encode the
         # Unicode that a source line or a file name may hold; UTF-8 with replacement prints every character.
+        # newline="\n" keeps print() from translating to \r\n, so that output is byte-identical everywhere.
         for stream in (sys.stdout, sys.stderr):
             if stream is not None and hasattr(stream, "reconfigure"):
                 with contextlib.suppress(OSError, ValueError):
-                    stream.reconfigure(encoding="utf-8", errors="replace")
+                    stream.reconfigure(encoding="utf-8", errors="replace", newline="\n")
     for number in STOPPED:  # what the caller has set to be ignored, as nohup does, stays ignored
         if signal.getsignal(number) != signal.SIG_IGN:
             signal.signal(number, stop)

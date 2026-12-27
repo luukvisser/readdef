@@ -116,7 +116,7 @@ DEFINED = {
 def test_a_comment_below_a_literal_is_printed(tmp_path, file, code):
     mark = "#" if file.endswith(".sh") else "//"
     source = f"{code}\n{mark} about\n{mark} more\n{DEFINED[os.path.splitext(file)[1]]}"
-    (tmp_path / file).write_text(source)
+    (tmp_path / file).write_text(source, encoding="utf-8")
     last = source.count("\n")
     assert answer("wanted", file, cwd=tmp_path) == (0, block(file, source, last - 2, last))
 
