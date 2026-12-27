@@ -122,30 +122,17 @@ def queries_chart(data):
     if not data:
         return placeholder(title)
     summary = data["summary"]
-    totals = [("All questions", summary["overall"], "with"), ("Name with a typo", summary["typo"], "with")]
-    totals.append(("Exact name", summary["exact"], "with"))
-    types = [(kind.capitalize(), found, "with") for kind, found in summary["types"].items()]
     arms = summary.get("arms", {})
-    others = []
-    if "mcp" in arms:
-        others.append(("MCP server, all", arms["mcp"]["overall"], "mcp"))
-        others.append(("MCP server, typo", arms["mcp"]["typo"], "mcp"))
-    if "near" in arms:
-        others.append(("--near, typo", arms["near"]["typo"], "near"))
-    groups = [("", totals, True), ("By kind of question, with the command", types, False)]
-    if others:
-        groups.append(("The MCP server instead of the command; --near (experimental)", others, True))
-    if "forced" in arms:
-        only = [("All questions", arms["forced"]["overall"], "forced")]
-        only.append(("Name with a typo", arms["forced"]["typo"], "forced"))
-        groups.append(("The MCP server's tool and no other tool: no Read, Grep or Bash", only, True))
+    sides = (("With the command", "with"), ("MCP server", "mcp"), ("Only its tool", "forced"))
+    rows = [(label, arms[arm]["overall"] if arm in arms else summary["overall"], arm) for label, arm in sides]
+    rows = [row for row in rows if row[2] == "with" or row[2] in arms]
+    groups = [("Questions about one function", rows, True)]
     if sites := summary.get("call sites"):
-        rows = [("With the command", sites["overall"], "with")]
-        rows += [("MCP server", sites["arms"]["mcp"]["overall"], "mcp")] if "mcp" in sites["arms"] else []
-        rows += [("Only its tool", sites["arms"]["forced"]["overall"], "forced")] if "forced" in sites["arms"] else []
-        rows += [("--near, typo", sites["arms"]["near"]["typo"], "near")] if "near" in sites["arms"] else []
-        if "callers" in sites["arms"]:
-            rows.append(("--callers named (experimental)", sites["arms"]["callers"]["overall"], "callers"))
+        rows = [
+            (label, sites["arms"][arm]["overall"] if arm != "with" else sites["overall"], arm)
+            for label, arm in sides
+            if arm == "with" or arm in sites["arms"]
+        ]
         groups.append(("Call sites: list every call of a function in a folder (right: the whole list)", rows, True))
     columns = (("weighted", "Cost", 270), ("tool_calls", "Tool calls", 470))
 
@@ -198,6 +185,7 @@ def queries_chart(data):
     notes = [
         f"{asked}, {data['rounds']} runs on each side, model {', '.join(data['versions']['model_id'])}.",
         "Cost: tokens weighted by their price. A line is a 95 % interval. Each row is against runs without readdef.",
+        "One small model and Python only, with questions picked so that readdef has something to do.",
     ]
     parts += [text(20, y + 18 + 18 * number, note, "muted") for number, note in enumerate(notes)]
     return svg(760, y + 18 * len(notes) + 16, title, parts)
