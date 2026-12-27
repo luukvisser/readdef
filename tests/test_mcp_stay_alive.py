@@ -1030,8 +1030,11 @@ def test_a_call_that_cannot_open_its_pipes_keeps_no_file_open(command, tree, mod
 
     client = Client(command, tree, env=mode)
     try:
-        client.send_message({"jsonrpc": "2.0", "id": "a", "method": "ping"})
-        client.read_message()
+        # One call before the baseline, so that the backend's one-time setup is done: on Python 3.14, importing
+        # ctypes (for the death signal — at the preload in the fork backend, at the first call in the subprocess
+        # one) keeps the interpreter binary open, as readlink /proc/<pid>/fd/3 shows. No call's pipes stay open,
+        # so the repeated failing calls below must leave the descriptor set exactly as the baseline has it.
+        client.call(FAST)
         used = {int(fd) for fd in os.listdir(f"/proc/{client.proc.pid}/fd")}
         free = [fd for fd in range(64) if fd not in used]
         # Room for three more descriptors: the first of a call's two pipes, not the second.
