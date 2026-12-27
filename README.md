@@ -102,6 +102,8 @@ Median of one lookup, geometric mean over the ten languages, on an Intel N150:
 
 Caveat: `rg` is faster — it prints lines, not definitions — and so are probe and a running Serena in a named file; a step of an agent's model takes seconds, so these differences hardly show in a task.
 
+Serena keeps state: a running language server with its index of your project, which it updates as files change. It is timed here already running; once per session it also takes 8.4 s to start and at least 24.9 s for its first lookup in a whole project. readdef needs no index and reads the files on each call.
+
 ### Agent tasks, with and without readdef
 
 ![Change per task with readdef in total time, cost and tool calls: over all 16 tasks, cost is 9 % lower and there are 20 % fewer tool calls; time shows no difference](https://raw.githubusercontent.com/luukvisser/readdef/main/docs/assets/tasks.svg)
