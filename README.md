@@ -6,7 +6,8 @@
 
 <p align="center">
   <strong>Don't read lines. Read definitions.</strong><br>
-  Print whole functions, classes and Markdown sections by name. Built for coding agents.
+  Print whole functions, classes and Markdown sections by name. Built for coding agents.<br>
+  <strong>No index:</strong> nothing to build, store or keep up to date. It reads your files as they are on each call.
 </p>
 
 `readdef` is a command-line tool and MCP server that lets coding agents (Claude Code, Codex and others) read a whole function, class or Markdown section by name instead of guessing line ranges. It uses the syntax tree (ast-grep) for Python, TypeScript, JavaScript, Go, Rust, Java, Kotlin, C, C++, bash and Markdown, and saves tokens and model turns.
