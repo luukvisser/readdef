@@ -395,6 +395,7 @@ def empty_file() -> str:
                 _EMPTY_FILE.append(path)
                 atexit.register(remove_empty_file)
             except OSError:
+                # shortcut: ast-grep cannot read `nul`, so the search fails; write no file elsewhere
                 _EMPTY_FILE.append(os.devnull)
     return _EMPTY_FILE[0]
 
@@ -884,7 +885,8 @@ def in_repository(search: list[str], folder: str) -> list[str] | None:
     files = ripgrep([*search, *others, "--", "."], cwd=root)
     if files is None:
         return None
-    files = [os.path.join(folder, file[len(below) :]) for file in files if file.startswith(below)]
+    # Printed with / on every platform, as not_stdin() spells a path; os.path.join gives "\" on Windows.
+    files = [os.path.join(folder, file[len(below) :]).replace(os.sep, "/") for file in files if file.startswith(below)]
     # None at all can mean that the root's ignore files leave out the folder, which ast-grep searches all the same.
     # ast-grep does not read .rgignore files, so with one of them ripgrep could leave out more.
     if (parts and not files) or ripgrep(["--files", *others, "-g", ".rgignore", "--", "."], cwd=root) != []:
@@ -3310,7 +3312,7 @@ def lookup(
         else:
             cased = {name.casefold() for name in missed}  # a heading is compared without case
             hits = [at for word, at in seen.items() if word.casefold() in cased]
-            others = sorted({file for at in hits for file, _ in at if file.lower().endswith(MARKDOWN)})
+            others = sorted({not_stdin(file) for at in hits for file, _ in at if file.lower().endswith(MARKDOWN)})
             others += markdown_files(folders, headings) if headings else []
     sections, other_case, unread = markdown_sections(queries, markdown, others, without + headings, set(requests))
     failed |= unread
@@ -3605,13 +3607,14 @@ def slash_after_bracket(text: str) -> bool:
 def heredoc_end(text: str, m: re.Match[str], ends: dict[str, dict[str, list[int]]]) -> int:
     """Where the here-document that `m` starts ends, or `m` itself without a line that ends it.
 
-    `ends` is filled on the first call: for `<<` and for `<<-`, where each line of `text` is.
+    `ends` is filled on the first call: for `<<` and for `<<-`, where each line of `text` is, without its
+    carriage return: a file with CRLF line breaks ends a here-document as one with LF breaks does.
     """
     if not ends:
         at = 0
         for line in text.split("\n"):
             for dash, word in (("", line), ("-", line.lstrip("\t"))):
-                ends.setdefault(dash, {}).setdefault(word, []).append(at + len(line))
+                ends.setdefault(dash, {}).setdefault(word.removesuffix("\r"), []).append(at + len(line))
             at += len(line) + 1
     word = next(w for w in m.group("single", "double", "bare") if w is not None)
     body = text.find("\n", m.end())
@@ -5000,7 +5003,8 @@ def ref(source: Source) -> tuple[str, str]:
 
 def binary_lines(path: str, first: int, last: int) -> str:
     """What is said of lines that are not printed of a file with a NUL byte, which FILE:A-B takes as binary."""
-    file = quoted(os.path.join(".", path) if path.startswith("-") else path)  # sed reads a leading "-" as an option
+    # Printed with / on every platform, as not_stdin() spells a path; os.path.join would give ".\" on Windows.
+    file = quoted("./" + path if path.startswith("-") else path)  # sed reads a leading "-" as an option
     return f"not printed, and the file has a NUL byte: read them with sed -n '{first},{last}p' {file}"
 
 

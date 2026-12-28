@@ -55,6 +55,7 @@ def test_a_bad_range_in_a_list_is_bad_use(tmp_path, spots):
     assert answer("a.py:" + spots, cwd=tmp_path) == (2, USAGE)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a Windows file name cannot contain a colon")
 def test_a_file_named_like_a_list_of_lines_is_a_path(tmp_path):
     (tmp_path / "a.py:1,2").write_text("def one():\n    pass\n")
     (tmp_path / "a.py").write_text(LINES_OF)

@@ -156,6 +156,7 @@ def test_the_files_with_hits_are_read_by_one_ast_grep_run(tmp_path):
     assert log.read_text() == "run\n"
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="needs a program without .exe")
 def test_a_hit_in_a_file_without_definitions_needs_no_ast_grep(tmp_path):
     (tmp_path / "a.yml").write_text("key: KEY\n")
     bare = tmp_path / "bin"

@@ -307,6 +307,8 @@ NO_FOLDER = (
 
 
 def without_a_temporary_folder(*args, cwd):
+    if sys.platform == "win32":
+        pytest.skip("ast-grep cannot read nul as its configuration")
     code = (
         "import runpy, sys, tempfile; tempfile.tempdir = sys.argv.pop(1); "
         "runpy.run_path(sys.argv.pop(1), run_name='__main__')"
@@ -385,6 +387,9 @@ def repository(tmp_path, monkeypatch, files):
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
+    if os.name == "nt":
+        # On Windows Python's expanduser and the Rust tools read the home from USERPROFILE, not from HOME.
+        monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
     (tmp_path / "repo").mkdir()
     subprocess.run(["git", "init", "-q"], cwd=tmp_path / "repo", check=True)

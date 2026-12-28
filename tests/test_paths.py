@@ -182,7 +182,7 @@ def test_an_ignore_file_above_the_searched_folder_counts_as_git_reads_it(tmp_pat
     assert len(kept) == 1
     for path, cwd, prefix in (
         ("sub", tmp_path, ""),
-        (tmp_path / "sub", tmp_path, "%s/" % tmp_path),
+        (tmp_path / "sub", tmp_path, "%s/" % tmp_path.as_posix()),
         (".", tmp_path / "sub", "sub/"),
     ):
         heads = [line[3:] for line in readdef("plain", path, cwd=cwd).stdout.splitlines() if line[:2] == "=="]
