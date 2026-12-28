@@ -270,6 +270,7 @@ def test_a_glob_that_matches_no_file_says_so(tmp_path):
     assert answer("plain", "nope.py", cwd=tmp_path) == (2, "readdef: no such file or directory: nope.py\n")
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a Windows file name cannot hold *")
 def test_an_existing_file_whose_name_holds_glob_characters_wins(tmp_path):
     source = "def weird():\n    pass\n"
     (tmp_path / "we*ird.py").write_text(source)
