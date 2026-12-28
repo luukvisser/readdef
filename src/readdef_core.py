@@ -2129,6 +2129,10 @@ def search(
     except ScanError as e:
         sys.stdout.write(e.args[1])
         return None
+    except ValueError:
+        # ast-grep printed no JSON, as search_cleaned() says of its own second search.
+        sys.stdout.write("readdef: ast-grep's output cannot be read\n")
+        return None
     for warning in warnings:
         print(warning)
     return matches, stderr, lost, cleaned, bool(warnings)
@@ -4028,6 +4032,10 @@ def locate(
     a file could not be searched, definitions()'s doubtful ends, and the blocks that are ranges. None when ast-grep
     fails.
     """
+    # Each path as not_stdin() spells it: outline() keys its definitions by the spelling given here, while
+    # one_spelling() gives the matches the spelling not_stdin() makes of their files, so a spelling that
+    # not_stdin() rewrites — a backslash on Windows, a leading # — would make the two differ.
+    locations = [(not_stdin(path), a, b) for path, a, b in locations]
     blocks: dict[tuple[str, int, int], list[str]] = {}
     missing: list[str] = []
     failed = False
@@ -4410,7 +4418,14 @@ def rg_lines(pattern: str, paths: list[str]) -> tuple[list[tuple[str, int, str]]
     room = WINDOWS_LINE - len(pattern) if os.name == "nt" else BATCH
     for batch in batches(list(files.values()), room):
         out = run(["rg", "--no-config", "--json", "--text", *search, "--", *batch])
-        for record in map(json.loads, out.splitlines()):
+        try:
+            records = list(map(json.loads, out.splitlines()))
+        except json.JSONDecodeError as e:
+            # A line that is no JSON means the tool is broken, not that the search failed: say so with the line,
+            # and read no further output of it.
+            errors.append(f"rg: its output is not JSON: {e.doc[:80]!r}")
+            break
+        for record in records:
             if record["type"] != "match":
                 continue
             data = record["data"]

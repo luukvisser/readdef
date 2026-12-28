@@ -177,24 +177,18 @@ def real_rg(folder):
     if os.name == "posix" and not (folder / "rg").exists():
         (folder / "rg").write_text('#!/bin/sh\nexec %s "$@"\n' % shlex.quote(str(shutil.which("rg"))))
         (folder / "rg").chmod(0o755)
-    elif os.name == "nt" and not (folder / "rg.exe").exists():
-        tool_link(folder, "rg")  # a copy: Windows finds only a program with .exe on PATH
     return folder
 
 
-def tool_link(folder, name):
-    """The program `name` from PATH as one in `folder`, for a test whose PATH is that folder: a link to it, with
-    the .exe Windows needs to find a program on PATH. On Windows a copy, which needs no symlink rights. Not for a
-    folder where a test writes its own program of that name: on posix the link would write through to the real one.
-    """
-    target = shutil.which(name)
+def tool_path(folder, *names):
+    """A PATH for a test that needs the programs `names` and little else: on posix `folder` with a link to each,
+    on Windows the folders the programs are already in. Not copies there: a copied launcher shim cannot be trusted
+    to find its target, and every test that passes on Windows runs the shim in its own folder."""
     if os.name == "nt":
-        link = folder / (name + ".exe")
-        shutil.copy(target, link)
-    else:
-        link = folder / name
-        link.symlink_to(target)
-    return link
+        return os.pathsep.join(dict.fromkeys(os.path.dirname(shutil.which(name)) for name in names))
+    for name in names:
+        (folder / name).symlink_to(shutil.which(name))
+    return str(folder)
 
 
 def stand_in(folder, script):
@@ -392,7 +386,7 @@ def crashing(folder, log, die=KILLED, only=".*"):
 def answer(*args, cwd):
     """(exit code, stdout) of a run that must leave stderr empty."""
     done = readdef(*args, cwd=cwd)
-    assert done.stderr == ""
+    assert done.stderr == "", done.stderr
     return done.returncode, done.stdout
 
 

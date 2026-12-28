@@ -23,7 +23,7 @@ from helpers import (
     of_lines,
     readdef,
     repository_of,
-    tool_link,
+    tool_path,
 )
 
 
@@ -398,9 +398,7 @@ def test_a_warning_of_ripgrep_about_an_ignore_file_is_not_a_failed_search(tmp_pa
     (tmp_path / "sub" / "a.py").write_bytes(DEFINITION)
     (tmp_path / "sub" / ".ignore").write_text("{a\n")
     (tmp_path / "bin").mkdir()
-    for tool in ("ast-grep", "rg"):
-        tool_link(tmp_path / "bin", tool)
-    done = readdef("-e", "NOMATCH", "sub", cwd=tmp_path, path=tmp_path / "bin")
+    done = readdef("-e", "NOMATCH", "sub", cwd=tmp_path, path=tool_path(tmp_path / "bin", "ast-grep", "rg"))
     assert (done.returncode, done.stdout, done.stderr) == (1, "readdef: no hit: NOMATCH\n", "")
 
 

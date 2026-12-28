@@ -381,6 +381,14 @@ def test_a_file_that_the_second_search_cannot_read_keeps_the_first(tmp_path, err
 
 
 @needs_scripts
+def test_a_first_search_whose_output_cannot_be_read_says_so_and_exits_2(tmp_path):
+    stand_in(tmp_path, "print('no JSON')\n")
+    (tmp_path / "a.py").write_text("def plain():\n    pass\n")
+    done = readdef("plain", "a.py", cwd=tmp_path, path=tmp_path)
+    assert (done.returncode, done.stdout, done.stderr) == (2, "readdef: ast-grep's output cannot be read\n", "")
+
+
+@needs_scripts
 def test_a_second_search_whose_output_cannot_be_read_keeps_the_first(tmp_path):
     real = shutil.which("ast-grep")
     stand_in(

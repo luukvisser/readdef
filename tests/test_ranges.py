@@ -1,11 +1,13 @@
 """readdef: FILE:A-B and whole files."""
 
 import os
+import runpy
 import shutil
 import sys
 
 import pytest
 from helpers import (
+    CORE,
     LOST,
     USAGE,
     answer,
@@ -16,8 +18,8 @@ from helpers import (
     of_lines,
     patched,
     readdef,
-    real_rg,
     stand_in,
+    tool_path,
 )
 
 RANGED = "x = 1\n\n\n@dec\ndef one():\n    a\n    b\n\n\ndef two():\n    c\n    d\n"
@@ -144,7 +146,7 @@ def test_a_range_of_a_file_without_definitions_needs_no_ast_grep(tmp_path, file)
     source = "# one\ndef f():\n  two: 1\n"
     (tmp_path / file).write_text(source)
     (tmp_path / "bin").mkdir()
-    done = readdef(file + ":1-2", cwd=tmp_path, path=real_rg(tmp_path / "bin"))
+    done = readdef(file + ":1-2", cwd=tmp_path, path=tool_path(tmp_path / "bin", "rg"))
     assert (done.returncode, done.stdout, done.stderr) == (0, block(file, source, 1, 2), "")
 
 
@@ -291,3 +293,14 @@ def test_a_range_to_the_end_of_a_file_that_is_not_parsed(tmp_path):
     (tmp_path / "a.log").write_text("one\ntwo\nthree\n")
     assert answer("a.log:2-", cwd=tmp_path) == (0, block("a.log", "one\ntwo\nthree\n", 2, 3))
     assert answer("a.log:-2", cwd=tmp_path) == (0, block("a.log", "one\ntwo\nthree\n", 2, 3))
+
+
+def test_a_whole_file_location_spelled_with_a_hash_is_read_under_its_printed_spelling(tmp_path, monkeypatch):
+    # Any spelling of an existing file must do: one_spelling() rewrites the files of the matches through
+    # not_stdin(), which prefixes a leading #, while outline() keys its definitions by the spelling it is given.
+    (tmp_path / "#x.py").write_text("def f():\n    pass\n")
+    monkeypatch.chdir(tmp_path)
+    locate = runpy.run_path(str(CORE))["locate"]
+    blocks, missing, failed, _, _ = locate([("#x.py", 1, 0)])
+    assert (missing, failed) == ([], False)
+    assert sorted(blocks) == [("./#x.py", 1, 2)]
