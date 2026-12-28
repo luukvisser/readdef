@@ -1,7 +1,28 @@
-# The checks of CI, run on every commit at the versions uv.lock pins. The hooks are local and call
-# `uv run --locked`, so this file lists no versions of its own. Each hook checks the whole tree, as CI
-# does, not only the staged files. Set-up: `uv sync`, then `pre-commit install` (https://pre-commit.com).
+# Run on every commit: the checks of CI (ruff, ty and the lock at the versions uv.lock pins, zizmor), plus
+# file, workflow and secret checks CI does not run. Each local hook checks the whole tree, as CI does.
+# Set-up: `uv sync`, then `pre-commit install` (https://pre-commit.com).
 repos:
+  - repo: https://github.com/pre-commit/pre-commit-hooks
+    rev: v6.0.0
+    hooks:
+      - id: check-yaml
+      - id: check-toml
+      - id: check-merge-conflict
+      - id: check-added-large-files
+  - repo: https://github.com/rhysd/actionlint
+    rev: v1.7.12
+    hooks:
+      - id: actionlint
+        # actionlint 1.7.12 does not know GitHub's `uses: $/...` (this repository, this commit)
+        args: ["-ignore", 'reusable workflow call "\$/']
+  - repo: https://github.com/zizmorcore/zizmor-pre-commit
+    rev: v1.33.1 # the version ci.yml runs
+    hooks:
+      - id: zizmor
+  - repo: https://github.com/gitleaks/gitleaks
+    rev: v8.30.1
+    hooks:
+      - id: gitleaks
   - repo: local
     hooks:
       - id: ruff-check
