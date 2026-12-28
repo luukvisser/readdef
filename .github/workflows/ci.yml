@@ -71,7 +71,21 @@ jobs:
       - name: Install ripgrep (Windows)
         if: runner.os == 'Windows'
         run: choco install ripgrep -y
+      - name: Get the GDScript grammar (Linux)
+        if: runner.os == 'Linux'
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          repository: PrestonKnopp/tree-sitter-gdscript
+          ref: 872e2e96905892c954da4101c74b884d0155f4d8 # main of 2026-10-21, as in docs/languages.md
+          path: tree-sitter-gdscript
+      - name: Compile the GDScript grammar (Linux)
+        if: runner.os == 'Linux'
+        run: cc -shared -fPIC -O2 -I src -o gdscript.so src/parser.c src/scanner.c
+        working-directory: tree-sitter-gdscript
       - run: uv run --locked pytest -n auto
+        env: # the tests of GDScript are skipped without it
+          READDEF_TEST_GDSCRIPT: ${{ runner.os == 'Linux' && format('{0}/tree-sitter-gdscript/gdscript.so', github.workspace) || '' }}
 
   package:
     runs-on: ubuntu-latest

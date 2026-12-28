@@ -177,6 +177,9 @@ behind `env`):
   `typealias`. Rust: fns, structs, enums, unions, traits, type aliases and
   `macro_rules!`. Java: classes, interfaces, `@interface`, enums, records,
   methods. Bash: functions.
+- GDScript, only with `READDEF_GDSCRIPT` ([how to set it up](languages.md#gdscript)):
+  functions, `_init`, inner classes, `class_name`, enums and signals. The
+  `class_name` of a file is a container of all that is in it: `Player.jump`.
 - C and C++: functions and methods, classes, structs, unions and enums with a
   body, typedefs, `using NAME =`, concepts and `#define`. A `.h` file is read as
   C++, which reads C headers too.
@@ -195,13 +198,15 @@ a function is not a result.
   constants. Kotlin: `val` and `var` of a file, an object or a companion object.
 - C and C++: variables of a file or namespace that begin in the first column.
 - Bash: assignments outside functions and subshells.
+- GDScript: `var` and `const` outside functions, setters and getters, a `var`
+  with its setter and getter.
 
 Of several assignments to one name in a Python or bash file, the first is
 printed, followed by `NAME also assigned: path:N, path:M` (at most 50 places).
 A function and a variable with one name are both printed.
 
 A definition starts at its first decorator (Python, JavaScript, TypeScript,
-TSX), attribute (Rust) or `template <...>` line (C++). Java and Kotlin
+TSX), annotation (GDScript), attribute (Rust) or `template <...>` line (C++). Java and Kotlin
 annotations are part of it. Lines are printed whole.
 
 The comment above a definition, back to the code before it, is printed with it

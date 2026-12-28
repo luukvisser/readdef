@@ -66,7 +66,8 @@ callee's last name only, so an alias or a call through a variable is missed. A N
 definition, and the exit code is 1.
 
 Languages, by file extension, or without one by the `#!` line: Python, JavaScript, TypeScript, TSX, Go, Kotlin,
-Rust, Java, C, C++ (also in .h) and bash. The repository's docs/languages.md
+Rust, Java, C, C++ (also in .h) and bash; GDScript when READDEF_GDSCRIPT is the absolute path of a compiled
+tree-sitter grammar for it, which ast-grep does not bring. The repository's docs/languages.md
 lists the forms found and the limits.
 PATH defaults to the current directory; hidden files are searched and
 gitignored ones are not, unless named. A file ast-grep does not search is
@@ -195,7 +196,7 @@ SPOT = lazy(r"(-?\d+)(?::\d+|-(\d*))?")
 LOCATION = lazy(r"(.*?[^:]):(-?\d+(?::\d+|-\d*)?(?:,-?\d+(?::\d+|-\d*)?)*):?", re.S)
 # An argument with one of these, or with a `/`, is meant as a path.
 PATH_SUFFIXES = frozenset(
-    "py pyi js jsx mjs cjs ts tsx mts cts go rs java kt kts c h cc c++ cpp cu cxx hh hpp ino sh bash "  # noqa: SIM905
+    "py pyi js jsx mjs cjs ts tsx mts cts go rs java kt kts c h cc c++ cpp cu cxx hh hpp ino sh bash gd "  # noqa: SIM905
     "md markdown json yaml yml toml txt".split()
 )
 
@@ -273,6 +274,7 @@ CPP_TYPES = (*C_TYPES, "class_specifier")
 CPP_BY_NAME = ("alias_declaration", "concept_definition")
 # Calls whose result is the function or component they are given.
 WRAPPERS = r"^(React\.)?(memo|forwardRef|useCallback)$"
+GD_KINDS = ("function_definition", "class_definition", "class_name_statement", "enum_definition", "signal_statement")
 # Kotlin's grammar has no name field: the name is a direct child node.
 KOTLIN_KINDS = ("function_declaration", "class_declaration", "object_declaration", "companion_object", "type_alias")
 # The extensions ast-grep picks up in a folder, by its language for them; .h by CONFIG's and by its own.
@@ -289,13 +291,20 @@ EXTENSIONS = {
     "c": "c h",
     "cpp": "h cc c++ cpp cu cxx hh hpp ino",
 }
+# The compiled tree-sitter grammar for GDScript, which ast-grep does not bring: only with it are .gd files read. It is
+# native code that ast-grep loads, so it comes from the user's environment and never from the searched project.
+GDSCRIPT = os.environ.get("READDEF_GDSCRIPT", "")
+if GDSCRIPT:
+    EXTENSIONS["gdscript"] = "gd"
+# What lets ast-grep load that grammar from CONFIG.
+CUSTOM = ["--custom-languages", "allow"] if GDSCRIPT else []
 WALKED = frozenset(suffix for suffixes in EXTENSIONS.values() for suffix in suffixes.split())
 # Files with code that no rule here reads, so that a name that is not found may be defined in one.
 UNREAD = frozenset(
     "ahk asm astro awk bat clj cljc cljs cmd cr cs dart el erl ex exs f f90 f95 fish fs fsi fsx gradle groovy hrl hs "  # noqa: SIM905
     "jl lisp lua m ml mli mm nim nix pas php pl pm ps1 psm1 r rake rb rkt s sc scala scm sol sql sv svelte swift tcl v "
     "vb vim vue zig".split()
-)
+) | ({"gd"} - WALKED)
 C_SUFFIXES = frozenset("c h cc c++ cpp cu cxx hh hpp ino".split())  # noqa: SIM905
 # The languages whose grammar inserts a missing bracket as a zero-width token that the pattern rule in rules()
 # finds, measured on broken samples and on valid real code: no valid file gave a hit in these. TypeScript, Kotlin,
@@ -304,6 +313,10 @@ C_SUFFIXES = frozenset("c h cc c++ cpp cu cxx hh hpp ino".split())  # noqa: SIM9
 MISSING_OK = frozenset("python javascript tsx go rust java bash".split())  # noqa: SIM905
 # ast-grep reads a .h file as C. The C++ grammar reads C headers too, and most C++ is in .h files.
 CONFIG = "languageGlobs: {cpp: ['*.h']}\n"
+if GDSCRIPT:  # a JSON string is a YAML one too, whatever the path holds
+    # ast-grep reads $N as _N there: a `$` starts a node path in GDScript.
+    grammar = f"libraryPath: {json.dumps(GDSCRIPT)}, extensions: [gd], expandoChar: _"
+    CONFIG += f"customLanguages: {{gdscript: {{{grammar}}}}}\n"
 MARKDOWN = (".md", ".markdown")
 ATX = lazy(r" {0,3}(#{1,6})(?:\s|$)")
 SETEXT = lazy(r" {0,3}(=+|-+)\s*$")
@@ -357,7 +370,7 @@ EXPORT = lazy(r"\s*export(\s+default)?\s*$")
 # A comment at the start of a file with one of these words is the file's, not its first definition's.
 LICENCE = lazy(r"copyright|licen[cs]e|spdx", re.I)
 # Where the name of a function or method comes after this word; for the other languages see is_function().
-FUNCTION_WORDS = {"python": "def", "rust": "fn", "kotlin": "fun"}
+FUNCTION_WORDS = {"python": "def", "rust": "fn", "kotlin": "fun", "gdscript": "func"}
 # -e prints a block in part (its first lines or its heading, and CONTEXT lines on each side of each hit) when
 # that leaves out at least SAVED lines.
 CONTEXT = 3
@@ -423,9 +436,11 @@ def rules(
     named = "{field: name, matches: nm}"
 
     docs: list[str] = []
+    if languages is None:  # ast-grep refuses a rule for a language without a grammar
+        languages = set(EXTENSIONS)
 
     def doc(lang: str, alts: list[str], *utils: str, ident: str = "") -> None:
-        if (languages is None or lang in languages) and (variables or not ident.endswith("-var")):
+        if lang in languages and (variables or not ident.endswith("-var")):
             head = f"id: {ident or lang}, language: {lang}, utils: {{{', '.join((nm, *utils))}}}"
             docs.append(f"{{{head}, rule: {{any: [{', '.join(alts)}]}}}}")
 
@@ -682,6 +697,23 @@ def rules(
     after = f"{{any: [{accessors}], follows: {{all: [{kt_property}], stopBy: {{not: {{any: [{between}]}}}}}}}}"
     doc("kotlin", kotlin)
     doc("kotlin", [kt_property, after], ident="kotlin-var")
+    # The name of `_init` is an unnamed node, which only $$N captures; a pattern for any name also matches its `func`.
+    init = f"all: [{{regex: '^_init$'}}, {{regex: '{rx}'}}], pattern: $$N"
+    gd = [*by_name(GD_KINDS), f"{{kind: constructor_definition, has: {{{init}}}}}"]
+    # A local variable or constant stands in one of these.
+    bodies = of(("function_definition", "constructor_definition", "lambda", "set_body", "get_body"))
+    gd_variable = (
+        f"{{any: [{', '.join(by_name(('variable_statement', 'const_statement')))}], "
+        f"not: {{inside: {{any: [{bodies}], stopBy: end}}}}}}"
+    )
+
+    # An annotation on a line of its own is a sibling before its definition.
+    def annotated(alts: list[str]) -> str:
+        between = of(("annotation", "comment"))
+        return f"{{kind: annotation, precedes: {{any: [{', '.join(alts)}], stopBy: {{not: {{any: [{between}]}}}}}}}}"
+
+    doc("gdscript", [*gd, annotated(gd)])
+    doc("gdscript", [gd_variable, annotated([gd_variable])], ident="gdscript-var")
     return "\n---\n".join(docs)
 
 
@@ -727,8 +759,11 @@ def call_rules(names: list[str], languages: set[str] | None = None) -> str:
     last = f"last: {{regex: '(^|[.]){rx[1:]}', pattern: $N}}"
     docs: list[str] = []
 
+    if languages is None:  # as in rules()
+        languages = set(EXTENSIONS)
+
     def doc(lang: str, alts: list[str], *utils: str) -> None:
-        if languages is None or lang in languages:
+        if lang in languages:
             head = f"id: {lang}-call, language: {lang}, utils: {{{', '.join((nm, *utils))}}}"
             docs.append(f"{{{head}, rule: {{any: [{', '.join(alts)}]}}}}")
 
@@ -801,6 +836,8 @@ def call_rules(names: list[str], languages: set[str] | None = None) -> str:
     kt_member = "{has: {kind: navigation_expression, has: {kind: navigation_suffix, has: " + kt_name + "}}}"
     kt_rule = "{kind: call_expression, all: [{has: {kind: call_suffix}}, {any: [" + kt_plain + ", " + kt_member + "]}]}"
     doc("kotlin", [kt_rule])
+    # GDScript has a kind for a call at the end of a chain, a.b(), and one for super(), whose word is no identifier.
+    doc("gdscript", [f"{{any: [{{kind: call}}, {{kind: attribute_call}}], has: {plain}}}"])
     # In bash a call is a command, and its name is the callee.
     doc("bash", ["{kind: command, has: {field: name, matches: nm}}"])
     return "\n---\n".join(docs)
@@ -1834,7 +1871,7 @@ def error_spans(files: list[str]) -> None:
     program = shutil.which("ast-grep") if os.name == "posix" else None
     program = os.path.abspath(program) if program else "ast-grep"
     rule_text = error_rules(present_languages(files))
-    command = [program, "scan", "--inline-rules", rule_text, "--json=compact"]
+    command = [program, "scan", *CUSTOM, "--inline-rules", rule_text, "--json=compact"]
     command += ["--no-ignore", "hidden"]
     scripts = {path: suffix for path in files if (suffix := script_suffix(path))}
     plain = [path for path in files if path not in scripts]
@@ -1855,7 +1892,7 @@ def error_spans(files: list[str]) -> None:
         except (OSError, ScanError, ValueError):
             return
 
-    if not scripts and not any(os.path.splitext(path)[1][1:].lower() in C_SUFFIXES for path in plain):
+    if not scripts and not any(needs_config(path) for path in plain):
         run_in(None)
         return
     try:  # a folder for the config and the copies of scripts, kept safe against a signal as in_temporary_folder()
@@ -2150,7 +2187,7 @@ def search(
         rule_text += "\n---\n" + errors  # small search: the -error rules cost less than a second run
     else:
         ride = False
-    command = [program, "scan", "--inline-rules", rule_text, "--json=compact"]
+    command = [program, "scan", *CUSTOM, "--inline-rules", rule_text, "--json=compact"]
     # entity: one stderr line for each file, with why it was skipped.
     command += ["--no-ignore", "hidden", "--inspect=entity"]
     try:
@@ -2179,6 +2216,11 @@ def searched_bytes(targets: list[str]) -> int | None:
     return total
 
 
+def needs_config(path: str) -> bool:
+    """Whether ast-grep reads the file `path` as it should only with CONFIG, or it is C or C++, read a second time."""
+    return os.path.splitext(path)[1][1:].lower() in C_SUFFIXES or language_of(path) == "gdscript"
+
+
 def in_temporary_folder(
     command: list[str],
     targets: list[str],
@@ -2192,11 +2234,8 @@ def in_temporary_folder(
 
     `errors` says the -error rules rode along in `command`: their matches are recorded into SYNTAX.
     """
-    # The folder is for .h files, scripts and the second read of C and C++; named files without any need none.
-    if not any(
-        os.path.isdir(path) or os.path.splitext(path)[1][1:].lower() in C_SUFFIXES or script_suffix(path)
-        for path in targets
-    ):
+    # The folder is for .h and GDScript files, scripts and the second read of C and C++; other named files need none.
+    if not any(os.path.isdir(path) or needs_config(path) or script_suffix(path) for path in targets):
         return search_both(command, None, targets, rule_text, names, noun=noun, errors=errors)
     import tempfile  # noqa: PLC0415 - here: most runs on named files need none
 
@@ -2596,6 +2635,8 @@ def outline(
 KEPT_DECORATORS = frozenset(("property", "staticmethod", "classmethod", "setter", "deleter"))
 # The word a Python definition's header starts with, on the same line as its name.
 PY_HEADER = lazy(r"\b(?:async\s+)?(?:def|class|type)\b")
+# The same of a GDScript definition.
+GD_HEADER = lazy(r"\b(?:(?:static\s+)?func|class|class_name|enum|signal)\b")
 # A decorator on a line of its own, with its dotted name.
 DECORATOR = lazy(r"@([A-Za-z_][\w$]*(?:\.[A-Za-z_][\w$]*)*)")
 # The brackets a header is cut at the body opener outside of.
@@ -2658,15 +2699,15 @@ def joined_header(parts: list[str]) -> str:
     return out
 
 
-def python_header(show: list[str], code: list[str], d: Def) -> str:
+def python_header(show: list[str], code: list[str], d: Def, words: re.Pattern[str] = PY_HEADER) -> str:
     """The header of the Python definition `d` on one line: the decorators that change how it is called, and its
     signature, from the `def`, `class` or `type` on its name's line to the `:` that opens the body — without the
     body, the docstring, comments or the other decorators. A `type` alias has no `:`: its logical line is its
     header. The text comes from the display lines, so a comment never lands in it and a string default stays
-    whole; the cut positions are found on the scan lines."""
+    whole; the cut positions are found on the scan lines. With GD_HEADER as `words`, the same of a GDScript one."""
     row = min(d.line, len(show)) - 1
     start = 0
-    for m in PY_HEADER.finditer(code[row], 0, d.column):
+    for m in words.finditer(code[row], 0, d.column):
         start = m.start()  # the last keyword before the name; `async def` is one match
     parts: list[str] = []
     for n in range(d.first - 1, row):  # the lines the span starts at before the name's line: decorators
@@ -2681,6 +2722,9 @@ def python_header(show: list[str], code: list[str], d: Def) -> str:
         stopped = False
         for i in range(start if n == row else 0, len(text)):
             ch = text[i]
+            if ch == "{" and depth == 0 and words is GD_HEADER:  # an enum's
+                end_row, end_col, stopped = n, i, True
+                break
             if ch in OPENERS:
                 depth += 1
             elif ch in CLOSERS:
@@ -2774,6 +2818,8 @@ def header_of(path: str, show: list[str], code: list[str], d: Def) -> str:
     language = language_of(path)
     if language == "python":
         return python_header(show, code, d)
+    if language == "gdscript":
+        return python_header(show, code, d, GD_HEADER)
     if language:
         return brace_header(language, show, code, d)
     return d.name
@@ -2936,6 +2982,9 @@ def containers(definition: Def, defs: list[Def], lines: list[str], code: list[st
     names = []
     if suffix == "rs" or suffix in C_SUFFIXES:
         names = braces_around(code, definition.line, definition.column)
+    if suffix == "gd":  # `class_name X` names the class that the whole file is
+        named = [d for d in defs if re.search(r"\bclass_name\s+$", lines[d.line - 1][: d.column])]
+        names = [d.name for d in named if d.line != definition.line]
     names += [
         d.name
         for d in defs
@@ -3395,6 +3444,7 @@ def defined_elsewhere(names: list[str], paths: list[str]) -> dict[str, str]:
     names = [name for name in names if valid_name(name)]
     roots = sorted({os.path.relpath(root) for path in paths if (root := repository(path))})
     files = [file for file in (with_names(names, roots) if roots else None) or [] if has_definitions(file)]
+    files = [file for file in files if language_of(file) != "gdscript"]  # its grammar needs CONFIG in a folder
     if not files or sum(map(os.path.getsize, files)) > ELSEWHERE_BYTES:
         return {}
     # One run of ast-grep, without the second read of C and C++, which takes longer: a .h file is read as C here.
@@ -3834,6 +3884,7 @@ COMMENTS = {
         r"(?P<comment>#[^\n]*)",
     ),
 }
+COMMENTS["gdscript"] = COMMENTS["python"]  # the same comments and strings
 # The languages in which a `/* */` comment can hold another one.
 NESTING = ("kotlin", "rust")
 COMMENT_MARK = lazy(r"/\*|\*/")
@@ -4078,7 +4129,7 @@ lines_of = functools.cache(read_lines)
 def no_comment_above(path: str, first: int) -> bool:
     """Whether the lines alone show that comment_above() finds nothing, without reading the file for its comments."""
     language = language_of(path)
-    if language not in ("python", "bash", "go", "java", "kotlin", "rust", "c", "cpp"):  # not those with `export`
+    if language in ("", "javascript", "typescript", "tsx"):  # those with `export`
         return False
     try:
         lines = lines_of(path)
@@ -4090,7 +4141,7 @@ def no_comment_above(path: str, first: int) -> bool:
     while n and not lines[n].strip():
         n -= 1
     above = lines[n].removeprefix("\ufeff").strip()
-    if language in ("python", "bash"):
+    if language in ("python", "gdscript", "bash"):
         return bool(above) and not above.startswith("#")
     # In C and C++ a `\` carries a `//` comment on to the next line.
     carried = n > 0 and language in ("c", "cpp") and lines[n - 1].rstrip().endswith("\\")
@@ -4114,8 +4165,8 @@ def comment_above(path: str, first: int) -> tuple[int, int, str]:
     n = first - 1
     while n and (kind := held[n - 1]) is not None:
         if kind >= 0:
-            # A Python comment indented further is in the body of the definition above, as ast-grep counts it.
-            if language == "python" and indent(lines[n - 1]) > indent(lines[first - 1]):
+            # A Python or GDScript comment indented further is in the body of the definition above.
+            if language in ("python", "gdscript") and indent(lines[n - 1]) > indent(lines[first - 1]):
                 break
             if blocks and blocks[-1][0] == n + 1 and blocks[-1][2] == kind:
                 blocks[-1][0] = n
@@ -5718,6 +5769,10 @@ def answer(argv: list[str]) -> int:
     # int() refuses thousands of digits, and no output has that many characters.
     if not (value.isascii() and value.isdigit() and len(value) <= 18 and int(value)):
         print(f"readdef: READDEF_MAX_CHARS is not a positive integer: {value!r}")
+        return 2
+    # Relative, it would name another library in each folder: one of the project that is read, in the worst case.
+    if GDSCRIPT and not (os.path.isabs(GDSCRIPT) and os.path.isfile(GDSCRIPT)):
+        print(f"readdef: READDEF_GDSCRIPT is not the absolute path of a file: {GDSCRIPT!r}")
         return 2
     if argv[:1] not in (["-h"], ["--help"]) and not shutil.which("rg"):
         print("readdef: needs ripgrep (rg), which is not found on PATH")

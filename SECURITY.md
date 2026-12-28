@@ -9,6 +9,8 @@
   The folder stays behind when readdef is killed with `SIGKILL` or Python crashes; what that means for the MCP server
   is in [the reference](docs/reference.md#mcp-server).
 - It gives `ast-grep` a configuration of its own, so a project's `sgconfig.yml` is not used.
+- With `READDEF_GDSCRIPT` set, `ast-grep` loads the library it names, which is native code. Only the environment names
+  it, never a file of the project, and a relative path is refused.
 
 It is meant to be run on code you did not write, but it is no sandbox: the parsers of `ast-grep` read that code.
 

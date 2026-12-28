@@ -17,6 +17,9 @@ uv run ty check
 uv run pytest -n auto
 ```
 
+The tests of GDScript run only when `READDEF_TEST_GDSCRIPT` is the absolute path of a compiled grammar
+([how to build it](docs/languages.md#gdscript)).
+
 The tests run `src/readdef` as a user does, with the `ast-grep` of the environment and the `rg` of the system.
 
 To run these checks on every commit, install [pre-commit](https://pre-commit.com) (`uv tool install pre-commit`) and run

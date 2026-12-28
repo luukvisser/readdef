@@ -1,5 +1,18 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- GDScript, when `READDEF_GDSCRIPT` is the absolute path of a compiled tree-sitter grammar for it, which ast-grep does
+  not bring: functions, `_init`, classes, `class_name`, enums, signals, constants and variables, in every form of call.
+  A value that is no such path is bad use, with exit code 2.
+
+### Changed
+
+- Without that variable, a name that is not found in a folder is said to be in the `.gd` files that hold it, as for
+  other languages that are not read.
+
 ## 0.1.0 (2026-12-28)
 
 ### Added

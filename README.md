@@ -206,7 +206,8 @@ Every form, limit and exit code: [Reference](https://github.com/luukvisser/readd
 
 ## Languages
 
-Python, TypeScript, JavaScript, Go, Rust, Java, Kotlin, C, C++, bash and Markdown.
+Python, TypeScript, JavaScript, Go, Rust, Java, Kotlin, C, C++, bash and Markdown. GDScript with a grammar that you
+[compile yourself](https://github.com/luukvisser/readdef/blob/main/docs/languages.md#gdscript).
 What is found in each: [docs/languages.md](https://github.com/luukvisser/readdef/blob/main/docs/languages.md).
 
 ## When not to use it
