@@ -11,8 +11,11 @@
   subsections inside it; `--outline` lists a release heading with its whole section's range.
 - `readdef FILE:LINE` and `FILE:A-B`: the definition around a line, or a range of lines.
 - `readdef -e PATTERN`: the functions around the hits.
-- `readdef --outline FILE...` (experimental): the definitions of each file with their line ranges, without their
-  bodies; in a Markdown file, the headings with their sections.
+- `readdef --outline FILE...` (experimental), and `outline` in the MCP tool: the definitions of each file with
+  their line ranges and each signature on one line — the name with its parameters, a header over several lines
+  joined, without the body, docstring, comments or decorators but for the Python ones that change the call
+  (`@property`, `@staticmethod`, `@classmethod`); a string default keeps its `#` or `//`; in a Markdown file, the
+  headings with their sections.
 - `readdef --call-lines NAME...` (experimental), and `calls` in the MCP tool: one line per call of NAME, not the
   code around each, as `path:line: name: text` with the name of the innermost function or method around the call
   (a call in no function keeps the bare `path:line:text`); a NAME with no call, and a `-e` pattern with no hit,

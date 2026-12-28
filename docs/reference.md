@@ -312,13 +312,28 @@ suffix (readdef tells Markdown by its suffix).
 
 `readdef --outline FILE [FILE...]` (experimental) prints, for each file, one
 line per definition, in file order and without the bodies:
-`path:first-last name`, or `path:line name` for a definition of one line. A
-definition wholly inside another is indented under it, so a method stands under
-its class and a nested function under its method. Constants and variables are
-not listed. Every line starts with `path:first-last`, so it reads back as
-`FILE:A-B`. A Go method with a receiver and a Rust function in an `impl` stand
-at the top level: a receiver or an `impl` is not a definition with lines of its
-own.
+`path:first-last header`, or `path:line header` for a definition of one line.
+The header is the definition's signature — its name with its parameters, and
+for a class its bases — joined to one line when it spans several, without the
+body or docstring; a trailing comma of a parameter list over several lines
+goes. A definition wholly inside another is indented under it, so a method
+stands under its class and a nested function under its method. Constants and
+variables are not listed. Every line starts with `path:first-last`, so it reads
+back as `FILE:A-B`. A Go method with a receiver and a Rust function in an
+`impl` stand at the top level: a receiver or an `impl` is not a definition with
+lines of its own.
+
+Decorators and annotations are left out, except the Python ones that change how
+the definition is called — `@property` (also `.setter` and `.deleter`),
+`@staticmethod` and `@classmethod` — which stay in front of the signature. A C
+or C++ macro gives its first line, without the `\` that continues it; a
+`template` line stays, as part of the signature. A declaration without a body,
+as an interface method, gives its own lines. A header holds no comment: its
+text is read from the file with comments blanked, so a string default keeps
+its `#` or `//`. The cut is found on the same file with comments and literals
+blanked, so a bracket inside one does not count; in JavaScript, TypeScript,
+TSX, Kotlin and bash only comments and templates are blanked there, so a
+bracket inside a plain string can still miscut it.
 
 In a Markdown file the headings are listed with their section's range, indented
 by their level; a section runs to the next heading, as `readdef "# Heading"`
@@ -591,7 +606,8 @@ with exit code 2 and nothing else printed. A file without definitions gets
 says how to. Over stdin and stdout it serves one tool, `read`, which runs readdef without a shell in the server's
 current folder. Its arguments are `names`, `locations` (`FILE:LINE`, `FILE:A-B,C-D` or `FILE`), `pattern` (as `-e`,
 not with `names`), `calls` (names to list the calls of, as `--call-lines`, not with `names`, `locations` or
-`pattern`) and `paths`. A name, location or path that starts with `-` is refused, and so is a value that holds
+`pattern`), `outline` (files to outline, as `--outline`, not with any other argument) and `paths`. A name, location
+or path that starts with `-` is refused, and so is a value that holds
 a NUL or a lone surrogate.
 
 The result is what readdef prints, under the same size limit. Exit codes 0 and 1 are results; exit 2, a crash and a

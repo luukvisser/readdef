@@ -136,7 +136,7 @@ USAGE = (
     "or: readdef -e PATTERN [PATH...] [FILE:A-B...]"
     "   (the function, or Markdown section, around each line the regex finds; long ones in part)\n"
     "--near (experimental): for a name that is not found, also print the first one suggested for it (not with -e)\n"
-    "or: readdef --outline (experimental) FILE...   (each file's definitions with their line ranges, no bodies)\n"
+    "or: readdef --outline (experimental) FILE...   (each file's definitions: line range and signature, no bodies)\n"
     "or: readdef --callers (experimental) NAME[,NAME...] [PATH...]\n"
     "   (the function around each call of NAME, matched by the callee's last name only)\n"
     "or: readdef --agents   (the instruction text for AGENTS.md or CLAUDE.md)"
@@ -151,6 +151,8 @@ not chained with `;`.
   - Known text in it: `readdef -e PATTERN [PATH...]` prints the functions or Markdown sections around the hits, \
 long ones in part.
   - Known line, range or file: `readdef FILE:LINE`, `readdef FILE:A-B,C-D` or `readdef FILE`.
+  - A file's shape first: `readdef --outline FILE` lists each definition's signature with its line range, \
+without the body.
   - Prefer a name over a whole file or folder: those print everything in them, which costs context.
   - Only where or which, or readdef finds nothing: `rg -n`. Do not print code too."""
 
@@ -2579,11 +2581,203 @@ def outline(
     return defs, cut, skipped, not_read(lost), doubt
 
 
-def outline_lines(defs: list[Def]) -> list[str]:
-    """One line per definition of `defs`, in their order: its file, line range and name, a definition wholly inside
-    another indented under it, so that a method stands under its class.
+# A Python decorator that changes how the definition is called is kept in an outline header; the rest are left out.
+KEPT_DECORATORS = frozenset(("property", "staticmethod", "classmethod", "setter", "deleter"))
+# The word a Python definition's header starts with, on the same line as its name.
+PY_HEADER = lazy(r"\b(?:async\s+)?(?:def|class|type)\b")
+# A decorator on a line of its own, with its dotted name.
+DECORATOR = lazy(r"@([A-Za-z_][\w$]*(?:\.[A-Za-z_][\w$]*)*)")
+# The brackets a header is cut at the body opener outside of.
+OPENERS, CLOSERS = "([{", ")]}"
+# The markers a line starts with that is an attribute or annotation rather than the signature, per language; a
+# language without one keeps its whole span. Java's `@interface` declares a type, it is no annotation.
+ATTRIBUTES = {
+    "java": ("@",),
+    "kotlin": ("@",),
+    "javascript": ("@",),
+    "typescript": ("@",),
+    "tsx": ("@",),
+    "rust": ("#[",),
+    "c": ("[[",),
+    "cpp": ("[[",),
+}
+
+
+def blanked(path: str) -> tuple[list[str], list[str]]:
+    """Two readings of the lines of `path`, aligned column for column. The display lines blank comments but keep
+    literals intact, so that a header holds no comment and a string default keeps its `#` or `//`; the scan lines
+    blank comments and literals, so that a bracket inside one does not count when a header is cut at the token
+    that opens the body. A blanked character keeps its place.
+
+    In the interpolated languages (JavaScript, TypeScript, TSX, Kotlin, bash) the scan lines blank only comments
+    and templates, not plain strings: a bracket inside a plain string there can still miscut a header.
     """
-    lines: list[str] = []
+    lines = read_lines(path)
+    language = language_of(path)
+    text = "\n".join(lines)
+    if language in ("c", "cpp"):
+        show, code = masked(text, literal_of(path))
+    elif language in COMMENTS:
+        show, code = masked(text, COMMENTS[language])
+    elif language in INTERPOLATED:
+        comments, templates = comment_spans(text, path, language)
+        show = blank_spans(text, comments).split("\n")
+        code = blank_spans(text, comments + templates).split("\n")
+    else:
+        show = code = lines
+    return show, code
+
+
+def joined_header(parts: list[str]) -> str:
+    """The parts of a header on one line: no space after an opener or before a closer, one space elsewhere, so that
+    a header over several lines reads as one. A comma before a closer goes, as the one a trailing line leaves, and
+    with it the gap a blanked comment left behind."""
+    out = ""
+    for part in parts:
+        part = part.strip()
+        if not part:
+            continue
+        if part[0] in CLOSERS + ",;:":
+            out = out.rstrip()
+            if part[0] in CLOSERS and out.endswith(","):
+                out = out[:-1].rstrip()
+        if out and out[-1] not in OPENERS and not (part[0] in CLOSERS + ",;:" and out[-1] not in ",;:"):
+            out += " "
+        out += part
+    return out
+
+
+def python_header(show: list[str], code: list[str], d: Def) -> str:
+    """The header of the Python definition `d` on one line: the decorators that change how it is called, and its
+    signature, from the `def`, `class` or `type` on its name's line to the `:` that opens the body — without the
+    body, the docstring, comments or the other decorators. A `type` alias has no `:`: its logical line is its
+    header. The text comes from the display lines, so a comment never lands in it and a string default stays
+    whole; the cut positions are found on the scan lines."""
+    row = min(d.line, len(show)) - 1
+    start = 0
+    for m in PY_HEADER.finditer(code[row], 0, d.column):
+        start = m.start()  # the last keyword before the name; `async def` is one match
+    parts: list[str] = []
+    for n in range(d.first - 1, row):  # the lines the span starts at before the name's line: decorators
+        stripped = show[n].strip()
+        m = DECORATOR.match(stripped)
+        if m and m[1].rsplit(".", 1)[-1] in KEPT_DECORATORS:
+            parts.append(stripped)
+    depth = 0
+    end_row, end_col = row, len(show[row])  # no `:` found: the name's line alone
+    for n in range(row, min(d.last, len(code))):
+        text = code[n]
+        stopped = False
+        for i in range(start if n == row else 0, len(text)):
+            ch = text[i]
+            if ch in OPENERS:
+                depth += 1
+            elif ch in CLOSERS:
+                depth -= 1
+            elif ch == ":" and depth == 0:
+                end_row, end_col, stopped = n, i + 1, True
+                break
+        if stopped:
+            break
+        if depth <= 0 and not text.rstrip().endswith("\\"):
+            end_row, end_col = n, len(text)  # a `type` alias: its logical line ends here
+            break
+    if end_row == row:
+        parts.append(show[row][start:end_col])
+    else:
+        parts.append(show[row][start:])
+        parts.extend(show[n] for n in range(row + 1, end_row))
+        parts.append(show[end_row][:end_col])
+    return joined_header(parts)
+
+
+def brace_header(language: str, show: list[str], code: list[str], d: Def) -> str:
+    """The header of the definition `d` on one line, for a language with braces: from its first line, past any
+    attribute or annotation, to the `{` or `;` that opens the body — without the body or any comment. Closers
+    alone behind the opener stay (`func Plain() {}`), and so does a `template` line, which is part of the
+    signature. A preprocessor line gives its first line, without the `\\` that continues it. With no opener in
+    the span — a declaration without a body, as an interface method — the lines up to the first that ends outside
+    brackets. The text comes from the display lines; the cut positions are found on the scan lines."""
+    last = min(d.last, len(show)) - 1
+    first = min(d.first, len(show)) - 1
+    if language in ("c", "cpp") and code[first].lstrip().startswith("#"):
+        return show[first].rstrip().removesuffix("\\").rstrip()
+    markers = ATTRIBUTES.get(language, ())
+
+    def attribute(n: int) -> bool:
+        stripped = code[n].strip()
+        return bool(markers) and stripped.startswith(markers) and not stripped.startswith("@interface")
+
+    start = first
+    while start < last and attribute(start):  # past the whole attribute, also one over several lines
+        depth = 0
+        while start < last:
+            for ch in code[start]:
+                if ch in OPENERS:
+                    depth += 1
+                elif ch in CLOSERS:
+                    depth -= 1
+            start += 1
+            if depth <= 0:
+                break
+    start = min(start, last)
+    depth = 0
+    cut: tuple[int, int] | None = None
+    flat: int | None = None
+    for n in range(start, last + 1):
+        for i, ch in enumerate(code[n]):
+            if ch in "{;" and depth == 0:
+                cut = n, i + 1
+                break
+            if ch in OPENERS:
+                depth += 1
+            elif ch in CLOSERS:
+                depth -= 1
+        if cut:
+            break
+        if flat is None and depth <= 0:
+            flat = n
+    if cut:
+        n, col = cut
+        extra = 0  # closers alone behind the opener stay; a body behind them does not
+        for i, ch in enumerate(code[n][col:]):
+            if ch in " \t":
+                continue
+            if ch in CLOSERS + ";":
+                extra = i + 1
+            else:
+                break
+        end_row, end_col = n, col + extra
+    else:
+        end_row = flat if flat is not None else start
+        end_col = len(show[end_row])
+    if end_row == start:
+        parts = [show[start][:end_col]]
+    else:
+        parts = [show[start], *show[start + 1 : end_row], show[end_row][:end_col]]
+    return joined_header(parts)
+
+
+def header_of(path: str, show: list[str], code: list[str], d: Def) -> str:
+    """The header of the definition `d` on one line: its signature with its parameters, without the body."""
+    language = language_of(path)
+    if language == "python":
+        return python_header(show, code, d)
+    if language:
+        return brace_header(language, show, code, d)
+    return d.name
+
+
+def outline_lines(path: str, defs: list[Def]) -> list[str]:
+    """One line per definition of `defs` in `path`, in their order: its file, line range and header, a definition
+    wholly inside another indented under it, so that a method stands under its class. When the file cannot be read,
+    the name alone.
+    """
+    try:
+        show, code = blanked(path)
+    except OSError:
+        show = code = []
+    out: list[str] = []
     stack: list[Def] = []  # the definitions that may hold the next one
     for d in defs:
         while stack and stack[-1].last < d.first:
@@ -2591,9 +2785,10 @@ def outline_lines(defs: list[Def]) -> list[str]:
         # `defs` is sorted by first line, so a holder starts no later; one span holds another only when it is larger.
         depth = sum(1 for holder in stack if holder.last >= d.last and (holder.first, holder.last) != (d.first, d.last))
         span = f"{d.first}" if d.first == d.last else f"{d.first}-{d.last}"
-        lines.append(f"{d.path}:{span} {'  ' * depth}{d.name}")
+        header = header_of(path, show, code, d) if show else d.name
+        out.append(f"{d.path}:{span} {'  ' * depth}{header}")
         stack.append(d)
-    return lines
+    return out
 
 
 def md_outline_lines(path: str) -> list[str] | None:
@@ -2617,10 +2812,10 @@ def md_outline_lines(path: str) -> list[str] | None:
 
 
 def outlined(argv: list[str]) -> int:
-    """`readdef --outline FILE...`: the definitions of each file, with their line ranges, without their bodies. A
-    FILE may be a glob, as in the other forms. Bad use: no FILE, a folder, a name, `-e` or FILE:LINE. Exit 0 when
-    every file holds a definition or heading, 1 when one holds none, 2 on bad use, a file that is not there or not
-    searched, or a failed search.
+    """`readdef --outline FILE...`: the definitions of each file, with their line ranges and headers, without their
+    bodies. A FILE may be a glob, as in the other forms. Bad use: no FILE, a folder, a name, `-e` or FILE:LINE. Exit 0
+    when every file holds a definition or heading, 1 when one holds none, 2 on bad use, a file that is not there or
+    not searched, or a failed search.
     """
     if argv[:1] in (["-h"], ["--help"]):
         print(USAGE)
@@ -2667,7 +2862,7 @@ def outlined(argv: list[str]) -> int:
         named = {os.path.normpath(path) for path in code}
         failed |= bool(cut) or bool(unsearched) or bool(crashed & named)
         for path in code:
-            found[path] = outline_lines(defs[path])
+            found[path] = outline_lines(path, defs[path])
     for path in markdown:
         lines = md_outline_lines(path)
         if lines is None:

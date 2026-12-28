@@ -142,7 +142,7 @@ def test_tools_list(client):
     tools = reply["result"]["tools"]
     assert [tool["name"] for tool in tools] == ["read"]
     tool = tools[0]
-    assert set(tool["inputSchema"]["properties"]) == {"names", "locations", "pattern", "calls", "paths"}
+    assert set(tool["inputSchema"]["properties"]) == {"names", "locations", "pattern", "calls", "paths", "outline"}
     assert tool["inputSchema"]["additionalProperties"] is False
     assert tool["annotations"]["readOnlyHint"] is True
     # The answer is sent in every session: it must stay small.
@@ -222,6 +222,35 @@ def test_calls(client):
     assert not failed
     # One line per call, named by the method around it, and no code around it.
     assert text == "sample.py:13: greet:         return greet(name)\n"
+
+
+def test_outline(client):
+    text, failed = client.call({"outline": ["sample.py", "notes.md"]})
+    assert not failed
+    assert text == (
+        "sample.py:6-8 def greet(name):\n"
+        "sample.py:11-13 class Greeter:\n"
+        "sample.py:12-13   def greet(self, name):\n"
+        "notes.md:1-3 # Title\n"
+        "notes.md:5-8   ## Setup\n"
+        "notes.md:10-12   ## Usage\n"
+    )
+
+
+def test_outline_goes_alone(client):
+    for arguments in (
+        {"outline": ["sample.py"], "names": ["greet"]},
+        {"outline": ["sample.py"], "locations": ["sample.py:6"]},
+        {"outline": ["sample.py"], "calls": ["greet"]},
+        {"outline": ["sample.py"], "pattern": "x"},
+        {"outline": ["sample.py"], "paths": ["."]},
+        {"outline": "sample.py"},
+        {"outline": [""]},
+        {"outline": ["-h"]},
+    ):
+        text, failed = client.call(arguments)
+        assert failed, arguments
+        assert text
 
 
 def test_calls_suggests_the_near_defined_name_for_a_misspelling(client):

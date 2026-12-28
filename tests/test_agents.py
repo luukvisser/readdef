@@ -37,4 +37,5 @@ def test_each_form_in_the_text_for_agents_works(tmp_path):
             form = form.replace(placeholder, value)
         printed.append(answer(*form.split(), cwd=tmp_path))
     whole = block("a.py", source, 1, 6)
-    assert printed == [(0, one + two), (0, one), (0, one), (0, one + two), (0, whole)]
+    outlined = "a.py:1-2 def one():\na.py:5-6 def two():\n"
+    assert printed == [(0, one + two), (0, one), (0, one), (0, one + two), (0, whole), (0, outlined)]

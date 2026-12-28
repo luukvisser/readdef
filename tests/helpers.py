@@ -32,7 +32,7 @@ USAGE = (
     "or: readdef -e PATTERN [PATH...] [FILE:A-B...]"
     "   (the function, or Markdown section, around each line the regex finds; long ones in part)\n"
     "--near (experimental): for a name that is not found, also print the first one suggested for it (not with -e)\n"
-    "or: readdef --outline (experimental) FILE...   (each file's definitions with their line ranges, no bodies)\n"
+    "or: readdef --outline (experimental) FILE...   (each file's definitions: line range and signature, no bodies)\n"
     "or: readdef --callers (experimental) NAME[,NAME...] [PATH...]\n"
     "   (the function around each call of NAME, matched by the callee's last name only)\n"
     "or: readdef --agents   (the instruction text for AGENTS.md or CLAUDE.md)\n"
