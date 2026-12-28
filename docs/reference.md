@@ -670,7 +670,16 @@ is absent, calls run one at a time.
 - Also not found: a pure virtual method that returns a function pointer, has its
   name in parentheses or a macro before `= 0`; a K&R function in a `.h`; a
   `main() {}` without a type in a `.c`; `export template`.
-- In redis, leveldb and fmt, not every function is found whole.
+- In redis, leveldb and fmt, every function is found with its whole body,
+  except under the other limits in this section and in three more cases: an
+  `if` with a macro instead of a parenthesized condition, as in
+  `if FMT_CONSTEXPR20 (x) {`, cuts the function at the `if`'s close, with a
+  warning about its braces, and can hide a later member of the same class
+  without one; a macro before the return type inside an `#if` branch the
+  second read leaves out, as in redis's xxhash.h, is printed cut at the
+  header, without a warning; and a pattern query gets no second read, so a
+  definition only that read can parse, such as an operator with a macro before
+  it in fmt's core-test.cc, is not found by a pattern.
 - Some definitions in C and C++ are not found, mostly where macros stand in or
   before the header, and nothing says so when others of that name are found. A
   lowercase macro can hide one too, as in `class dll K : public B, private C`.

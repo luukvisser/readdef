@@ -612,6 +612,17 @@ def rules(
                 "{kind: declaration, has: {kind: init_declarator, all: ["
                 "{has: {field: value, kind: delete_expression}}, {has: {field: declarator, matches: pure}}]}}"
             )
+            # A defaulted member is read as a declaration too; its value is an identifier `default`.
+            defs.append(
+                "{kind: declaration, has: {kind: init_declarator, all: ["
+                "{has: {field: value, kind: identifier, regex: '^default$'}}, "
+                "{has: {field: declarator, matches: pure}}]}}"
+            )
+            # A conversion operator (`operator bool() {`) has an operator_cast declarator, which holds no name
+            # node: the whole declarator is its name, so a pattern over names finds it and a plain name does not.
+            defs.append(
+                "{kind: function_definition, has: {field: declarator, all: [{kind: operator_cast}, {matches: nm}]}}"
+            )
             # These start before the definition they hold, at `template` or `friend`.
             outer = of(("template_declaration", "friend_declaration"))
             utils.append(f"outer: {{{outer}, has: {{any: [{{matches: def}}, {{matches: outer}}]}}}}")
@@ -2975,6 +2986,12 @@ def in_containers(
     by_path, cut, _, unread, _ = outlined
     files: dict[str, tuple[list[str], list[str]]] = {}  # path -> lines, masked lines
     for request in requests:
+        # A pattern expands to the captured names, which can hold separators or
+        # parentheses (an operator's whole declarator); such a request is a
+        # definition name itself, not a container and a name.
+        if direct := found.get(request):
+            wanted[request] = direct
+            continue
         *outer, name = SEPARATOR.split(request)
         spans = found.get(name, set())
         if not outer or not spans:
@@ -3312,8 +3329,14 @@ def hints(
         near = list(dict.fromkeys(near))[:8]
         spelt.update(dict.fromkeys(near))
         close[name] = list(dict.fromkeys([*near, *ranked.get(name, [])]))[:8]
-    asked = list(spelt)
-    added = list(dict.fromkeys(word for near in close.values() for word in near if word not in spelt))
+    # Only identifiers are searched as names: a word ripgrep matched across punctuation (a part of a longer
+    # name, say) would make an invalid regex in rules() and fail the whole search.
+    asked = [word for word in spelt if IDENT.fullmatch(word)]
+    added = [
+        word
+        for word in dict.fromkeys(word for near in close.values() for word in near if word not in spelt)
+        if IDENT.fullmatch(word)
+    ]
     found: dict[str, set[tuple[str, int, int]]] = {}
 
     # What ast-grep has crashed on is reported already.
@@ -3365,7 +3388,11 @@ def hints(
 def defined_elsewhere(names: list[str], paths: list[str]) -> dict[str, str]:
     """Where the repositories of `paths` define each of `names`, which are not defined under `paths`: at most three
     places. Nothing when the files that hold one of the names are too large together.
+
+    Names that are no valid name (a pattern's captured names can hold parentheses) are left out: in rules() they
+    would make an invalid regex and fail the search.
     """
+    names = [name for name in names if valid_name(name)]
     roots = sorted({os.path.relpath(root) for path in paths if (root := repository(path))})
     files = [file for file in (with_names(names, roots) if roots else None) or [] if has_definitions(file)]
     if not files or sum(map(os.path.getsize, files)) > ELSEWHERE_BYTES:
@@ -3560,7 +3587,7 @@ def lookup(
         if closed:
             what = "a folder was" if closed == 1 else f"{closed} folders were"
         note = f" ({what} not searched)"
-    without = [r for r in requests if SEPARATOR.split(r)[-1] not in found]
+    without = [r for r in requests if r not in found and SEPARATOR.split(r)[-1] not in found]
     queries = list(dict.fromkeys(requests + headings))
     folders = [path for path in code if os.path.isdir(path)]
     missed = list(dict.fromkeys(SEPARATOR.split(r)[-1] for r in without))

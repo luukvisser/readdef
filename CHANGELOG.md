@@ -73,3 +73,11 @@
   command, with exit code 2.
 - A read that runs out of memory gets one line `readdef: cannot read FILE: Cannot allocate memory` and exit code
   2, never a traceback; the other files asked are still answered.
+
+### Fixed
+
+- In C and C++, a member with `= default` is found, also in a class whose declaration a macro breaks, and a pattern
+  over names finds an operator whose captured name holds its whole declarator, and a conversion operator such as
+  `operator bool()`, whose `operator_cast` declarator holds no name node.
+- A word that is no identifier, matched across punctuation by the not-found hints or gathered from a pattern's
+  captured names, no longer makes an invalid regex in the rules and fails the whole query with it.
