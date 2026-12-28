@@ -108,6 +108,7 @@ import binascii
 import contextlib
 import errno
 import functools
+import glob
 import io
 import json
 import os
@@ -125,9 +126,10 @@ if sys.platform == "linux":  # only there is the limit below set
 
 USAGE = (
     'usage: readdef NAME... [PATH...] [FILE:LINE|FILE:A-B...]   (NAME, Class.method or "# Heading"; spaces or commas)\n'
-    "without a NAME or heading, each file is printed whole\n"
+    "without a NAME or heading, each file is printed whole, and a folder's files too\n"
     'example: readdef parse_args Config.load "## Setup" src/ app.py:42\n'
-    "a NAME with * or ? is a pattern, as in 'test_*'; FILE A B means FILE:A-B; a folder may come first\n"
+    "a NAME with * or ? is a pattern, as in 'test_*'; a PATH with *, ? or [...] is a glob of files\n"
+    "FILE A B means FILE:A-B; a folder may come first\n"
     "FILE:A- prints line A to the end of the file, FILE:-N the last N lines\n"
     "a release by version (1.2.3, v1.2.3, [1.2.3], Unreleased) prints its whole section in a Markdown file\n"
     "an existing file readdef does not parse is printed whole when named and no name is found\n"
@@ -149,6 +151,7 @@ not chained with `;`.
   - Known text in it: `readdef -e PATTERN [PATH...]` prints the functions or Markdown sections around the hits, \
 long ones in part.
   - Known line, range or file: `readdef FILE:LINE`, `readdef FILE:A-B,C-D` or `readdef FILE`.
+  - Prefer a name over a whole file or folder: those print everything in them, which costs context.
   - Only where or which, or readdef finds nothing: `rg -n`. Do not print code too."""
 
 
@@ -193,10 +196,26 @@ PATH_SUFFIXES = frozenset(
     "py pyi js jsx mjs cjs ts tsx mts cts go rs java kt kts c h cc c++ cpp cu cxx hh hpp ino sh bash "  # noqa: SIM905
     "md markdown json yaml yml toml txt".split()
 )
+
+
+def looks_like_path(arg: str) -> bool:
+    """Whether `arg` is meant as a path by its spelling alone: a dot folder, a `/`, or a known file suffix."""
+    return arg in (".", "..") or "/" in arg or os.sep in arg or os.path.splitext(arg)[1][1:] in PATH_SUFFIXES
+
+
 # git's core.excludesFile, as ripgrep reads it.
 EXCLUDES_FILE = lazy(r'(?im)^\s*excludesfile\s*=\s*"?\s*(\S+?)\s*"?\s*$')
 # What has a meaning of its own in one of ripgrep's globs.
 GLOB_SPECIAL = lazy(r"[*?\[\]{}\\]")
+# What makes a path a glob of files: *, ? and [...]. A bare name with * or ? stays a name pattern (is_pattern).
+GLOB_CHARS = lazy(r"[*?[]")
+
+
+def has_glob(path: str) -> bool:
+    """Whether `path` holds a glob character — *, ? or [ — so it may name several files."""
+    return bool(GLOB_CHARS.search(path))
+
+
 # A class of more lines is not printed whole around a line.
 CLASS_LINES = 150
 # What follows the name of a member that a JavaScript class is set to, also through a chain.
@@ -2324,9 +2343,10 @@ def arguments(
 ) -> tuple[list[str], list[str], list[str], list[tuple[str, int, int | None]], dict[str, str], dict[str, str]]:
     """The names asked for, the headings, the paths, the file, line and last line of each FILE:LINE (None but for a
     range, 0 for the whole file, -1 for one that runs to the end or starts from it), for each name that is also an
-    existing file readdef does not parse, that file, and for the folder named first with a name after it, that
-    folder. Without a name or heading, a PATH that is a file is among the locations, as lines 1 to 0 (its last), and
-    not among the paths. A path may not exist: see missing_path().
+    existing file readdef does not parse, that file, and for each name that is also an existing folder, that folder —
+    the folder named first with a name after it stays a path, a bare one prints its files when the name is not
+    found. Without a name or heading, a PATH that is a file is among the locations, as lines 1 to 0 (its last), and
+    not among the paths. A path may not exist: see missing_path(). Globs are expanded before this reads them.
     """
     requests: list[str] = []
     headings: list[str] = []
@@ -2337,6 +2357,7 @@ def arguments(
     if argv[:1] in (["-h"], ["--help"]):
         raise BadUse(USAGE)
     argv = file_ranges(argv)
+    argv = expand_glob_args(argv)
     # When the arguments are all existing files readdef does not parse, all of them are printed whole, however they
     # are spelled and whether they are separated by spaces or commas. One argument alone keeps the rule below: it is
     # looked up as a name first, and a definition that is found wins.
@@ -2367,13 +2388,7 @@ def arguments(
     )
     markdown = any(arg.lower().endswith(MARKDOWN) and os.path.isfile(arg) for arg in argv)
     for i, arg in enumerate(argv):
-        pathlike = (
-            arg in (".", "..")
-            or "/" in arg
-            or os.sep in arg
-            or os.path.splitext(arg)[1][1:] in PATH_SUFFIXES
-            or (i == 0 and folder_first)
-        )
+        pathlike = looks_like_path(arg) or (i == 0 and folder_first)
         if os.path.exists(arg) and (i or pathlike):
             paths.append(not_stdin(arg))
             if os.path.isfile(arg):
@@ -2399,6 +2414,9 @@ def arguments(
                 # A name that is also an existing file readdef does not parse prints that file when it is not found.
                 if len(names) == 1 and os.path.isfile(arg) and not language_of(arg):
                     files[names[0]] = not_stdin(arg)
+                # A name that is also an existing folder prints the folder's files when it is not found.
+                if len(names) == 1 and os.path.isdir(arg):
+                    folders[names[0]] = not_stdin(arg)
             elif arg[:1] != "-" and os.path.isfile(arg) and not language_of(arg):
                 # An existing file readdef does not parse, named as no name can be: a file, as a later one is.
                 paths.append(not_stdin(arg))
@@ -2431,6 +2449,44 @@ def file_list(folders: list[str]) -> list[str]:
     except (OSError, MemoryError):
         return []
     return [os.path.normpath(os.fsdecode(file)) for file in r.stdout.split(b"\0") if file]  # as ast-grep
+
+
+def expand_glob(pattern: str) -> list[str]:
+    """The existing files the glob `pattern` matches — *, ?, [...] and ** — as a folder search would find them:
+    hidden files too, gitignored ones not, and no folders. The files are those ripgrep lists under the folder the
+    pattern starts in, so its ignore rules are a folder search's. A file whose name holds glob characters is
+    matched like any other; the caller does not expand a pattern that exists as written, so it wins."""
+    head = re.split(r"[*?[]", pattern, maxsplit=1)[0]
+    root = os.path.dirname(head) if "/" in head else ""
+    try:
+        matches = glob.glob(pattern, recursive=True, include_hidden=True)
+    except (OSError, re.error):
+        return []
+    listed = set(file_list([root or "."]))
+    return sorted(match for match in matches if os.path.isfile(match) and os.path.normpath(match) in listed)
+
+
+def expand_glob_args(argv: list[str], *, keep_names: bool = True) -> list[str]:
+    """`argv` with each glob argument replaced by the files it matches, a FILE:LINE keeping its lines. Stays as it
+    is: an argument that exists as written (a file whose name holds glob characters wins), an option, a heading, a
+    FILE:LINE of an existing file, and with `keep_names` a bare name or name pattern, which is looked up as names.
+    A glob that matches nothing stays, for missing_path() to say that no file matches."""
+    out: list[str] = []
+    for arg in argv:
+        m = LOCATION.fullmatch(arg)
+        head, spots = (m[1], m[2]) if m else (arg, None)
+        if (
+            os.path.lexists(arg)
+            or arg[:1] in ("-", "#")
+            or (m and os.path.isfile(m[1]))
+            or (keep_names and spots is None and valid_name(arg) and not looks_like_path(arg))
+            or not has_glob(head)
+        ):
+            out.append(arg)
+            continue
+        matches = expand_glob(head)
+        out += [f"{match}:{spots}" if spots else match for match in matches] or [arg]
+    return out
 
 
 def scripts_under(folders: list[str], names: list[str]) -> list[str]:
@@ -2561,9 +2617,10 @@ def md_outline_lines(path: str) -> list[str] | None:
 
 
 def outlined(argv: list[str]) -> int:
-    """`readdef --outline FILE...`: the definitions of each file, with their line ranges, without their bodies.
-    Bad use: no FILE, a folder, a name, `-e` or FILE:LINE. Exit 0 when every file holds a definition or heading, 1
-    when one holds none, 2 on bad use, a file that is not there or not searched, or a failed search.
+    """`readdef --outline FILE...`: the definitions of each file, with their line ranges, without their bodies. A
+    FILE may be a glob, as in the other forms. Bad use: no FILE, a folder, a name, `-e` or FILE:LINE. Exit 0 when
+    every file holds a definition or heading, 1 when one holds none, 2 on bad use, a file that is not there or not
+    searched, or a failed search.
     """
     if argv[:1] in (["-h"], ["--help"]):
         print(USAGE)
@@ -2571,7 +2628,7 @@ def outlined(argv: list[str]) -> int:
     files: list[str] = []
     lost: list[str] = []
     try:
-        for arg in argv:
+        for arg in expand_glob_args(argv, keep_names=False):
             if os.path.isfile(arg):
                 files.append(not_stdin(arg))
             elif os.path.isdir(arg) or arg == "-e" or LOCATION.fullmatch(arg):
@@ -2591,11 +2648,12 @@ def outlined(argv: list[str]) -> int:
     for path in files:
         unique.setdefault(os.path.realpath(path), path)
     files = list(unique.values())
+    said = missing_path(lost)  # a glob that matches no file says so, not that there is no such file
     if not files:
-        print(f"readdef: no such file or directory: {lost[0]}")
+        print(said[lost[0]])
         return 2
     for arg in lost:
-        print(f"readdef: no such file or directory: {arg}")
+        print(said[arg])
     markdown = [path for path in files if path.lower().endswith(MARKDOWN)]
     code = [path for path in files if path not in markdown]
     found: dict[str, list[str]] = {}
@@ -3274,8 +3332,9 @@ def lookup(
     suggestion, the asked names that are not found but name an existing file readdef does not parse, which is
     printed whole instead, and for each misspelled request the one with the suggestion in its place. None when
     ast-grep fails. `given` are the PATHs of the call, none when it has none. `file_of` names, for each name that is
-    also such a file, the file it is. `folder_of` names the folder named first with a name after it, whose name is
-    looked up too: a real definition wins, and when none is found the folder stays the path that is searched.
+    also such a file, the file it is. `folder_of` names, for each name that is also an existing folder, the folder:
+    the one named first with a name after it stays the path that is searched when its name is not found, and a bare
+    one prints its files whole instead of the not-found line.
     """
     markdown = [path for path in paths if path.lower().endswith(MARKDOWN) and os.path.isfile(path)]
     code = [path for path in paths if path not in markdown]
@@ -3330,8 +3389,23 @@ def lookup(
     # A name that is not found prints the file it names whole, when readdef does not parse that file's type.
     fallen = [request for request in requests if file_of and request in file_of and not wanted.get(request)]
     # The folder named first is looked up as a name too: a real definition wins, and when none is found it stays
-    # the path that is searched, so no not-found line is printed for it.
-    rooted = [request for request in requests if folder_of and request in folder_of and not wanted.get(request)]
+    # the path that is searched, so no not-found line is printed for it. A folder named as a bare name, not a path
+    # of the call, prints its files whole instead, as a file of a type not parsed does — but only when no path was
+    # given to scope the search, which a folder outside it must not widen.
+    rooted = [
+        request
+        for request in requests
+        if folder_of and request in folder_of and not wanted.get(request) and folder_of[request] in paths
+    ]
+    fallen += [
+        request
+        for request in requests
+        if folder_of
+        and request in folder_of
+        and not wanted.get(request)
+        and folder_of[request] not in paths
+        and not given
+    ]
     if fallen or rooted:
         elsewhere = {
             request: said for request, said in elsewhere.items() if request not in fallen and request not in rooted
@@ -4367,14 +4441,20 @@ def as_argument(path: str) -> str:
 
 
 def missing_path(paths: list[str], *, file: bool = False) -> dict[str, str]:
-    """For each of `paths` that is no file or folder, with `file` no file, the line that says so."""
+    """For each of `paths` that is no file or folder, with `file` no file, the line that says so. A glob that
+    matches no file says so, not that there is no such file or directory."""
     # ast-grep exits 0 for a path that does not exist or is a pipe or device, which would read as "not found".
     said = {}
     for path in paths:
         if os.path.isfile(path) or (not file and os.path.isdir(path)):
             continue
         why = f"not searched: {path} (not a {'file' if file else 'file or folder'})"
-        said[path] = f"readdef: {why if os.path.exists(path) else f'no such file or directory: {path}'}"
+        if os.path.exists(path):
+            said[path] = f"readdef: {why}"
+        elif has_glob(path):
+            said[path] = f"readdef: no file matches: {path}"
+        else:
+            said[path] = f"readdef: no such file or directory: {path}"
     return said
 
 
@@ -4699,11 +4779,12 @@ def pattern_refused(pattern: str) -> str:
 def asked_lines(args: list[str]) -> tuple[list[str], dict[str, tuple[str, list[str], list[tuple[int, int]]]]]:
     """The paths among `args`, and for each file of a FILE:A-B among them, by its real path: the file, the arguments
     that name it and their first and last lines, a range that runs to the end or starts from it resolved by the
-    file's count of lines. An argument that exists as it is written is a path.
+    file's count of lines. An argument that exists as it is written is a path. Globs are expanded first; here every
+    argument is a path or a FILE:A-B, never a name.
     """
     paths: list[str] = []
     files: dict[str, tuple[str, list[str], list[tuple[int, int]]]] = {}
-    for arg in args:
+    for arg in expand_glob_args(args, keep_names=False):
         m = None if os.path.exists(arg) else LOCATION.fullmatch(arg)
         if not (m and os.path.isfile(m[1])):
             paths.append(not_stdin(arg))
@@ -4896,7 +4977,8 @@ def callers(argv: list[str], *, lines: bool = False) -> int:
             else:
                 rest.append(arg)
         if not names:
-            raise BadUse(USAGE)
+            # No name was given, or every argument was a path: one line with an example, not the whole usage.
+            raise BadUse(USAGE if not argv else f"readdef: {mode} needs a NAME, e.g. readdef {mode} target a.py")
         names = list(dict.fromkeys(names))
         paths, files = asked_lines(rest or ["."])
     except BadUse as e:
@@ -5263,9 +5345,22 @@ def main(argv: list[str]) -> int:
         return 0 if argv[:1] in (["-h"], ["--help"]) else 2
     gone = missing_path(paths)
     if not requests and not headings:
-        for path in filter(os.path.isdir, paths):
-            gone[path] = f"readdef: {path} is a folder: give a NAME, or files"
+        # Without a name, a folder's files are printed whole, as a named file is, hidden ones too and gitignored
+        # ones not; a folder that holds no files is said, as a path that is not there is.
+        here = [path for path in paths if os.path.isdir(path)]
+        for path in here:
+            found = sorted(file_list([path]))
+            if found:
+                locations += [(file, 1, 0) for file in found]
+            else:
+                gone[path] = f"readdef: {path} is a folder with no files to print"
+        paths = [path for path in paths if path not in here]
     unread = missing_path([location[0] for location in locations], file=True)
+    for location in locations:
+        if os.path.isdir(location[0]):
+            unread[location[0]] = (
+                f"readdef: {location[0]} is a folder: give a NAME to search it, or FILE:LINE of a file in it"
+            )
     said = [*gone.values(), *unread.values()]
     left = [path for path in paths if path not in gone]
     locations = [location for location in locations if location[0] not in unread]
@@ -5288,7 +5383,16 @@ def main(argv: list[str]) -> int:
         if looked_up is None:
             return 2
         blocks, tails, missing, failed, doubt, labels, fallen, fixes = looked_up
-        locations += [(files[request], 1, 0) for request in fallen]  # a name not found prints the file it names
+        # A name not found prints the file or folder it names whole, when readdef does not parse the file's type.
+        for request in fallen:
+            if request in files:
+                locations.append((files[request], 1, 0))
+            elif request in folders:
+                found = sorted(file_list([folders[request]]))
+                if found:
+                    locations += [(file, 1, 0) for file in found]
+                else:
+                    missing.append(f"readdef: {folders[request]} is a folder with no files to print")
         for request in files:
             if request in fallen:
                 # The file was printed whole while other places were given: offer the -e command for that text.

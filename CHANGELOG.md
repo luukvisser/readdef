@@ -38,6 +38,20 @@
 - A `NAME` with `*` or `?` is a pattern over definition names, as in `'test_*'`.
 - `FILE A B` (two line numbers after an existing file) means `FILE:A-B`; a folder may come first (`src parse`); when
   all arguments are existing files readdef does not parse, all are printed whole.
+- A `PATH` or the `FILE` of a `FILE:LINE` or of `--outline` may be a glob — `*`, `?`, `[...]`, `**` — in the
+  command and in the MCP tool's `paths` and `locations`: the files it matches are read as if named, in sorted
+  order, hidden files too and gitignored ones not, as in a folder search of the folder the pattern starts in. An
+  existing file whose name holds glob characters wins over the glob, and a glob that matches no file gets one line
+  `readdef: no file matches: GLOB`.
+- A folder given where a file is expected is handled usefully instead of an error or an unrelated not-found line:
+  without a name its files are printed whole (sorted, hidden ones too and gitignored ones not, held to the output
+  cap like any output), with a name it is searched as before, as `FILE:LINE` it gets one line that says what to give
+  instead, and a bare name that is not found and names an existing folder prints the folder's files when no path was
+  given to scope the search. A folder that holds no files gets one line that says so.
+- The errors for `calls` — the MCP tool's `calls` with `names`, `locations` or `pattern`, a `calls` value that is no
+  bare name, and `readdef --callers`/`--call-lines` given a path instead of a NAME — show one valid example.
+- The `--agents` texts, of the command and of the MCP server, ask for a name rather than a whole file or folder, in
+  one sentence.
 - Quiet spellings, not in the usage text: `--grep`, `--around`, `--containing` for `-e`; `--list`, `--signatures`
   for `--outline`; `--calls` for `--callers`; `--head N`, `--tail N`, `--last N`, `--from N` for `FILE:1-N`,
   `FILE:-N`, `FILE:N-`. The word right after `-e`, or after an alias of it, is always the text searched for.

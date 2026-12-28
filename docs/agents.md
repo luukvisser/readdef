@@ -8,6 +8,7 @@ Add these lines to the instructions the agent reads. `readdef --agents` prints t
   - Known name: `readdef NAME[,NAME...] [PATH...]`, no search first.
   - Known text in it: `readdef -e PATTERN [PATH...]` prints the functions or Markdown sections around the hits, long ones in part.
   - Known line, range or file: `readdef FILE:LINE`, `readdef FILE:A-B,C-D` or `readdef FILE`.
+  - Prefer a name over a whole file or folder: those print everything in them, which costs context.
   - Only where or which, or readdef finds nothing: `rg -n`. Do not print code too.
 ```
 
@@ -112,7 +113,7 @@ claude mcp add --scope user readdef -- readdef-mcp
 Then give the agent these lines instead of the ones above, not both. `readdef-mcp --agents` prints them:
 
 ```markdown
-When reading code, use the `mcp__readdef__read` tool to print a whole function or class by name instead of Read with line ranges; give all names you need in one call.
+When reading code, use the `mcp__readdef__read` tool to print a whole function or class by name instead of Read with line ranges; give all names you need in one call. Ask for a name rather than a whole file or folder, which print everything in them.
 To list where a name is called, give `calls`: one `path:line: name: text` line per call, naming the function around it, not the code around each.
 Use Grep to find where a word occurs, and Read only for whole files or ranges you already know. Keep each call to a few definitions: its output counts against your context.
 ```

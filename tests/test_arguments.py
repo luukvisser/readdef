@@ -20,7 +20,8 @@ def test_a_first_argument_that_is_also_a_folder_is_a_name(tmp_path):
     both = block("a.py", source, 1, 2) + block("lib/b.py", source, 1, 2)
     assert answer("lib", cwd=tmp_path) == (0, both)
     assert answer("lib", "lib", cwd=tmp_path) == (0, block("lib/b.py", source, 1, 2))
-    assert answer("./lib", cwd=tmp_path) == (2, "readdef: ./lib is a folder: give a NAME, or files\n")
+    # Spelled as a path, the folder's files are printed whole, with no name to look up.
+    assert answer("./lib", cwd=tmp_path) == (0, block("lib/b.py", source, 1, 2))
 
 
 @pytest.mark.parametrize("missing", ["src/", "b.py", "sub/b", "notes.md"])
@@ -162,7 +163,10 @@ def test_a_file_readdef_parses_is_still_a_name_as_the_first_argument(tmp_path):
 
 def test_a_folder_and_a_missing_file_keep_their_meaning(tmp_path):
     (tmp_path / "sub").mkdir()
-    assert answer("sub", cwd=tmp_path) == (1, "readdef: not found: sub\n")
+    # A bare folder name that is no definition prints the folder's files; one that holds none is said.
+    assert answer("sub", cwd=tmp_path) == (1, "readdef: sub is a folder with no files to print\n")
+    (tmp_path / "sub" / "b.py").write_text("def one():\n    pass\n")
+    assert answer("sub", cwd=tmp_path) == (0, block("sub/b.py", "def one():\n    pass\n", 1, 2))
     assert answer("missing.log", cwd=tmp_path) == (1, "readdef: not found: missing.log\n")
 
 

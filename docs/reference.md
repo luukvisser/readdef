@@ -46,7 +46,18 @@ Installing: [README](../README.md#install). This page: [calls](#what-to-ask),
   real definition in the given paths wins, and when none is found it stays the
   path, so `src parse` looks up `parse` under `src`. An argument with a `/` or such a suffix that does not
   exist is an error. So write a method called like a suffix as `Class::go`, not
-  `Class.go`.
+  `Class.go`. When a name given as the first argument is not found and names an
+  existing folder, and no `PATH` was given to scope the search, the folder's
+  files are printed whole instead of the not-found line, as a file of a type
+  readdef does not parse is.
+- A `PATH`, the `FILE` of a `FILE:LINE` or of `--outline` with `*`, `?` or
+  `[...]` (`**` crosses folders) is a glob: each file it matches is read as
+  if named, in sorted order.
+  Hidden files match too and gitignored ones do not, as in a folder search of
+  the folder the pattern starts in. An existing file whose name holds glob
+  characters wins over the glob, and a glob that matches no file gets one line,
+  `readdef: no file matches: GLOB`, where a path that is no glob gets
+  `no such file or directory`.
 - An existing file of a type readdef does not parse — no known suffix and no
   `#!` line that names a language, such as `a.log` or a file without a suffix —
   is a path too, even as a first argument without a `/`. One that is no valid
@@ -57,7 +68,9 @@ Installing: [README](../README.md#install). This page: [calls](#what-to-ask),
   When all arguments are such files, two or more, all are printed whole,
   split by spaces or commas, with no lookup first.
 - Without a name or heading, each `PATH` that is a file is printed whole, as
-  `FILE:1-<last line>` would be, and a folder gets a line that says so.
+  `FILE:1-<last line>` would be, and so are the files of a folder, in sorted
+  order, hidden ones too and gitignored ones not; a folder that holds no files
+  gets one line, `readdef: FOLDER is a folder with no files to print`.
 - A `PATH` or the `FILE` of a `FILE:LINE` that is not there gets one line, the
   others are searched and the exit code is 2. When no `PATH` exists, or nothing
   is left to read, only the first such line is printed and nothing is searched.
@@ -68,7 +81,9 @@ Installing: [README](../README.md#install). This page: [calls](#what-to-ask),
   In a file type that is not covered: the 5 lines on each side of that line,
   each cut at 200 characters, with one line that says the file is not parsed,
   or past the end how many lines it has; the exit code stays 2.
-  A line number of more than 18 digits is bad use.
+  A line number of more than 18 digits is bad use. The `FILE` may be a glob
+  (above). A folder given as `FILE:LINE` gets one line:
+  `readdef: FOLDER is a folder: give a NAME to search it, or FILE:LINE of a file in it`.
 - `FILE:A-B`: lines `A` to `B` of any text file. `FILE A B`, the two line
   numbers as separate arguments after an existing file, means the same,
   unless files so named exist. A function or method that
@@ -312,7 +327,8 @@ range, subsections inside it, as `readdef 1.2.3 CHANGELOG.md` prints it, so the
 outline of a changelog lists the versions with the lines of each release.
 
 A folder, a name, `-e` or `FILE:LINE` together with `--outline` is bad use. A
-file that is not there or not searched is reported and the exit code is 2. A
+`FILE` may be a glob, as above: each file it matches is outlined. A file that
+is not there or not searched is reported and the exit code is 2. A
 searched file without definitions gets one line
 `readdef: no definitions found in FILE` and the exit code is 1. The size limit
 holds as for the other calls.
@@ -522,6 +538,12 @@ it is a file type without a rule here, such as a script whose `#!` line names
 another language.
 A file in a folder that does not hold a `NAME` as a word is not
 reported.
+
+A path that does not exist gets `readdef: no such file or directory: PATH`, and
+a glob that matches no file `readdef: no file matches: GLOB`. A folder given as
+`FILE:LINE` gets `readdef: FOLDER is a folder: give a NAME to search it, or
+FILE:LINE of a file in it`; without a name its files are printed whole, and one
+that holds none gets `readdef: FOLDER is a folder with no files to print`.
 
 The reason can also be `ast-grep crashed or ran out of memory`. readdef then
 searches what that run was given again in halves, until the one that does it is

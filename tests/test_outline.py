@@ -229,6 +229,29 @@ a.py:15-16     inner
     )
 
 
+def test_a_glob_outlines_the_files_it_matches_and_one_matching_none_is_said(tmp_path):
+    (tmp_path / "a.py").write_text(PYTHON)
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "b.py").write_text(PYTHON)
+    outlined = """\
+a.py:6-7 parse_args
+a.py:10-17 Config
+a.py:11-12   __init__
+a.py:14-17   load
+a.py:15-16     inner
+"""
+    assert answer("--outline", "*.py", cwd=tmp_path) == (0, outlined)
+    assert answer("--outline", "sub/*.py", cwd=tmp_path) == (0, outlined.replace("a.py", "sub/b.py"))
+    assert answer("--outline", "nope*.py", "a.py", cwd=tmp_path) == (
+        2,
+        "readdef: no file matches: nope*.py\n" + outlined,
+    )
+    assert answer("--outline", "nope*.py", cwd=tmp_path) == (2, "readdef: no file matches: nope*.py\n")
+    # An existing file whose name holds glob characters wins over the glob.
+    (tmp_path / "we*ird.py").write_text(PYTHON)
+    assert answer("--outline", "we*ird.py", cwd=tmp_path) == (0, outlined.replace("a.py", "we*ird.py"))
+
+
 def test_a_file_without_definitions_is_not_an_error_but_counts_as_not_found(tmp_path):
     (tmp_path / "a.py").write_text("CONSTANT = 1\n")
     (tmp_path / "empty.py").write_text("")

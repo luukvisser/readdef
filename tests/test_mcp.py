@@ -265,6 +265,36 @@ def test_bad_input(client):
         assert text
 
 
+def test_calls_errors_show_one_valid_example(client):
+    text, failed = client.call({"calls": ["greet"], "names": ["greet"]})
+    assert failed and 'e.g. {"calls": ["async_load"]}' in text
+    text, failed = client.call({"calls": ["greet"], "pattern": "x"})
+    assert failed and 'e.g. {"calls": ["async_load"]}' in text
+    for value in ("sample.py:1", "no/such.py", "Greeter.greet"):
+        text, failed = client.call({"calls": [value]})
+        assert failed, value
+        assert "bare names" in text and 'e.g. "calls": ["async_load"]' in text
+
+
+def test_a_glob_in_paths_and_in_locations(client):
+    text, failed = client.call({"names": ["greet"], "paths": ["sam*.py"]})
+    assert not failed and "== sample.py:6-8" in text
+    text, failed = client.call({"names": ["greet"], "paths": ["nope*.py"]})
+    assert failed and "no file matches: nope*.py" in text
+    text, failed = client.call({"locations": ["sam*.py:6"]})
+    assert not failed and "== sample.py:6-8" in text
+
+
+def test_a_folder_in_locations_prints_its_files(client, tree):
+    (tree / "sub").mkdir()
+    (tree / "sub" / "other.py").write_text("def other():\n    return 1\n")
+    text, failed = client.call({"locations": ["sub"]})
+    assert not failed
+    assert text == "== sub/other.py:1-2\n1:def other():\n2:    return 1\n"
+    text, failed = client.call({"locations": ["sub:1"]})
+    assert failed and "is a folder" in text
+
+
 def test_bad_call_is_a_tool_error(client):
     # readdef exits 2: a path that does not exist, a bad pattern.
     text, failed = client.call({"names": ["greet"], "paths": ["nope/"]})

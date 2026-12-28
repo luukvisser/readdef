@@ -55,7 +55,7 @@ def test_a_long_function_around_a_line_is_printed_whole(tmp_path):
     ("where", "said"),
     [
         ("b.py:1", "readdef: no such file or directory: b.py\n"),
-        ("sub:1", "readdef: not searched: sub (not a file)\n"),
+        ("sub:1", "readdef: sub is a folder: give a NAME to search it, or FILE:LINE of a file in it\n"),
     ],
 )
 def test_a_location_that_cannot_be_answered_exits_2(tmp_path, where, said):

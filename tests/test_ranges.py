@@ -175,14 +175,20 @@ def test_a_whole_file_given_twice_or_with_a_range_of_it_is_one_block(tmp_path):
     assert answer("a.py", "a.py:2-3", "./a.py", cwd=tmp_path) == (0, block("a.py", RANGED, 1, 12))
 
 
-def test_without_a_name_a_folder_is_said_and_the_rest_is_printed(tmp_path):
+def test_without_a_name_a_folder_prints_its_files_and_the_rest_is_printed(tmp_path):
     (tmp_path / "a.py").write_text(RANGED)
     (tmp_path / "sub").mkdir()
-    said = "readdef: sub is a folder: give a NAME, or files\n"
+    said = "readdef: sub is a folder with no files to print\n"
     whole = block("a.py", RANGED, 1, 12)
     assert answer("a.py", "sub", cwd=tmp_path) == (2, said + whole)
     assert answer("a.py:1-1", "sub", cwd=tmp_path) == (2, said + block("a.py", RANGED, 1, 1))
-    assert answer(".", cwd=tmp_path) == (2, "readdef: . is a folder: give a NAME, or files\n")
+    assert answer(".", cwd=tmp_path) == (0, whole)
+    # A folder that holds files prints them whole, after the files named before it.
+    (tmp_path / "sub" / "b.py").write_text("def one():\n    pass\n")
+    b = block("sub/b.py", "def one():\n    pass\n", 1, 2)
+    assert answer("a.py", "sub", cwd=tmp_path) == (0, whole + b)
+    assert answer(".", cwd=tmp_path) == (0, whole + b)
+    assert answer("sub", cwd=tmp_path) == (0, b)
 
 
 def test_without_a_name_a_missing_path_is_said_and_the_rest_is_printed(tmp_path):
