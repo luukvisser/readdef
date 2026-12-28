@@ -1,5 +1,7 @@
 """readdef --outline: the definitions of each file, with their line ranges and headers, without their bodies."""
 
+import sys
+
 import pytest
 from helpers import USAGE, answer, capped
 
@@ -560,9 +562,10 @@ def test_a_glob_outlines_the_files_it_matches_and_one_matching_none_is_said(tmp_
         "readdef: no file matches: nope*.py\n" + PYTHON_OUTLINE,
     )
     assert answer("--outline", "nope*.py", cwd=tmp_path) == (2, "readdef: no file matches: nope*.py\n")
-    # An existing file whose name holds glob characters wins over the glob.
-    (tmp_path / "we*ird.py").write_text(PYTHON)
-    assert answer("--outline", "we*ird.py", cwd=tmp_path) == (0, PYTHON_OUTLINE.replace("a.py", "we*ird.py"))
+    # An existing file whose name holds glob characters wins over the glob; Windows has no such name.
+    if sys.platform != "win32":
+        (tmp_path / "we*ird.py").write_text(PYTHON)
+        assert answer("--outline", "we*ird.py", cwd=tmp_path) == (0, PYTHON_OUTLINE.replace("a.py", "we*ird.py"))
 
 
 def test_a_file_without_definitions_is_not_an_error_but_counts_as_not_found(tmp_path):

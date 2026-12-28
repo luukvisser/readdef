@@ -182,12 +182,12 @@ def test_an_ignore_file_above_the_searched_folder_counts_as_git_reads_it(tmp_pat
     assert len(kept) == 1
     for path, cwd, prefix in (
         ("sub", tmp_path, ""),
-        (tmp_path / "sub", tmp_path, "%s/" % tmp_path),
+        (tmp_path / "sub", tmp_path, "%s/" % tmp_path.as_posix()),
         (".", tmp_path / "sub", "sub/"),
     ):
         heads = [line[3:] for line in readdef("plain", path, cwd=cwd).stdout.splitlines() if line[:2] == "=="]
         want = kept[0].removeprefix("sub/") if path == "." else prefix + kept[0]
-        assert heads == [want + ":1-2"]
+        assert heads == [want + ":1-2"], (path, cwd)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="needs a symbolic link")
@@ -270,6 +270,7 @@ def test_a_glob_that_matches_no_file_says_so(tmp_path):
     assert answer("plain", "nope.py", cwd=tmp_path) == (2, "readdef: no such file or directory: nope.py\n")
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="a Windows file name cannot hold *")
 def test_an_existing_file_whose_name_holds_glob_characters_wins(tmp_path):
     source = "def weird():\n    pass\n"
     (tmp_path / "we*ird.py").write_text(source)

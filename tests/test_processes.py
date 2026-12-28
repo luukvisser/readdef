@@ -371,13 +371,21 @@ def test_a_file_that_the_second_search_cannot_read_keeps_the_first(tmp_path, err
     failing = (
         "import builtins\nreal = builtins.open\n"
         "def open(file, *args, **kwargs):\n"
-        "    if str(file).endswith('a.cc') and kwargs.get('encoding') == 'utf-8':\n"
+        "    if str(file).endswith('a.cc') and kwargs.get('encoding') == 'utf-8' and 'errors' not in kwargs:\n"
         "        raise %s\n    return real(file, *args, **kwargs)\n"
         "builtins.open = open" % error
     )
     done = patched(failing, "plain,A", "a.cc", cwd=tmp_path)
     expected = LOST + "a.cc: %s\n" % error + block("a.cc", source, 1, 1) + block("a.cc", source, 2, 2)
     assert (done.returncode, done.stdout, done.stderr) == (2, expected, "")
+
+
+@needs_scripts
+def test_a_first_search_whose_output_cannot_be_read_says_so_and_exits_2(tmp_path):
+    stand_in(tmp_path, "print('no JSON')\n")
+    (tmp_path / "a.py").write_text("def plain():\n    pass\n")
+    done = readdef("plain", "a.py", cwd=tmp_path, path=tmp_path)
+    assert (done.returncode, done.stdout, done.stderr) == (2, "readdef: ast-grep's output cannot be read\n", "")
 
 
 @needs_scripts

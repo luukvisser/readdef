@@ -6,7 +6,7 @@ import shutil
 import sys
 
 import pytest
-from helpers import DEFINITION, USAGE, answer, block, dense, function, needs_scripts, readdef, stand_in
+from helpers import DEFINITION, USAGE, answer, block, dense, function, needs_scripts, readdef, stand_in, tool_path
 
 
 def lines_of(path, source, *numbers):
@@ -162,9 +162,23 @@ def test_a_hit_in_a_file_without_definitions_needs_no_ast_grep(tmp_path):
     (tmp_path / "a.yml").write_text("key: KEY\n")
     bare = tmp_path / "bin"
     bare.mkdir()
-    (bare / "rg").symlink_to(shutil.which("rg"))
-    done = readdef("-e", "KEY", "a.yml", cwd=tmp_path, path=bare)
+    done = readdef("-e", "KEY", "a.yml", cwd=tmp_path, path=tool_path(bare, "rg"))
     assert (done.returncode, done.stdout, done.stderr) == (0, "a.yml:1:key: KEY\n", "")
+
+
+@needs_scripts
+def test_a_search_whose_rg_output_is_no_json_says_so_instead_of_crashing(tmp_path):
+    (tmp_path / "a.yml").write_text("key: KEY\n")
+    bare = tmp_path / "bin"
+    bare.mkdir()
+    (bare / "rg").write_text("#!%s\nprint('no JSON')\n" % sys.executable)
+    (bare / "rg").chmod(0o755)
+    done = readdef("-e", "^^", "a.yml", cwd=tmp_path, path=bare)
+    assert (done.returncode, done.stdout, done.stderr) == (
+        2,
+        "readdef: not searched: its output is not JSON: 'no JSON'\nreaddef: no hit: ^^\n",
+        "",
+    )
 
 
 @pytest.mark.parametrize("below", ["", "sub"])

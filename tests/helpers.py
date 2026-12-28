@@ -144,12 +144,23 @@ SOURCES = {
 
 def readdef(*args, cwd, path=None, text=True):
     env = {**os.environ, "PATH": str(path)} if path else None
+    # The product prints UTF-8 on every platform; decode it as such, not as the platform's default encoding.
+    if text:
+        return subprocess.run(
+            [sys.executable, "-I", str(READDEF), *map(str, args)],
+            cwd=cwd,
+            env=env,
+            capture_output=True,
+            encoding="utf-8",
+            errors="replace",
+            check=False,
+            timeout=60,
+        )
     return subprocess.run(
         [sys.executable, "-I", str(READDEF), *map(str, args)],
         cwd=cwd,
         env=env,
         capture_output=True,
-        text=text,
         check=False,
         timeout=60,
     )
@@ -169,6 +180,17 @@ def real_rg(folder):
         (folder / "rg").write_text('#!/bin/sh\nexec %s "$@"\n' % shlex.quote(str(shutil.which("rg"))))
         (folder / "rg").chmod(0o755)
     return folder
+
+
+def tool_path(folder, *names):
+    """A PATH for a test that needs the programs `names` and little else: on posix `folder` with a link to each,
+    on Windows the folders the programs are already in. Not copies there: a copied launcher shim cannot be trusted
+    to find its target, and every test that passes on Windows runs the shim in its own folder."""
+    if os.name == "nt":
+        return os.pathsep.join(dict.fromkeys(os.path.dirname(shutil.which(name)) for name in names))
+    for name in names:
+        (folder / name).symlink_to(shutil.which(name))
+    return str(folder)
 
 
 def stand_in(folder, script):
@@ -298,6 +320,8 @@ NO_FOLDER = (
 
 
 def without_a_temporary_folder(*args, cwd):
+    if sys.platform == "win32":
+        pytest.skip("ast-grep cannot read nul as its configuration")
     code = (
         "import runpy, sys, tempfile; tempfile.tempdir = sys.argv.pop(1); "
         "runpy.run_path(sys.argv.pop(1), run_name='__main__')"
@@ -306,7 +330,8 @@ def without_a_temporary_folder(*args, cwd):
         [sys.executable, "-I", "-c", code, str(cwd / "missing"), str(READDEF), *args],
         cwd=cwd,
         capture_output=True,
-        text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
         timeout=60,
     )
@@ -322,7 +347,8 @@ def patched(patch, *args, cwd):
         [sys.executable, "-I", "-c", code, str(READDEF), *args],
         cwd=cwd,
         capture_output=True,
-        text=True,
+        encoding="utf-8",
+        errors="replace",
         check=False,
         timeout=60,
     )
@@ -362,7 +388,7 @@ def crashing(folder, log, die=KILLED, only=".*"):
 def answer(*args, cwd):
     """(exit code, stdout) of a run that must leave stderr empty."""
     done = readdef(*args, cwd=cwd)
-    assert done.stderr == ""
+    assert done.stderr == "", done.stderr
     return done.returncode, done.stdout
 
 
@@ -374,6 +400,9 @@ def repository(tmp_path, monkeypatch, files):
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
+    if os.name == "nt":
+        # On Windows Python's expanduser and the Rust tools read the home from USERPROFILE, not from HOME.
+        monkeypatch.setenv("USERPROFILE", str(home))
     monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
     (tmp_path / "repo").mkdir()
     subprocess.run(["git", "init", "-q"], cwd=tmp_path / "repo", check=True)

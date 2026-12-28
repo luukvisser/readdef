@@ -23,6 +23,7 @@ from helpers import (
     of_lines,
     readdef,
     repository_of,
+    tool_path,
 )
 
 
@@ -140,7 +141,21 @@ def test_the_default_cap_is_24000_characters(tmp_path):
     assert 23_000 < len(out) <= 24_000 and out.splitlines()[-1].startswith("readdef: over 24000 characters; cut ")
 
 
-@pytest.mark.parametrize("value", ["", "0", "-1", "1.5", "1_000", "many", " 5"])
+@pytest.mark.parametrize(
+    "value",
+    [
+        pytest.param(
+            "",
+            marks=pytest.mark.skipif(sys.platform == "win32", reason="Windows drops an empty environment variable"),
+        ),
+        "0",
+        "-1",
+        "1.5",
+        "1_000",
+        "many",
+        " 5",
+    ],
+)
 def test_a_cap_that_is_no_positive_integer_exits_2(tmp_path, value, monkeypatch):
     (tmp_path / "a.py").write_bytes(DEFINITION)
     monkeypatch.setenv("READDEF_MAX_CHARS", value)
@@ -383,9 +398,7 @@ def test_a_warning_of_ripgrep_about_an_ignore_file_is_not_a_failed_search(tmp_pa
     (tmp_path / "sub" / "a.py").write_bytes(DEFINITION)
     (tmp_path / "sub" / ".ignore").write_text("{a\n")
     (tmp_path / "bin").mkdir()
-    for tool in ("ast-grep", "rg"):
-        (tmp_path / "bin" / tool).symlink_to(shutil.which(tool))
-    done = readdef("-e", "NOMATCH", "sub", cwd=tmp_path, path=tmp_path / "bin")
+    done = readdef("-e", "NOMATCH", "sub", cwd=tmp_path, path=tool_path(tmp_path / "bin", "ast-grep", "rg"))
     assert (done.returncode, done.stdout, done.stderr) == (1, "readdef: no hit: NOMATCH\n", "")
 
 
@@ -647,11 +660,15 @@ def test_a_line_and_a_range_of_a_section_keep_its_subheadings(tmp_path):
 
 
 def test_the_count_of_messages_left_out_stands_before_the_line_that_names_the_next_call(tmp_path, monkeypatch):
-    for n in range(15):  # too long to be printed: listed without their source
+    # 50 names in 25 files: enough messages to pass the cap, while the rules of a folder search stay within the
+    # 32767 characters Windows allows one command line (measured: 81 names need 35.9k, 50 names in 25 files 31.8k).
+    for n in range(25):  # too long to be printed: listed without their source
         (tmp_path / ("a_file_with_a_long_name_%02d.py" % n)).write_text(of_lines("same", 260))
-    names = ",".join(["same", *("gone%03d" % n for n in range(80))])
+    names = ",".join(["same", *("gone%03d" % n for n in range(49))])
     out = capped(names, cwd=tmp_path, cap=2000, monkeypatch=monkeypatch)[1]
-    counted, named = out.splitlines()[-2:]
+    lines = out.splitlines()
+    assert len(lines) >= 2, out  # else the run failed before the cap: this shows what it said
+    counted, named = lines[-2:]
     assert "lines of messages left out: " in counted and "definitions not printed; read next: " in named, out
 
 

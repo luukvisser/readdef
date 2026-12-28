@@ -126,6 +126,8 @@ def test_ripgrep_chooses_the_files_of_a_folder_of_a_repository(tmp_path, monkeyp
 
 def test_names_beside_the_folder_that_read_as_globs_leave_it_in(tmp_path, monkeypatch):
     beside = ("s*", "s?b", "[s]ub", "{sub}", "s\\ub", "!sub", "#sub")
+    if os.name == "nt":  # a Windows file name cannot contain * ? or the \ that separates a folder
+        beside = tuple(name for name in beside if not any(c in name for c in "*?\\"))
     repository(tmp_path, monkeypatch, {"repo/%s/b.py" % name: "plain = 1\n" for name in beside})
     assert chosen_by_ripgrep(monkeypatch, tmp_path / "repo", ["sub"]) == ["sub/a.py", "sub/d/x.py"]
 

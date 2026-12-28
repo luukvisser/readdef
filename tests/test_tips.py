@@ -161,6 +161,7 @@ def test_at_most_one_tip_and_the_exit_code_is_unchanged(tmp_path):
     assert (code_off, out_off) == (code, out.replace(tip_line, ""))
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="the file name holds characters Windows forbids")
 def test_the_tip_command_is_shell_quoted(tmp_path):
     name = "a b';$HOME;x\n.py"
     (tmp_path / name).write_text(PAIR)

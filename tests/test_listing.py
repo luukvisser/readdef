@@ -190,7 +190,7 @@ def test_a_named_file_does_not_count_under_the_spelling_the_folder_search_gives_
     done = readdef("same", tmp_path / files[5], ".", cwd=tmp_path)
     assert (done.returncode, done.stderr) == (0, "")
     assert done.stdout.count("1:def same():") == 9
-    assert block(tmp_path / files[5], LONG, 1, 30) in done.stdout
+    assert block((tmp_path / files[5]).as_posix(), LONG, 1, 30) in done.stdout
 
 
 @pytest.mark.parametrize("second", ["absolute", "many/../few"])

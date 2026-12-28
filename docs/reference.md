@@ -255,10 +255,10 @@ real error.
 readdef gives ast-grep a configuration of its own, so a project's `sgconfig.yml`
 plays no part: in a temporary folder that also holds the copy, or an empty one
 when you only name files that are not C or C++ and have a suffix. When no
-temporary folder can be written, ast-grep gets an empty configuration (`/dev/null`, or
-`nul` on Windows, which is not tested): other languages are searched as usual,
-but `.h` files are read as C and there is no second read; readdef says so for C
-and C++ files that hold a `NAME`.
+temporary folder can be written, ast-grep gets an empty configuration (`/dev/null`):
+other languages are searched as usual, but `.h` files are read as C and there is
+no second read; readdef says so for C and C++ files that hold a `NAME`. On
+Windows ast-grep cannot read the stand-in `nul`, so there the search then fails.
 
 The temporary folder is removed when readdef ends, also on a signal that would
 end it, such as `SIGINT`, `SIGQUIT` or `SIGTERM`, unless the signal was ignored
