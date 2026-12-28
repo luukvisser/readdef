@@ -1,3 +1,4 @@
+blank_issues_enabled: false
 contact_links:
   - name: Security problem
     url: https://github.com/luukvisser/readdef/security/advisories/new

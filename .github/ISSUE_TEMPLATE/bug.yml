@@ -2,6 +2,9 @@ name: Bug
 description: readdef prints something wrong, misses a definition or fails
 labels: [bug]
 body:
+  - type: markdown
+    attributes:
+      value: Remove secrets and personal details (names, home folder paths, private host names) from everything you paste.
   - type: textarea
     id: call
     attributes:
@@ -26,5 +29,12 @@ body:
     attributes:
       label: Versions
       description: readdef (version or commit), operating system, `python3 --version`, `ast-grep --version`, `rg --version`.
+    validations:
+      required: true
+  - type: textarea
+    id: ai
+    attributes:
+      label: AI use
+      description: '"None", or which agent and model helped, and that you checked the facts yourself.'
     validations:
       required: true
