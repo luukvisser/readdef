@@ -30,6 +30,8 @@ first, with a name after it, is looked up as a name too:
   heading is found, so a real definition still wins. When all the arguments are such files, all are printed whole.
 - FILE:LINE (also FILE:LINE:COL): the innermost function or class around that line, in a
   Markdown file the section. A class of more than 150 lines is printed as its header and a list of its members.
+  A line outside every definition prints the top-level statement around it — a multi-line import, a constant,
+  a config table, __all__ and so on — where the parser gives one; a long statement is cut as a long function is.
 - FILE:A-B: lines A to B of any text file, also written FILE A B. A function or method that starts there and ends
   after B is printed to its end when that makes at most 250 lines, else one line says where it ends. FILE:A- prints
   from line A to the end of the file, FILE:-N the last N lines (the whole file when it has fewer than N).
@@ -37,8 +39,9 @@ first, with a name after it, is looked up as a name too:
 
 `readdef -e PATTERN [PATH...] [FILE:A-B...]` takes no NAME: it prints the innermost function or
 method around each line that ripgrep's regex PATTERN finds, case-sensitive, and any
-other hit as path:line:text. When no hit is in a function or method, a hit in a Markdown
-file prints the section around it. Binary files in folders are passed over, as rg does.
+other hit outside every definition as the top-level statement around it, where the parser gives one
+(a hit inside a class but no function keeps its path:line:text). When no hit is in a function or method, a hit in
+a Markdown file prints the section around it. Binary files in folders are passed over, as rg does.
 A function or section is printed whole, or in part when that leaves out 25 lines or more: its heading or the
 10 lines from its name, those of the innermost function around each hit, and 3 lines on each side of each hit,
 `...` for what is between, and the FILE:A-B that prints it whole.
@@ -440,6 +443,278 @@ def remove_empty_file() -> None:
         _EMPTY_FILE.clear()
 
 
+# The root node kind and the statement kinds that can be its direct children, per ast-grep language, for finding
+# the top-level statement a line belongs to. A -e hit or a FILE:LINE outside any definition prints that statement
+# whole, as a definition is printed; a language not here keeps the old behaviour (the hit line, or "is in no
+# definition"). The kinds are those the grammars give as direct children of the root, each checked against the
+# ast-grep version in dependencies; a kind a grammar adds later is missed, and the old behaviour applies to a hit
+# in it. ERROR is left out on purpose: in a file with a syntax error the old behaviour applies, not a guess at
+# what the broken code means. Markdown is not here: a hit in it prints the section around it, as before.
+#
+# A container kind is not a statement: it holds other statements, and the statement a hit belongs to is the direct
+# member inside it, also when nested (a namespace in a namespace, a declaration in an include guard). A hit on the
+# container's own opening or closing line is in no member, so it keeps the old behaviour. CONTAINERS lists them per
+# language; they are left out of the statement kinds above and become extra parents in statement_rules().
+CONTAINERS = {
+    "c": ("preproc_if", "preproc_ifdef", "preproc_else", "preproc_elif", "linkage_specification"),
+    "cpp": (
+        "preproc_if",
+        "preproc_ifdef",
+        "preproc_else",
+        "preproc_elif",
+        "linkage_specification",
+        "namespace_definition",
+        "template_declaration",
+    ),
+    "rust": ("mod_item", "foreign_mod_item"),
+    "typescript": ("internal_module", "module", "ambient_declaration"),
+    "tsx": ("internal_module", "module", "ambient_declaration"),
+}
+# Some grammars put an intermediate node between a container and its members: C++ and Rust wrap the members of
+# a namespace or module in a declaration_list, TypeScript wraps them in a statement_block. The members are direct
+# children of the intermediate node, not of the container, so statement_rules() looks through it. A language not
+# here has the members as direct children of the container.
+INTERMEDIATE = {
+    "cpp": "declaration_list",
+    "rust": "declaration_list",
+    "typescript": "statement_block",
+    "tsx": "statement_block",
+}
+TOP_LEVEL = {
+    "python": (
+        "module",
+        (
+            "import_statement",
+            "import_from_statement",
+            "future_import_statement",
+            "expression_statement",
+            "function_definition",
+            "decorated_definition",
+            "class_definition",
+            "if_statement",
+            "for_statement",
+            "while_statement",
+            "try_statement",
+            "with_statement",
+            "match_statement",
+            "type_alias_statement",
+            "pass_statement",
+            "break_statement",
+            "continue_statement",
+            "return_statement",
+            "global_statement",
+            "nonlocal_statement",
+            "delete_statement",
+            "assert_statement",
+            "exec_statement",
+            "print_statement",
+            "comment",
+        ),
+    ),
+    "javascript": (
+        "program",
+        (
+            "import_statement",
+            "export_statement",
+            "variable_declaration",
+            "lexical_declaration",
+            "function_declaration",
+            "generator_function_declaration",
+            "class_declaration",
+            "expression_statement",
+            "if_statement",
+            "for_statement",
+            "for_in_statement",
+            "while_statement",
+            "do_statement",
+            "try_statement",
+            "switch_statement",
+            "comment",
+            "debugger_statement",
+            "empty_statement",
+            "statement_block",
+            "labeled_statement",
+            "break_statement",
+            "continue_statement",
+            "return_statement",
+            "throw_statement",
+        ),
+    ),
+    "typescript": (
+        "program",
+        (
+            "import_statement",
+            "export_statement",
+            "variable_declaration",
+            "lexical_declaration",
+            "function_declaration",
+            "generator_function_declaration",
+            "class_declaration",
+            "abstract_class_declaration",
+            "interface_declaration",
+            "type_alias_declaration",
+            "enum_declaration",
+            "if_statement",
+            "for_statement",
+            "for_in_statement",
+            "while_statement",
+            "do_statement",
+            "try_statement",
+            "switch_statement",
+            "comment",
+        ),
+    ),
+    "tsx": (
+        "program",
+        (
+            "import_statement",
+            "export_statement",
+            "variable_declaration",
+            "lexical_declaration",
+            "function_declaration",
+            "generator_function_declaration",
+            "class_declaration",
+            "abstract_class_declaration",
+            "interface_declaration",
+            "type_alias_declaration",
+            "enum_declaration",
+            "if_statement",
+            "for_statement",
+            "for_in_statement",
+            "while_statement",
+            "do_statement",
+            "try_statement",
+            "switch_statement",
+            "comment",
+        ),
+    ),
+    "go": (
+        "source_file",
+        (
+            "package_clause",
+            "import_declaration",
+            "const_declaration",
+            "var_declaration",
+            "type_declaration",
+            "function_declaration",
+            "method_declaration",
+            "comment",
+        ),
+    ),
+    "rust": (
+        "source_file",
+        (
+            "use_declaration",
+            "extern_crate_declaration",
+            "const_item",
+            "static_item",
+            "function_item",
+            "function_signature_item",
+            "struct_item",
+            "enum_item",
+            "union_item",
+            "trait_item",
+            "impl_item",
+            "type_item",
+            "macro_definition",
+            "macro_invocation",
+            "attribute_item",
+        ),
+    ),
+    "java": (
+        "program",
+        (
+            "package_declaration",
+            "import_declaration",
+            "class_declaration",
+            "interface_declaration",
+            "enum_declaration",
+            "record_declaration",
+            "annotation_type_declaration",
+            "method_declaration",
+            "constructor_declaration",
+            "field_declaration",
+            "block",
+            "static_initializer",
+        ),
+    ),
+    "kotlin": (
+        "source_file",
+        (
+            "package_header",
+            "import_list",
+            "function_declaration",
+            "class_declaration",
+            "object_declaration",
+            "companion_object",
+            "type_alias",
+            "property_declaration",
+            "secondary_constructor",
+            "primary_constructor",
+        ),
+    ),
+    "c": (
+        "translation_unit",
+        (
+            "preproc_include",
+            "preproc_def",
+            "preproc_function_def",
+            "preproc_call",
+            "declaration",
+            "function_definition",
+            "struct_specifier",
+            "union_specifier",
+            "enum_specifier",
+            "type_definition",
+            "comment",
+        ),
+    ),
+    "cpp": (
+        "translation_unit",
+        (
+            "preproc_include",
+            "preproc_def",
+            "preproc_function_def",
+            "preproc_call",
+            "declaration",
+            "function_definition",
+            "struct_specifier",
+            "union_specifier",
+            "enum_specifier",
+            "class_specifier",
+            "type_definition",
+            "alias_declaration",
+            "concept_definition",
+            "using_declaration",
+            "friend_declaration",
+            "comment",
+        ),
+    ),
+    "bash": (
+        "program",
+        (
+            "function_definition",
+            "variable_assignment",
+            "command",
+            "if_statement",
+            "for_statement",
+            "while_statement",
+            "case_statement",
+            "pipeline",
+            "list",
+            "subshell",
+            "redirected_statement",
+            "comment",
+            "command_substitution",
+            "process_substitution",
+            "heredoc_redirect",
+            "file_redirect",
+            "negated_command",
+        ),
+    ),
+}
+
+
 def rules(
     names: list[str],
     *,
@@ -716,6 +991,43 @@ def rules(
     after = f"{{any: [{accessors}], follows: {{all: [{kt_property}], stopBy: {{not: {{any: [{between}]}}}}}}}}"
     doc("kotlin", kotlin)
     doc("kotlin", [kt_property, after], ident="kotlin-var")
+    return "\n---\n".join(docs)
+
+
+def statement_rules(languages: set[str]) -> str:
+    """The rules that find every top-level statement of `languages`: each direct child of the root node, by the kinds
+    of TOP_LEVEL, and each direct member of a container kind of CONTAINERS, also when nested. The match is the
+    statement itself, whose lines are printed whole. `inside` with `stopBy: neighbor` stops at the parent, so only
+    direct children match. A container kind itself never matches: a hit on its own opening or closing line is in no
+    member and keeps the old behaviour. Where a grammar puts an intermediate node between a container and its
+    members (INTERMEDIATE), the members are looked up through it. In TypeScript and TSX an `export_statement`
+    that wraps a container is skipped too: its members inside the container are the statements."""
+    docs = []
+    for lang in sorted(languages):
+        if lang not in TOP_LEVEL:
+            continue
+        root, kinds = TOP_LEVEL[lang]
+        containers = CONTAINERS.get(lang, ())
+        alts = ", ".join(f"{{kind: {k}}}" for k in kinds)
+        # Top-level statements: direct children of the root. In TypeScript and TSX an export_statement that wraps
+        # a container is left out: the members inside the container are the statements, not the export around it.
+        top = f"{{any: [{alts}], inside: {{kind: {root}, stopBy: neighbor}}}}"
+        if lang in ("typescript", "tsx") and "export_statement" in kinds:
+            wrapped = ", ".join(f"{{kind: {k}}}" for k in containers)
+            top = f"{{all: [{top}, {{not: {{kind: export_statement, has: {{any: [{wrapped}]}}}}}}]}}"
+        docs.append(f"{{id: {lang}-statement, language: {lang}, rule: {top}}}")
+        # Members of a container: direct children of a container kind, at any nesting depth. Where the grammar
+        # puts an intermediate node between the container and its members, the members are children of that node.
+        if containers:
+            parents = ", ".join(f"{{kind: {k}}}" for k in containers)
+            if lang in INTERMEDIATE:
+                middle = INTERMEDIATE[lang]
+                via = f"{{all: [{{kind: {middle}}}, {{inside: {{any: [{parents}], stopBy: neighbor}}}}]}}"
+                parents = f"{parents}, {via}"
+            docs.append(
+                f"{{id: {lang}-statement-in, language: {lang}, "
+                f"rule: {{any: [{alts}], inside: {{any: [{parents}], stopBy: neighbor}}}}}}"
+            )
     return "\n---\n".join(docs)
 
 
@@ -2631,6 +2943,63 @@ def outline(
     return defs, cut, skipped, not_read(lost), doubt
 
 
+def statements_in(paths: list[str]) -> dict[str, list[tuple[int, int]]] | None:
+    """The top-level statements of each of `paths` as (first line, last line), from one ast-grep run with the rules
+    of statement_rules(). None when ast-grep fails; a file ast-grep did not search has no entry.
+
+    C and C++ files are scanned directly, not through search(): the second search of C and C++ expects the N meta
+    variable of the definition rules, which the statement rules do not capture. The other files go through
+    search(), which copies a script file without a suffix to a temporary folder with one, so that ast-grep reads
+    it; scan() alone would skip it."""
+    known = [path for path in paths if has_definitions(path) and language_of(path) in TOP_LEVEL]
+    if not known:
+        return {}
+    c_like = [p for p in known if os.path.splitext(p)[1][1:] in C_SUFFIXES]
+    other = [p for p in known if p not in c_like]
+    spans: dict[str, list[tuple[int, int]]] = {}
+
+    def collect(matches: list[dict]) -> None:
+        for m in matches:
+            if m.get("ruleId", "").endswith("-error"):
+                continue
+            path = m["file"]
+            first = m["range"]["start"]["line"] + 1
+            last = m["range"]["end"]["line"] + 1
+            spans.setdefault(path, []).append((first, last))
+
+    if other:
+        languages = languages_of(other) or present_languages(other)
+        rules_text = statement_rules(languages & set(TOP_LEVEL))
+        if rules_text:
+            searched = search(other, rules_text, [""], noun="statement")
+            if searched is None:
+                return None
+            collect(searched[0])
+    if c_like:
+        languages = languages_of(c_like) or present_languages(c_like)
+        rules_text = statement_rules(languages & set(TOP_LEVEL))
+        if rules_text:
+            program = shutil.which("ast-grep") if os.name == "posix" else None
+            program = os.path.abspath(program) if program else "ast-grep"
+            command = [program, "scan", "--inline-rules", rules_text, "--json=compact"]
+            command += ["--no-ignore", "hidden", "--inspect=entity", "--"]
+            try:
+                matches, _, _, _ = scan(command, c_like, BATCH)
+            except ScanError:
+                return None
+            collect(matches)
+    for listed in spans.values():
+        listed.sort()
+    return spans
+
+
+def statement_at(spans: list[tuple[int, int]], line: int) -> tuple[int, int] | None:
+    """The (first line, last line) of the statement in `spans` that holds `line`, or None when none does. `spans`
+    are sorted; a line in two (which a grammar can give for nested kinds at the top level) takes the smaller."""
+    holding = [(a, b) for a, b in spans if a <= line <= b]
+    return min(holding, key=lambda s: (s[1] - s[0], s[0])) if holding else None
+
+
 # A Python decorator that changes how the definition is called is kept in an outline header; the rest are left out.
 KEPT_DECORATORS = frozenset(("property", "staticmethod", "classmethod", "setter", "deleter"))
 # The word a Python definition's header starts with, on the same line as its name.
@@ -4380,6 +4749,7 @@ def locate(
     # path -> definitions, lines, None when it cannot be read, not searched
     files: dict[str, tuple[list[Def], list[str] | None, bool]] = {}
     unparsed: list[tuple[str, int, int, int]] = []  # path, line, and the lines printed around it
+    outside: list[tuple[str, int, str]] = []  # path, line, what around() said: tried for a statement below
     for path, line, last in locations:
         if last is not None:
             continue
@@ -4422,11 +4792,22 @@ def locate(
             continue
         block = around(line, defs, lines)
         if isinstance(block, str):
-            missing.append(f"readdef: {path}:{line} {block}")
+            outside.append((path, line, block))
         else:
             blocks[(path, *block[0])] = []
             if block[1]:
                 MEMBERS[os.path.realpath(path), *block[0]] = block[1]
+    # A line outside any definition prints the top-level statement around it, where the parser gives one
+    # (TOP_LEVEL); a language not in TOP_LEVEL keeps the line around() gave.
+    if outside:
+        by_file = sorted({path for path, _, _ in outside if language_of(path) in TOP_LEVEL})
+        stmts = statements_in(by_file) if by_file else {}
+        for path, line, said in outside:
+            span = statement_at(stmts.get(path, []), line) if stmts else None
+            if span is None:
+                missing.append(f"readdef: {path}:{line} {said}")
+            else:
+                blocks[(path, span[0], span[1])] = []
     asked = [(path, line, last) for path, line, last in locations if last is not None]
     ranged = range_blocks(asked, [(path, a, b) for path, _, a, b in unparsed], single=len(locations) == 1)
     if ranged is None:
@@ -4837,10 +5218,11 @@ def functions_in(
 
 def innermost_defs(
     hits: list[tuple[str, int, str]],
-) -> tuple[dict[tuple[str, int], Def], set, bool] | None:
+) -> tuple[dict[tuple[str, int], Def], set, bool, dict[str, list[Def]]] | None:
     """For each of `hits` that is in a function or method, by its path and line, the innermost definition that
-    holds it, chosen as around() chooses. Then definitions()'s doubtful ends and whether the second search of C
-    and C++ failed. None when ast-grep fails.
+    holds it, chosen as around() chooses. Then definitions()'s doubtful ends, whether the second search of C
+    and C++ failed, and all the definitions of each file (for telling a hit in a class from one outside every
+    definition). None when ast-grep fails.
     """
     numbers: dict[str, list[int]] = {}
     for path, number, _ in hits:
@@ -4848,27 +5230,38 @@ def innermost_defs(
     found = functions_in(list(numbers))
     if found is None:
         return None
-    functions, doubt, cut, _, _ = found
+    functions, doubt, cut, defs, _ = found
     inner: dict[tuple[str, int], Def] = {}
     for path, in_file in functions.items():
         for line in numbers[path]:
             holding = [d for d in in_file if holds(d, line)]
             if holding:
                 inner[path, line] = min(holding, key=lambda d: (d.last - d.first, -d.first, -d.line, -d.column))
-    return inner, doubt, cut
+    return inner, doubt, cut, defs
 
 
 def functions_around(
     hits: list[tuple[str, int, str]],
-) -> tuple[dict[tuple[str, int], tuple[str, int, int]], dict[tuple[str, int, int], str], dict, set, bool] | None:
+) -> (
+    tuple[
+        dict[tuple[str, int], tuple[str, int, int]],
+        dict[tuple[str, int, int], str],
+        dict,
+        set,
+        bool,
+        dict[str, list[Def]],
+    ]
+    | None
+):
     """For each of `hits` that is in a function or method, by its path and line, the block to print: the innermost one,
     or one around it that is printed for another hit. Then the name of each block, the line of that name,
-    definitions()'s doubtful ends, and whether the second search of C and C++ failed. None when ast-grep fails.
+    definitions()'s doubtful ends, whether the second search of C and C++ failed, and all the definitions of each
+    file (for telling a hit in a class from one outside every definition). None when ast-grep fails.
     """
     found = innermost_defs(hits)
     if found is None:
         return None
-    defs, doubt, cut = found
+    defs, doubt, cut, all_defs = found
     inner: dict[tuple[str, int], tuple[str, int, int]] = {}
     names: dict[tuple[str, int, int], str] = {}
     at: dict[tuple[str, int, int], int] = {}
@@ -4879,7 +5272,7 @@ def functions_around(
     for key, (path, a, b) in inner.items():
         holders = [span for span in blocks if span[0] == path and span[1] <= a and b <= span[2]]
         inner[key] = min(holders, key=lambda span: (span[1], -span[2]))
-    return inner, names, at, doubt, cut
+    return inner, names, at, doubt, cut, all_defs
 
 
 def sections_around(
@@ -5104,23 +5497,63 @@ def hits_in_lines(
     return kept, said
 
 
-def present(hits: list[tuple[str, int, str]], failed: bool, *, sections: bool = True, bare: str = "") -> int:
+def present(
+    hits: list[tuple[str, int, str]], failed: bool, *, sections: bool = True, bare: str = "", statements: bool = True
+) -> int:
     """Print the innermost function or method around each of `hits`, whole or in part, and each hit in none as
-    path:line:text; with `sections`, a hit in no function prints the Markdown section around it instead. `failed`
-    says whether something went wrong before. The exit code: 2 when something failed, else 0. `bare` is a bare
-    name to look up by name instead, tipped when every block printed here has that name."""
+    path:line:text; with `sections`, a hit in no function prints the Markdown section around it instead. With
+    `statements`, a hit outside every definition prints the top-level statement around it, where the parser gives
+    one. `failed` says whether something went wrong before. The exit code: 2 when something failed, else 0. `bare`
+    is a bare name to look up by name instead, tipped when every block printed here has that name."""
     # More hit lines than LINES cannot fit with their source: then only the files of those listed are read.
     read = hits[:LISTED] if len(hits) > LINES else hits
     found = functions_around(read)
     if found is None:
         return 2
-    inner, names, at, doubt, more = found
+    inner, names, at, doubt, more, all_defs = found
     failed |= more
     what = "functions"
     if sections and not inner:  # code goes before a heading, as for a NAME
         (inner, names), what = sections_around(read), "sections"
     blocks = set(inner.values())
     others = [hit for hit in hits if hit[:2] not in inner]
+    # A hit outside any function prints the top-level statement around it, where the parser gives one (TOP_LEVEL);
+    # Markdown keeps the section behaviour above, a language not in TOP_LEVEL the hit line, and a hit inside a
+    # class or another definition but no function keeps the hit line too, as before. Only a hit in `read` may get
+    # a statement: `functions_around` read only those, so for a later hit there is no all_defs entry to tell a hit
+    # inside a class from one outside every definition, and reading more files than the listed hits needs is slow.
+    if others and statements:
+        read_keys = {hit[:2] for hit in read}
+        classified: list[tuple[tuple[str, int, str], bool]] = []
+        by_file: dict[str, list[int]] = {}
+        for hit in others:
+            path, number, _ = hit
+            candidate = (
+                (path, number) in read_keys
+                and not path.lower().endswith(MARKDOWN)
+                and language_of(path) in TOP_LEVEL
+                and not any(holds(d, number) for d in all_defs.get(path, []))
+            )
+            classified.append((hit, candidate))
+            if candidate:
+                by_file.setdefault(path, []).append(number)
+        stmts = statements_in(list(by_file)) if by_file else {}
+        kept = []
+        for hit, candidate in classified:
+            if not candidate:
+                kept.append(hit)
+                continue
+            path, number, _ = hit
+            span = statement_at(stmts.get(path, []), number) if stmts else None
+            if span is None:
+                kept.append(hit)
+                continue
+            block = (path, span[0], span[1])
+            inner[(path, number)] = block
+            blocks.add(block)
+            names.setdefault(block, "")
+            at.setdefault(block, block[1])
+        others = kept
     # A bare name is better asked for by name only when the search found nothing but its own definition. The
     # command names the files the blocks came from: this call just searched them, so it cannot fail on a file
     # a name lookup cannot search, and it prints the same definitions.
@@ -5307,7 +5740,7 @@ def callers(argv: list[str], *, lines: bool = False) -> int:
         enclosing = innermost_defs(hits) if hits else None
         if hits and enclosing is None:  # as present() answers when the search for functions fails
             return 2
-        defs, _, more = enclosing or ({}, set(), False)
+        defs, _, more, _ = enclosing or ({}, set(), False, {})
         failed |= more
         for path, number, text in hits:
             d = defs.get((path, number))
@@ -5316,7 +5749,7 @@ def callers(argv: list[str], *, lines: bool = False) -> int:
         for name in missing:
             print(f"readdef: no call found: {name}")
         if hits:
-            failed |= present(hits, failed, sections=False) == 2
+            failed |= present(hits, failed, sections=False, statements=False) == 2
     # Without a hit every NAME is missing, so the exit code is 1 then, as for a name that is not found.
     return 2 if failed else 1 if missing else 0
 

@@ -15,14 +15,15 @@ def lines_of(path, source, *numbers):
     return "".join("%s:%d:%s\n" % (path, n, lines[n - 1]) for n in numbers)
 
 
-# case -> (file, source, the lines with KEY that are in no function, spans of the functions printed)
+# case -> (file, source, the lines with KEY that are in no function and no top-level statement, spans of the
+# functions and top-level statements printed)
 HIT_CASES = {
     "python": (
         "a.py",
         'X = "KEY"\nclass A:\n    y = "KEY"\n\n    def m(self):\n        KEY\n\n'
         "        def inner():\n            KEY\n\n        return 1\n",
-        [1, 3],
-        [(5, 11)],
+        [3],
+        [(1, 1), (5, 11)],
     ),
     "c": (
         "a.c",
@@ -55,13 +56,13 @@ HIT_CASES = {
         [1, 7],
         [(3, 5)],
     ),
-    "script": ("run", "#!/usr/bin/env bash\nf() {\n  echo KEY\n}\nKEY=1\n", [5], [(2, 4)]),
+    "script": ("run", "#!/usr/bin/env bash\nf() {\n  echo KEY\n}\nKEY=1\n", [], [(2, 4), (5, 5)]),
     "typescript": (
         "a.ts",
         "type T = {\n  KEY: number;\n};\nnamespace N {\n  const KEY = 1;\n}\n"
         "const X = class {\n  y = KEY;\n};\nclass Q {\n  m<T>(a: T) {\n    KEY;\n  }\n}\n",
-        [2, 5, 8],
-        [(11, 13)],
+        [2, 5],
+        [(7, 9), (11, 13)],
     ),
     "yaml": ("a.yml", "a: 1\nkey: KEY\n", [2], []),
     "markdown": ("a.md", "# KEY\ntext\n", [], [(1, 2)]),
@@ -86,8 +87,9 @@ def test_the_hits_of_several_files_are_printed_each_function_once(tmp_path):
     source = "def one():\n    KEY\n    KEY\n\n\nKEY\n"
     (tmp_path / "a.py").write_text(source)
     (tmp_path / "b.py").write_text(source)
-    expected = lines_of("a.py", source, 6) + lines_of("b.py", source, 6)
-    expected += block("a.py", source, 1, 3) + block("b.py", source, 1, 3)
+    expected = ""
+    for file in ("a.py", "b.py"):
+        expected += block(file, source, 1, 3) + block(file, source, 6, 6)
     assert answer("-e", "KEY", cwd=tmp_path) == (0, expected)
     # A PATH before -e, one named twice and a file that the folder holds too.
     assert answer(".", "-e", "KEY", "a.py", ".", cwd=tmp_path) == (0, expected)
@@ -255,7 +257,11 @@ def test_a_file_name_of_any_bytes_is_printed_with_its_hits(tmp_path, name):
     said = ""
     if file != name.decode(errors="replace"):
         said = f"readdef: not searched for definitions: {shown} (file name is not UTF-8)\n"
-    assert answer("-e", "KEY", cwd=tmp_path) == (0, said + shown + ":1:KEY = 1\n")
+    # A file ast-grep cannot search (a name that is not UTF-8, or -) keeps the hit line; the others print the
+    # one-line top-level statement around it.
+    parsed = said == "" and file != "-"
+    expected = f"== {shown}:1-1\n1:KEY = 1\n" if parsed else f"{shown}:1:KEY = 1\n"
+    assert answer("-e", "KEY", cwd=tmp_path) == (0, said + expected)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="needs a file that cannot be read")
@@ -278,10 +284,15 @@ def key_lines(length):
 def test_250_lines_together_are_printed_and_more_are_listed(tmp_path):
     source = dense("f", 249) + "KEY\n"
     (tmp_path / "a.py").write_text(source)
-    assert answer("-e", "KEY", cwd=tmp_path) == (0, lines_of("a.py", source, 250) + block("a.py", source, 1, 249))
+    assert answer("-e", "KEY", cwd=tmp_path) == (0, block("a.py", source, 1, 249) + block("a.py", source, 250, 250))
     source = dense("f", 250) + "KEY\n"
     (tmp_path / "a.py").write_text(source)
-    expected = left_out(1, 1) + "a.py:251:KEY\n== a.py:1-250 f\n" + "".join("%d:    KEY\n" % n for n in key_lines(250))
+    expected = (
+        left_out(1, 2)
+        + "== a.py:1-250 f\n"
+        + "".join("%d:    KEY\n" % n for n in key_lines(250))
+        + block("a.py", source, 251, 251)
+    )
     assert answer("-e", "KEY", cwd=tmp_path) == (0, expected)
 
 
@@ -401,3 +412,85 @@ def test_no_hit_suggests_nothing_without_a_plain_name_or_for_a_defined_one(tmp_p
     assert answer("-e", r"\d+", "a.py", cwd=tmp_path) == (1, "readdef: no hit: \\d+\n")
     # The plain name is defined, so a name lookup has no not-found line for it.
     assert answer("-e", r"run_server\(x", "a.py", cwd=tmp_path) == (1, "readdef: no hit: run_server\\(x\n")
+
+
+def test_a_hit_in_a_top_level_statement_prints_the_whole_statement(tmp_path):
+    source = "from .helper import (\n    ONE,\n    TWO,\n    THREE,\n)\n\nX = 1\n"
+    (tmp_path / "a.py").write_text(source)
+    # A hit on the first line of a multi-line import prints the whole import.
+    assert answer("-e", "from \\.helper", "a.py", cwd=tmp_path) == (0, block("a.py", source, 1, 5))
+    # A hit on a line inside the import prints the same whole import.
+    assert answer("-e", "TWO", "a.py", cwd=tmp_path) == (0, block("a.py", source, 1, 5))
+
+
+def test_several_hits_in_one_statement_print_it_once(tmp_path):
+    source = "from .helper import (\n    ONE,\n    TWO,\n)\n"
+    (tmp_path / "a.py").write_text(source)
+    assert answer("-e", "ONE|TWO|helper", "a.py", cwd=tmp_path) == (0, block("a.py", source, 1, 4))
+
+
+def test_a_hit_in_a_one_line_statement_prints_it_as_a_block(tmp_path):
+    source = "X = 1\nY = 2\n"
+    (tmp_path / "a.py").write_text(source)
+    assert answer("-e", "X = 1", "a.py", cwd=tmp_path) == (0, block("a.py", source, 1, 1))
+
+
+def test_a_hit_inside_a_class_but_no_method_keeps_its_line(tmp_path):
+    source = "class A:\n    KEY = 1\n\n    def m(self):\n        pass\n"
+    (tmp_path / "a.py").write_text(source)
+    assert answer("-e", "KEY", "a.py", cwd=tmp_path) == (0, "a.py:2:    KEY = 1\n")
+
+
+def test_a_hit_in_a_long_statement_prints_an_excerpt_as_a_long_function_does(tmp_path):
+    source = "X = [\n" + "".join("    %d,\n" % n for n in range(200)) + "]\n"
+    (tmp_path / "a.py").write_text(source)
+    code, out = answer("-e", "X = ", "a.py", cwd=tmp_path)
+    assert code == 0
+    # The 202-line statement is printed as an excerpt: its first lines and the hit, then "...".
+    assert out.startswith("== a.py:1-202 excerpt, whole: a.py:1-202\n1:X = [\n")
+    assert out.endswith("...\n")
+    assert len(out) < len(source)
+
+
+def test_a_hit_inside_a_c_include_guard_prints_the_declaration_not_the_guard(tmp_path):
+    source = "#ifndef GUARD_H\n#define GUARD_H\n\nextern int v1;\nextern int v2;\n\n#endif\n"
+    (tmp_path / "g.h").write_text(source)
+    # A hit on a declaration inside the guard prints that declaration, not the whole guard.
+    assert answer("-e", "extern int v2", "g.h", cwd=tmp_path) == (0, block("g.h", source, 5, 5))
+    # A hit on the guard's own opening line keeps the old behaviour.
+    code, out = answer("-e", "ifndef", "g.h", cwd=tmp_path)
+    assert (code, out) == (0, "g.h:1:#ifndef GUARD_H\n")
+
+
+def test_a_hit_inside_a_cpp_namespace_prints_the_member_not_the_namespace(tmp_path):
+    source = "namespace n {\nint x = 1;\nvoid foo() {}\nnamespace inner {\nint z = 3;\n}\n}\n"
+    (tmp_path / "n.cpp").write_text(source)
+    # A hit on a member prints the member, not the whole namespace.
+    assert answer("-e", "int x", "n.cpp", cwd=tmp_path) == (0, block("n.cpp", source, 2, 2))
+    # Also when nested: a hit in the inner namespace prints the inner member.
+    assert answer("-e", "int z", "n.cpp", cwd=tmp_path) == (0, block("n.cpp", source, 5, 5))
+    # A hit on the namespace's own opening line keeps the old behaviour.
+    code, out = answer("-e", "namespace n", "n.cpp", cwd=tmp_path)
+    assert (code, out) == (0, "n.cpp:1:namespace n {\n")
+
+
+def test_a_hit_inside_a_rust_mod_prints_the_item_not_the_mod(tmp_path):
+    source = "mod mymod {\n    pub fn foo() {}\n    pub const X: i32 = 1;\n}\n"
+    (tmp_path / "m.rs").write_text(source)
+    assert answer("-e", "pub fn foo", "m.rs", cwd=tmp_path) == (0, block("m.rs", source, 2, 2))
+    assert answer("-e", "pub const X", "m.rs", cwd=tmp_path) == (0, block("m.rs", source, 3, 3))
+
+
+def test_only_the_listed_hits_get_a_statement_when_hits_exceed_the_limit(tmp_path):
+    # More hits than LINES: only the first LISTED are read for definitions, and only they may get a
+    # statement; a later hit keeps its bare line even when it is outside every definition.
+    files = {}
+    for n in range(200):
+        source = "import os\nX%d = 1\nY%d = 2\nZ%d = 3\n" % (n, n, n)
+        name = "f%03d.py" % n
+        (tmp_path / name).write_text(source)
+        files[name] = source
+    code, out = answer("-e", "[XYZ][0-9]+ = ", cwd=tmp_path)
+    assert code == 0
+    # The output is a listing, not 600 statement blocks: it says how many are left out.
+    assert "hits left out" in out or "functions with only their hit lines" in out

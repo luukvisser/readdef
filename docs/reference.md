@@ -76,8 +76,14 @@ Installing: [README](../README.md#install). This page: [calls](#what-to-ask),
   is left to read, only the first such line is printed and nothing is searched.
 - `FILE:LINE` (also `FILE:LINE:COL`): the innermost function, method or class
   around that line, whole. For a class of more than 150 lines, its header and a
-  list of its members. On a line in no definition, one line names the one before
-  and the one after it. In a Markdown file: the section around that line, whole.
+  list of its members. On a line outside every definition, the top-level
+  statement around it — a multi-line import, a constant, a config table,
+  `__all__` and so on — where the parser gives one (Python, JavaScript,
+  TypeScript, TSX, Go, Rust, Java, Kotlin, C, C++ and bash); a long statement
+  is cut as a long function is. On a line in no statement either (a blank line,
+  a file with a syntax error, a language not covered), one line names the
+  definition before and the one after it. In a Markdown file: the section
+  around that line, whole.
   In a file type that is not covered: the 5 lines on each side of that line,
   each cut at 200 characters, with one line that says the file is not parsed,
   or past the end how many lines it has; the exit code stays 2.
@@ -131,11 +137,17 @@ names close to it in spelling or words.
 - Where the size limit leaves out or cuts an excerpt, the next call it names is
   a plain `FILE:A-B`, which prints every line. For a file with a NUL byte, which
   `FILE:A-B` does not print, it names a `sed` call.
-- A hit in no function prints as `path:line:text`, before the blocks: at module
-  or class level, or in a file type without definitions or a file that ast-grep
-  cannot read, for which one line says why:
+- A hit in no function prints the top-level statement around it, where the
+  parser gives one (Python, JavaScript, TypeScript, TSX, Go, Rust, Java,
+  Kotlin, C, C++ and bash): a multi-line import, a constant, a config table,
+  `__all__` and so on, whole or in part as a function is, several hits in one
+  statement printing it once. A hit inside a class or another definition but no
+  function keeps its bare `path:line:text`, before the blocks: at class level,
+  or in a file type without definitions or a file that ast-grep cannot read,
+  for which one line says why:
   `readdef: not searched for definitions: PATH (reason)`. A class is never
-  printed for a hit in its body.
+  printed for a hit in its body. A hit in a file with a syntax error keeps its
+  bare line too: the parser gives no statement there.
 - When no hit is in a function or method, each hit in a Markdown file prints its
   section instead, from the heading above it to the next heading of any level
   (without one above, the text before the first heading), under the same limit.

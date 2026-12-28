@@ -28,13 +28,17 @@ def test_lines_and_names_go_in_one_call_and_a_definition_is_printed_once(tmp_pat
 @pytest.mark.parametrize(
     ("where", "said"),
     [
-        ("1", "readdef: a.py:1 is in no definition; after: A a.py:4\n"),
         ("11", "readdef: a.py:11 is in no definition; before: A a.py:4, after: last a.py:13\n"),
     ],
 )
 def test_a_line_in_no_definition_says_what_is_before_and_after(tmp_path, where, said):
     (tmp_path / "a.py").write_text(AROUND)
     assert answer("a.py:" + where, cwd=tmp_path) == (1, said)
+
+
+def test_a_line_in_a_top_level_statement_prints_the_statement(tmp_path):
+    (tmp_path / "a.py").write_text(AROUND)
+    assert answer("a.py:1", cwd=tmp_path) == (0, block("a.py", AROUND, 1, 1))
 
 
 def test_a_line_of_a_long_class_gives_its_header_and_members(tmp_path):
@@ -69,6 +73,44 @@ def test_a_location_that_cannot_be_answered_exits_2(tmp_path, where, said):
 def test_a_line_that_the_file_does_not_have_exits_1(tmp_path, line):
     (tmp_path / "a.py").write_text(PAIR)
     assert answer("a.py:%d" % line, cwd=tmp_path) == (1, "readdef: a.py has 6 lines, no line %d\n" % line)
+
+
+def test_a_line_in_a_multi_line_statement_prints_the_whole_statement(tmp_path):
+    source = "from .helper import (\n    ONE,\n    TWO,\n    THREE,\n)\n\ndef f():\n    pass\n"
+    (tmp_path / "a.py").write_text(source)
+    # The first line, a line inside, and the last line of the import all print the whole import.
+    for line in (1, 3, 5):
+        assert answer(f"a.py:{line}", cwd=tmp_path) == (0, block("a.py", source, 1, 5))
+
+
+def test_a_line_in_a_constant_prints_the_whole_constant(tmp_path):
+    source = "CONFIG = {\n    'a': 1,\n    'b': 2,\n}\n\nX = 1\n"
+    (tmp_path / "a.py").write_text(source)
+    assert answer("a.py:2", cwd=tmp_path) == (0, block("a.py", source, 1, 4))
+
+
+def test_a_blank_line_between_statements_is_in_no_definition(tmp_path):
+    source = "X = 1\n\nY = 2\n"
+    (tmp_path / "a.py").write_text(source)
+    assert answer("a.py:2", cwd=tmp_path) == (1, "readdef: a.py:2 is in no definition\n")
+
+
+def test_a_line_inside_a_c_include_guard_prints_the_declaration_not_the_guard(tmp_path):
+    source = "#ifndef GUARD_H\n#define GUARD_H\n\nextern int v1;\nextern int v2;\n\n#endif\n"
+    (tmp_path / "g.h").write_text(source)
+    assert answer("g.h:5", cwd=tmp_path) == (0, block("g.h", source, 5, 5))
+    # The guard's own opening line is in no member: the old behaviour.
+    code, out = answer("g.h:1", cwd=tmp_path)
+    assert code == 1
+    assert "is in no definition" in out
+
+
+def test_a_line_inside_a_cpp_namespace_prints_the_member_not_the_namespace(tmp_path):
+    source = "namespace n {\nint x = 1;\nvoid foo() {}\nnamespace inner {\nint z = 3;\n}\n}\n"
+    (tmp_path / "n.cpp").write_text(source)
+    assert answer("n.cpp:2", cwd=tmp_path) == (0, block("n.cpp", source, 2, 2))
+    # Also when nested.
+    assert answer("n.cpp:5", cwd=tmp_path) == (0, block("n.cpp", source, 5, 5))
 
 
 @pytest.mark.parametrize("flag", ["-h", "--help"])

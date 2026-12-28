@@ -196,13 +196,13 @@ def test_a_long_class_that_does_not_fit_is_named_by_one_line(tmp_path, monkeypat
 
 
 def test_e_names_the_hit_lines_that_the_cap_leaves_out_as_places_to_read(tmp_path, monkeypatch):
-    # Every third line has no hit, so the places are several ranges.
+    # Every third line has no hit, so the places are several ranges. Each hit is its own one-line statement.
     lines = ["C%03d = '%s %s'" % (n, "gap" if n % 3 == 2 else "KEY", "x" * 150) for n in range(60)]
     (tmp_path / "m.py").write_text("".join(line + "\n" for line in lines))
     code, out = capped("-e", "KEY", cwd=tmp_path, cap=3000, monkeypatch=monkeypatch)
-    said = re.search(r"\nreaddef: over 3000 characters; hit lines not printed; read next: (m\.py:[\d,-]+)\n$", out)
+    said = re.search(r"\nreaddef: over 3000 characters; not printed, read next: (m\.py:[\d,-]+)\n$", out)
     assert code == 0 and said and "lines of messages left out" not in out
-    printed = [int(n) for n in re.findall(r"(?m)^m\.py:(\d+):", out)]
+    printed = [int(n) for n in re.findall(r"(?m)^== m\.py:(\d+)-\d+\n", out)]
     monkeypatch.delenv("READDEF_MAX_CHARS")
     named = re.findall(r"(?m)^(\d+):", answer(said[1], cwd=tmp_path)[1])
     assert printed + [int(n) for n in named] == [n for n in range(1, 61) if n % 3]

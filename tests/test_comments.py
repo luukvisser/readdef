@@ -244,9 +244,9 @@ SECTIONS = "intro KEY\n\n# One\nKEY\nKEY\n\n## Sub\n```\n# KEY in a fence\n```\n
 
 def test_e_prints_the_section_around_each_hit_in_markdown(tmp_path):
     (tmp_path / "a.md").write_text(SECTIONS)
-    (tmp_path / "a.py").write_text("x = 'KEY'\n")  # a hit in code, in no function
+    (tmp_path / "a.py").write_text("x = 'KEY'\n")  # a hit in code, in no function: its top-level statement
     spans = [(1, 1), (3, 5), (7, 10), (13, 13)]
-    expected = "a.py:1:x = 'KEY'\n" + "".join(block("a.md", SECTIONS, *span) for span in spans)
+    expected = "".join(block("a.md", SECTIONS, *span) for span in spans) + block("a.py", "x = 'KEY'\n", 1, 1)
     assert answer("-e", "KEY", cwd=tmp_path) == (0, expected)
 
 
