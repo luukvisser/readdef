@@ -177,7 +177,24 @@ def real_rg(folder):
     if os.name == "posix" and not (folder / "rg").exists():
         (folder / "rg").write_text('#!/bin/sh\nexec %s "$@"\n' % shlex.quote(str(shutil.which("rg"))))
         (folder / "rg").chmod(0o755)
+    elif os.name == "nt" and not (folder / "rg.exe").exists():
+        tool_link(folder, "rg")  # a copy: Windows finds only a program with .exe on PATH
     return folder
+
+
+def tool_link(folder, name):
+    """The program `name` from PATH as one in `folder`, for a test whose PATH is that folder: a link to it, with
+    the .exe Windows needs to find a program on PATH. On Windows a copy, which needs no symlink rights. Not for a
+    folder where a test writes its own program of that name: on posix the link would write through to the real one.
+    """
+    target = shutil.which(name)
+    if os.name == "nt":
+        link = folder / (name + ".exe")
+        shutil.copy(target, link)
+    else:
+        link = folder / name
+        link.symlink_to(target)
+    return link
 
 
 def stand_in(folder, script):

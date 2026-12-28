@@ -6,7 +6,7 @@ import shutil
 import sys
 
 import pytest
-from helpers import DEFINITION, USAGE, answer, block, dense, function, needs_scripts, readdef, stand_in
+from helpers import DEFINITION, USAGE, answer, block, dense, function, needs_scripts, readdef, stand_in, tool_link
 
 
 def lines_of(path, source, *numbers):
@@ -156,12 +156,11 @@ def test_the_files_with_hits_are_read_by_one_ast_grep_run(tmp_path):
     assert log.read_text() == "run\n"
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="needs a program without .exe")
 def test_a_hit_in_a_file_without_definitions_needs_no_ast_grep(tmp_path):
     (tmp_path / "a.yml").write_text("key: KEY\n")
     bare = tmp_path / "bin"
     bare.mkdir()
-    (bare / "rg").symlink_to(shutil.which("rg"))
+    tool_link(bare, "rg")
     done = readdef("-e", "KEY", "a.yml", cwd=tmp_path, path=bare)
     assert (done.returncode, done.stdout, done.stderr) == (0, "a.yml:1:key: KEY\n", "")
 

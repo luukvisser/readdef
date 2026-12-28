@@ -139,7 +139,6 @@ def test_the_files_of_ranges_are_read_by_one_ast_grep_run(tmp_path):
     assert log.read_text() == "run\n"
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="needs a program without .exe")
 @pytest.mark.parametrize("file", ["a.yml", "a.md", "a.txt"])
 def test_a_range_of_a_file_without_definitions_needs_no_ast_grep(tmp_path, file):
     source = "# one\ndef f():\n  two: 1\n"

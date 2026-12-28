@@ -187,7 +187,7 @@ def test_an_ignore_file_above_the_searched_folder_counts_as_git_reads_it(tmp_pat
     ):
         heads = [line[3:] for line in readdef("plain", path, cwd=cwd).stdout.splitlines() if line[:2] == "=="]
         want = kept[0].removeprefix("sub/") if path == "." else prefix + kept[0]
-        assert heads == [want + ":1-2"]
+        assert heads == [want + ":1-2"], (path, cwd)
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="needs a symbolic link")

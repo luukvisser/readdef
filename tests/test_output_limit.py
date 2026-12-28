@@ -23,6 +23,7 @@ from helpers import (
     of_lines,
     readdef,
     repository_of,
+    tool_link,
 )
 
 
@@ -390,7 +391,6 @@ def test_the_note_of_a_comment_left_out_stays_when_a_range_asks_for_the_same_lin
     assert answer("plain", "a.py", "a.py:36-37", cwd=tmp_path) == (0, out)
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="needs a program without .exe")
 def test_a_warning_of_ripgrep_about_an_ignore_file_is_not_a_failed_search(tmp_path):
     # Without git, ripgrep's second search runs: it exits 1 for no hit and warns about the glob.
     (tmp_path / ".git").mkdir()
@@ -399,7 +399,7 @@ def test_a_warning_of_ripgrep_about_an_ignore_file_is_not_a_failed_search(tmp_pa
     (tmp_path / "sub" / ".ignore").write_text("{a\n")
     (tmp_path / "bin").mkdir()
     for tool in ("ast-grep", "rg"):
-        (tmp_path / "bin" / tool).symlink_to(shutil.which(tool))
+        tool_link(tmp_path / "bin", tool)
     done = readdef("-e", "NOMATCH", "sub", cwd=tmp_path, path=tmp_path / "bin")
     assert (done.returncode, done.stdout, done.stderr) == (1, "readdef: no hit: NOMATCH\n", "")
 
@@ -668,7 +668,9 @@ def test_the_count_of_messages_left_out_stands_before_the_line_that_names_the_ne
         (tmp_path / ("a_file_with_a_long_name_%02d.py" % n)).write_text(of_lines("same", 260))
     names = ",".join(["same", *("gone%03d" % n for n in range(49))])
     out = capped(names, cwd=tmp_path, cap=2000, monkeypatch=monkeypatch)[1]
-    counted, named = out.splitlines()[-2:]
+    lines = out.splitlines()
+    assert len(lines) >= 2, out  # else the run failed before the cap: this shows what it said
+    counted, named = lines[-2:]
     assert "lines of messages left out: " in counted and "definitions not printed; read next: " in named, out
 
 
