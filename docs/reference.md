@@ -632,12 +632,7 @@ is absent, calls run one at a time.
 - Also not found: a pure virtual method that returns a function pointer, has its
   name in parentheses or a macro before `= 0`; a K&R function in a `.h`; a
   `main() {}` without a type in a `.c`; `export template`.
-- In redis, leveldb and fmt, 99.3 % of the functions were found whole, leaving
-  out operators and, in a `.c`, macro calls with a body. A brace matcher counted
-  this: it accepts a block with the right lines under whatever name, and does not
-  count blocks printed where none belongs. About six in ten of the misses are
-  blocks without lines that it counts as their first, such as a macro line without
-  a `;`.
+- In redis, leveldb and fmt, not every function is found whole.
 - Some definitions in C and C++ are not found, mostly where macros stand in or
   before the header, and nothing says so when others of that name are found. A
   lowercase macro can hide one too, as in `class dll K : public B, private C`.
