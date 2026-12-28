@@ -116,7 +116,7 @@ def test_a_large_code_file_printed_whole_gets_the_outline_command_and_it_runs(tm
     (tmp_path / "a.py").write_text(source)
     code, out = answer("a.py", cwd=tmp_path)
     assert code == 0 and out.endswith("tip: readdef --outline a.py\n")
-    assert run_tip(out, tmp_path) == (0, "a.py:1-301 f\n")
+    assert run_tip(out, tmp_path) == (0, "a.py:1-301 def f():\n")
 
 
 def test_a_range_equal_to_one_definition_gets_the_name_command_and_it_runs(tmp_path):
@@ -137,8 +137,8 @@ def test_file_a_b_gets_the_canonical_command_and_it_runs(tmp_path):
 def test_an_alias_gets_the_canonical_command_and_it_runs(tmp_path):
     (tmp_path / "a.py").write_text(PAIR)
     code, out = answer("--list", "a.py", cwd=tmp_path)
-    assert (code, out) == (0, "a.py:1-2 one\na.py:5-6 two\ntip: readdef --outline a.py\n")
-    assert run_tip(out, tmp_path) == (0, "a.py:1-2 one\na.py:5-6 two\n")
+    assert (code, out) == (0, "a.py:1-2 def one():\na.py:5-6 def two():\ntip: readdef --outline a.py\n")
+    assert run_tip(out, tmp_path) == (0, "a.py:1-2 def one():\na.py:5-6 def two():\n")
 
 
 def test_readdef_hints_0_turns_the_tips_off(tmp_path):
@@ -187,7 +187,7 @@ def test_the_tip_command_is_shell_quoted(tmp_path):
         timeout=60,
     )
     assert done.returncode == 0, done.stderr
-    assert done.stdout == f"{name}:1-2 one\n{name}:5-6 two\n"
+    assert done.stdout == f"{name}:1-2 def one():\n{name}:5-6 def two():\n"
 
 
 def test_a_tip_command_with_a_leading_dash_file_name(tmp_path):
@@ -273,7 +273,7 @@ def test_no_tip_follows_a_bad_use_line(tmp_path):
         (("--list", "missing.py"), "readdef: no such file or directory: missing.py\n"),
         (
             ("--list", "a.py", "missing.py"),
-            "readdef: no such file or directory: missing.py\na.py:1-2 one\na.py:5-6 two\n",
+            "readdef: no such file or directory: missing.py\na.py:1-2 def one():\na.py:5-6 def two():\n",
         ),
         (("--calls", "one", "missing.py"), "readdef: no such file or directory: missing.py\n"),
         # A FILE A B tip, noted before the missing path was seen.

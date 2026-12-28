@@ -1,5 +1,5 @@
 [build-system]
-requires = ["hatchling>=1.27"]
+requires = ["hatchling==1.33.0"]
 build-backend = "hatchling.build"
 
 [project]
@@ -45,7 +45,7 @@ readdef = "readdef_start:main"
 readdef-mcp = "readdef_start:mcp"
 
 [dependency-groups]
-dev = ["pytest>=8", "pytest-xdist>=3", "ruff==0.17.8", "ty==1.5.0"]
+dev = ["pytest==9.2.0", "pytest-xdist==3.9.0", "ruff==0.17.8", "ty==1.5.0"]
 
 [tool.hatch.build.targets.wheel]
 # Modules at the top level, so that a command starts without a package to load.

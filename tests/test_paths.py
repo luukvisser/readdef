@@ -5,7 +5,7 @@ import subprocess
 import sys
 
 import pytest
-from helpers import DEFINITION, UNSEARCHABLE, block, readdef
+from helpers import DEFINITION, UNSEARCHABLE, answer, block, readdef
 
 
 def test_several_paths_are_all_searched_and_a_match_is_printed_once(tmp_path):
@@ -244,3 +244,55 @@ def test_a_ripgrep_config_file_does_not_narrow_the_search(tmp_path, monkeypatch)
     monkeypatch.setenv("RIPGREP_CONFIG_PATH", str(tmp_path / "ripgreprc"))
     (tmp_path / "a.py").write_bytes(DEFINITION)
     assert readdef("plain", cwd=tmp_path).returncode == 0
+
+
+def test_a_glob_in_a_path_searches_the_files_it_matches(tmp_path):
+    source = "def one():\n    pass\n"
+    for file in ("a.py", "b.py", "sub/c.py"):
+        (tmp_path / file).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / file).write_text(source)
+    a, b, c = (block(file, source, 1, 2) for file in ("a.py", "b.py", "sub/c.py"))
+    assert answer("one", "*.py", cwd=tmp_path) == (0, a + b)
+    assert answer("one", "?.py", cwd=tmp_path) == (0, a + b)
+    assert answer("one", "[ab].py", cwd=tmp_path) == (0, a + b)
+    assert answer("one", "sub/*.py", cwd=tmp_path) == (0, c)
+    assert answer("one", "**/*.py", cwd=tmp_path) == (0, a + b + c)
+    # The same glob as the FILE of a FILE:LINE reads each matched file at that line.
+    assert answer("sub/*.py:1", cwd=tmp_path) == (0, c)
+    assert answer("**/*.py:1", cwd=tmp_path) == (0, a + b + c)
+
+
+def test_a_glob_that_matches_no_file_says_so(tmp_path):
+    (tmp_path / "a.py").write_bytes(DEFINITION)
+    assert answer("plain", "nope*.py", cwd=tmp_path) == (2, "readdef: no file matches: nope*.py\n")
+    assert answer("nope*.py:1", cwd=tmp_path) == (2, "readdef: no file matches: nope*.py\n")
+    # A path that is no glob keeps the old message.
+    assert answer("plain", "nope.py", cwd=tmp_path) == (2, "readdef: no such file or directory: nope.py\n")
+
+
+def test_an_existing_file_whose_name_holds_glob_characters_wins(tmp_path):
+    source = "def weird():\n    pass\n"
+    (tmp_path / "we*ird.py").write_text(source)
+    (tmp_path / "weird.py").write_text("def weird():\n    return 1\n")
+    # Named as it is written, the file is read literally, not expanded as a glob.
+    assert answer("weird", "we*ird.py", cwd=tmp_path) == (0, block("we*ird.py", source, 1, 2))
+    # A glob that matches it reads it too.
+    assert answer("weird", "we*ird*.py", cwd=tmp_path) == (
+        0,
+        block("we*ird.py", source, 1, 2) + block("weird.py", "def weird():\n    return 1\n", 1, 2),
+    )
+
+
+def test_a_glob_searches_hidden_files_and_not_gitignored_ones(tmp_path):
+    subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
+    (tmp_path / ".gitignore").write_text("ignored/\n")
+    (tmp_path / ".hidden").mkdir()
+    (tmp_path / ".hidden" / "h.py").write_text("def hidden():\n    pass\n")
+    (tmp_path / "ignored").mkdir()
+    (tmp_path / "ignored" / "i.py").write_text("def ignored():\n    pass\n")
+    (tmp_path / "a.py").write_bytes(DEFINITION)
+    done = readdef("hidden", "**/*.py", cwd=tmp_path)
+    assert (done.returncode, done.stdout) == (0, block(".hidden/h.py", "def hidden():\n    pass\n", 1, 2))
+    done = readdef("ignored", "**/*.py", cwd=tmp_path)
+    assert done.returncode == 1
+    assert "== ignored/i.py" not in done.stdout  # no block from the gitignored file

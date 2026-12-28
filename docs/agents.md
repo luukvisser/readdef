@@ -8,6 +8,8 @@ Add these lines to the instructions the agent reads. `readdef --agents` prints t
   - Known name: `readdef NAME[,NAME...] [PATH...]`, no search first.
   - Known text in it: `readdef -e PATTERN [PATH...]` prints the functions or Markdown sections around the hits, long ones in part.
   - Known line, range or file: `readdef FILE:LINE`, `readdef FILE:A-B,C-D` or `readdef FILE`.
+  - A file's shape first: `readdef --outline FILE` lists each definition's signature with its line range, without the body.
+  - Prefer a name over a whole file or folder: those print everything in them, which costs context.
   - Only where or which, or readdef finds nothing: `rg -n`. Do not print code too.
 ```
 
@@ -16,6 +18,9 @@ Add these lines to the instructions the agent reads. `readdef --agents` prints t
 | Agents that read `AGENTS.md`, such as Codex | `AGENTS.md` in the project, or `~/.codex/AGENTS.md` for every project of Codex |
 | Claude Code | `CLAUDE.md` in the project, or `~/.claude/CLAUDE.md`; a `CLAUDE.md` with the line `@AGENTS.md` shares one file |
 | Mistral Vibe | `AGENTS.md` in the project, or `~/.vibe/AGENTS.md` |
+| pi | `AGENTS.md` in the project or a parent folder, or `~/.pi/agent/AGENTS.md` for every project |
+| OpenCode | `AGENTS.md` in the project (read up to the project root), or `~/.config/opencode/AGENTS.md` for every project |
+| Google Antigravity | `AGENTS.md` in the workspace root or a parent up to the repository root, or `~/.gemini/AGENTS.md` for every project |
 
 ```sh
 readdef --agents >> AGENTS.md
@@ -25,6 +30,71 @@ A subagent that does not read these files needs the lines in its own profile or 
 
 Mistral Vibe captures 16,000 bytes of a command's output by default, less than one call of readdef may print: set
 `READDEF_MAX_CHARS` below that there.
+
+## Per agent: the command, a permission rule, and MCP
+
+What lets `readdef` run and how `readdef-mcp` is registered over stdio; where the lines go is in the table
+above. Sources read 2026-12-27. Allowing `readdef` without a prompt lets the agent read any file the user can read.
+
+### pi
+
+Docs: [configuration.md](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/configuration.md), [security.md](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/security.md), [mcp.md](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/mcp.md), read 2026-12-27; untested.
+No built-in allowlist or sandbox: tools run with the user's permissions and pi does not ask before every tool call.
+MCP is built in: `pi mcp add readdef -- readdef-mcp`, or `~/.pi/agent/mcp.json`:
+
+```json
+{"mcpServers": {"readdef": {"command": "readdef-mcp"}}}
+```
+
+Tool: `mcp__readdef__read`, so the `readdef-mcp --agents` lines fit unchanged.
+
+### OpenCode
+
+Docs: [instructions](https://opencode.ai/docs/instructions), [permissions](https://opencode.ai/docs/permissions), [mcp-servers](https://opencode.ai/docs/mcp-servers), read 2026-12-27; untested. V2 config names. The default
+policy allows shell commands; to keep a general ask, put the specific rule last (last match wins):
+
+```jsonc
+{"permissions": [{"action": "shell", "resource": "*", "effect": "ask"}, {"action": "shell", "resource": "readdef *", "effect": "allow"}]}
+```
+
+MCP: `opencode mcp add readdef -- readdef-mcp`, or in `opencode.jsonc`:
+
+```jsonc
+{"mcp": {"servers": {"readdef": {"type": "local", "command": ["readdef-mcp"], "codemode": false}}}}
+```
+
+Tool: `readdef_read` — change the name in the `readdef-mcp --agents` lines (`codemode: false` exposes it directly).
+
+### Mistral Vibe
+
+Docs: [mcp-servers](https://docs.mistral.ai/vibe/code/cli/mcp-servers), read 2026-12-27. In `~/.vibe/config.toml`:
+
+```toml
+[tools.bash]
+allowlist_extra = ["readdef"]
+
+[[mcp_servers]]
+name = "readdef"
+transport = "stdio"
+command = "readdef-mcp"
+```
+
+Or register MCP with `vibe mcp add readdef --transport stdio --command readdef-mcp`.
+Tool: `readdef_read`; allow it without asking with `[tools.readdef_read] permission = "always"`.
+
+### Google Antigravity
+
+Docs: [rules](https://antigravity.google/docs/rules/), [mcp](https://antigravity.google/docs/mcp), [permissions](https://antigravity.google/docs/permissions/), read 2026-12-27; untested. Allow `command(readdef)`
+(App: Settings > Permissions > Terminal commands, paste `readdef`; CLI: `/permissions`);
+MCP calls ask by default, so allow `mcp(readdef/read)`. MCP over stdio: `agy mcp add readdef readdef-mcp`, or
+`~/.gemini/config/mcp_config.json`:
+
+```json
+{"mcpServers": {"readdef": {"command": "readdef-mcp"}}}
+```
+
+Tool: lazy by default, called through the built-in `call_mcp_tool` (server `readdef`, tool `read`);
+`"tools": {"read": {"eager": true}}` registers `mcp_readdef_read`. A server logs to stderr, never stdout.
 
 ## Optional: an MCP tool instead of the command
 
@@ -44,8 +114,9 @@ claude mcp add --scope user readdef -- readdef-mcp
 Then give the agent these lines instead of the ones above, not both. `readdef-mcp --agents` prints them:
 
 ```markdown
-When reading code, use the `mcp__readdef__read` tool to print a whole function or class by name instead of Read with line ranges; give all names you need in one call.
+When reading code, use the `mcp__readdef__read` tool to print a whole function or class by name instead of Read with line ranges; give all names you need in one call. Ask for a name rather than a whole file or folder, which print everything in them.
 To list where a name is called, give `calls`: one `path:line: name: text` line per call, naming the function around it, not the code around each.
+To see a file's definitions with their signatures before printing one, give `outline`: one `path:range: signature` line per definition, without bodies.
 Use Grep to find where a word occurs, and Read only for whole files or ranges you already know. Keep each call to a few definitions: its output counts against your context.
 ```
 

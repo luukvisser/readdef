@@ -1,15 +1,21 @@
 # Changelog
 
-## 0.1.0 (unreleased)
+## 0.1.0 (2026-12-28)
 
 ### Added
 
 - `readdef NAME`: whole functions, methods, classes, types, constants and variables with line numbers, in Python,
   JavaScript, TypeScript, TSX, Go, Rust, Java, Kotlin, C, C++ and bash; Markdown sections by heading.
+- `readdef 1.2.3 CHANGELOG.md`: a release of a Markdown changelog by its version (`1.2.3`, `v1.2.3`, `[1.2.3]`,
+  `Unreleased`, `[Unreleased]`, with or without a date or link after it), its whole section with its `### Added`-style
+  subsections inside it; `--outline` lists a release heading with its whole section's range.
 - `readdef FILE:LINE` and `FILE:A-B`: the definition around a line, or a range of lines.
 - `readdef -e PATTERN`: the functions around the hits.
-- `readdef --outline FILE...` (experimental): the definitions of each file with their line ranges, without their
-  bodies; in a Markdown file, the headings with their sections.
+- `readdef --outline FILE...` (experimental), and `outline` in the MCP tool: the definitions of each file with
+  their line ranges and each signature on one line — the name with its parameters, a header over several lines
+  joined, without the body, docstring, comments or decorators but for the Python ones that change the call
+  (`@property`, `@staticmethod`, `@classmethod`); a string default keeps its `#` or `//`; in a Markdown file, the
+  headings with their sections.
 - `readdef --call-lines NAME...` (experimental), and `calls` in the MCP tool: one line per call of NAME, not the
   code around each, as `path:line: name: text` with the name of the innermost function or method around the call
   (a call in no function keeps the bare `path:line:text`); a NAME with no call, and a `-e` pattern with no hit,
@@ -35,6 +41,20 @@
 - A `NAME` with `*` or `?` is a pattern over definition names, as in `'test_*'`.
 - `FILE A B` (two line numbers after an existing file) means `FILE:A-B`; a folder may come first (`src parse`); when
   all arguments are existing files readdef does not parse, all are printed whole.
+- A `PATH` or the `FILE` of a `FILE:LINE` or of `--outline` may be a glob — `*`, `?`, `[...]`, `**` — in the
+  command and in the MCP tool's `paths` and `locations`: the files it matches are read as if named, in sorted
+  order, hidden files too and gitignored ones not, as in a folder search of the folder the pattern starts in. An
+  existing file whose name holds glob characters wins over the glob, and a glob that matches no file gets one line
+  `readdef: no file matches: GLOB`.
+- A folder given where a file is expected is handled usefully instead of an error or an unrelated not-found line:
+  without a name its files are printed whole (sorted, hidden ones too and gitignored ones not, held to the output
+  cap like any output), with a name it is searched as before, as `FILE:LINE` it gets one line that says what to give
+  instead, and a bare name that is not found and names an existing folder prints the folder's files when no path was
+  given to scope the search. A folder that holds no files gets one line that says so.
+- The errors for `calls` — the MCP tool's `calls` with `names`, `locations` or `pattern`, a `calls` value that is no
+  bare name, and `readdef --callers`/`--call-lines` given a path instead of a NAME — show one valid example.
+- The `--agents` texts, of the command and of the MCP server, ask for a name rather than a whole file or folder, in
+  one sentence.
 - Quiet spellings, not in the usage text: `--grep`, `--around`, `--containing` for `-e`; `--list`, `--signatures`
   for `--outline`; `--calls` for `--callers`; `--head N`, `--tail N`, `--last N`, `--from N` for `FILE:1-N`,
   `FILE:-N`, `FILE:N-`. The word right after `-e`, or after an alias of it, is always the text searched for.
@@ -53,3 +73,11 @@
   command, with exit code 2.
 - A read that runs out of memory gets one line `readdef: cannot read FILE: Cannot allocate memory` and exit code
   2, never a traceback; the other files asked are still answered.
+
+### Fixed
+
+- In C and C++, a member with `= default` is found, also in a class whose declaration a macro breaks, and a pattern
+  over names finds an operator whose captured name holds its whole declarator, and a conversion operator such as
+  `operator bool()`, whose `operator_cast` declarator holds no name node.
+- A word that is no identifier, matched across punctuation by the not-found hints or gathered from a pattern's
+  captured names, no longer makes an invalid regex in the rules and fails the whole query with it.

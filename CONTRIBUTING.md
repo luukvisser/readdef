@@ -19,6 +19,11 @@ uv run pytest -n auto
 
 The tests run `src/readdef` as a user does, with the `ast-grep` of the environment and the `rg` of the system.
 
+To run these checks on every commit, install [pre-commit](https://pre-commit.com) (`uv tool install pre-commit`) and run
+`pre-commit install` once in your clone. The `ruff`, `ty` and lock hooks call `uv run --locked`, so they use the versions
+`uv.lock` pins and check the whole tree, as CI does. The file, workflow and secret hooks have their versions in
+`.pre-commit-config.yaml`.
+
 ## Pull requests
 
 Open an issue first for a larger change. A change in behaviour has a test of the output, and `docs/reference.md` and

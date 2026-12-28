@@ -399,3 +399,61 @@ def test_a_big_odd_c_file_is_searched_in_linear_time(tmp_path, noise):
     (tmp_path / "a.c").write_text(source)
     out, err = limited("plain", "a.c", cwd=tmp_path)
     assert "1:int plain(void) { return 0; }\n" in out, err
+
+
+def test_a_defaulted_member_of_a_class_with_a_macro_is_found(tmp_path):
+    # An operator has no plain name to ask for, so a pattern is the only way to it. The macro in the class
+    # declaration breaks the grammar's read of the class, and only the rule for `= default` still finds the member.
+    source = "class EXPORT S {\n public:\n  S& operator=(const S&) = default;\n  int x;\n};\n"
+    (tmp_path / "a.h").write_text(source)
+    assert answer("operator*", "a.h", cwd=tmp_path) == (0, block("a.h", source, 3, 3))
+
+
+def test_a_pattern_finds_an_operator_whose_captured_name_holds_its_signature(tmp_path):
+    # The pattern's regex matches the whole function declarator, so the captured name holds the parameters and
+    # their `::`; the lookup must read the request as the name it is, not split it at the separators.
+    source = (
+        "#include <string>\n"
+        "struct S {\n"
+        "  bool operator()(const std::string& a, const std::string& b) const {\n"
+        "    return a < b;\n"
+        "  }\n"
+        "};\n"
+    )
+    (tmp_path / "a.cc").write_text(source)
+    assert answer("operator*", "a.cc", cwd=tmp_path) == (0, block("a.cc", source, 3, 5))
+
+
+def test_a_pattern_query_over_broken_code_does_not_fail_on_an_invalid_regex(tmp_path):
+    # The captured names hold parentheses; the not-found hints match words of the code across punctuation, and
+    # a word with an unbalanced bracket made an invalid regex in rules(), which failed the whole query.
+    source = (
+        "  void operator()(typename basic_format_arg<context>::handle h) {\n"
+        "  void operator()(typename basic_format_arg<buffered_context<Char>>::handle) {\n"
+        "  }\n"
+    )
+    (tmp_path / "a.cc").write_text(source)
+    done = readdef("operator*", "a.cc", cwd=tmp_path)
+    assert done.returncode in (0, 1), done.stdout
+    assert "Cannot parse rule" not in done.stdout + done.stderr
+
+
+def test_a_pattern_finds_a_conversion_operator_whole(tmp_path):
+    # A conversion operator has an operator_cast declarator, which holds no name node: the whole declarator is
+    # its name, so a pattern over names finds it and a plain name does not.
+    source = (
+        "struct S {\n"
+        "  inline explicit operator bool() const noexcept {\n"
+        "    return true;\n"
+        "  }\n"
+        "  template <typename T> constexpr explicit operator T() const noexcept { return T(); }\n"
+        "  operator const char*() const {\n"
+        '    return "x";\n'
+        "  }\n"
+        "};\n"
+    )
+    (tmp_path / "a.cc").write_text(source)
+    assert answer("operator*", "a.cc", cwd=tmp_path) == (
+        0,
+        block("a.cc", source, 2, 4) + block("a.cc", source, 5, 5) + block("a.cc", source, 6, 8),
+    )

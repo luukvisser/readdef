@@ -12,6 +12,11 @@
 
 It is meant to be run on code you did not write, but it is no sandbox: the parsers of `ast-grep` read that code.
 
+## Code scanning
+
+CodeQL's default setup is enabled for this repository on GitHub. It needs nothing in this repository: no workflow
+file and no build step for Python.
+
 ## Report a problem
 
 Use **Report a vulnerability** on the repository's Security tab. Do not open a public issue.

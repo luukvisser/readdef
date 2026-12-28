@@ -142,7 +142,7 @@ def test_tools_list(client):
     tools = reply["result"]["tools"]
     assert [tool["name"] for tool in tools] == ["read"]
     tool = tools[0]
-    assert set(tool["inputSchema"]["properties"]) == {"names", "locations", "pattern", "calls", "paths"}
+    assert set(tool["inputSchema"]["properties"]) == {"names", "locations", "pattern", "calls", "paths", "outline"}
     assert tool["inputSchema"]["additionalProperties"] is False
     assert tool["annotations"]["readOnlyHint"] is True
     # The answer is sent in every session: it must stay small.
@@ -180,6 +180,17 @@ def test_heading(client):
     assert "Setup body line one." in text
 
 
+def test_a_release_by_version(client, tree):
+    (tree / "CHANGELOG.md").write_text(
+        "## [Unreleased]\n\n## [1.2.3] - 2024-05-01\n\n### Added\n\n- Feature A\n\n## [1.2.2] - 2024-04-01\n\n- Old\n"
+    )
+    text, failed = client.call({"names": ["1.2.3"], "paths": ["CHANGELOG.md"]})
+    assert not failed
+    assert "== CHANGELOG.md:3-7" in text
+    assert "### Added" in text and "- Feature A" in text
+    assert "1.2.2" not in text  # the whole release, not up to its first subsection
+
+
 def test_paths_restrict_the_search(client):
     text, failed = client.call({"names": ["f007"], "paths": ["big.py"]})
     assert not failed
@@ -211,6 +222,35 @@ def test_calls(client):
     assert not failed
     # One line per call, named by the method around it, and no code around it.
     assert text == "sample.py:13: greet:         return greet(name)\n"
+
+
+def test_outline(client):
+    text, failed = client.call({"outline": ["sample.py", "notes.md"]})
+    assert not failed
+    assert text == (
+        "sample.py:6-8 def greet(name):\n"
+        "sample.py:11-13 class Greeter:\n"
+        "sample.py:12-13   def greet(self, name):\n"
+        "notes.md:1-3 # Title\n"
+        "notes.md:5-8   ## Setup\n"
+        "notes.md:10-12   ## Usage\n"
+    )
+
+
+def test_outline_goes_alone(client):
+    for arguments in (
+        {"outline": ["sample.py"], "names": ["greet"]},
+        {"outline": ["sample.py"], "locations": ["sample.py:6"]},
+        {"outline": ["sample.py"], "calls": ["greet"]},
+        {"outline": ["sample.py"], "pattern": "x"},
+        {"outline": ["sample.py"], "paths": ["."]},
+        {"outline": "sample.py"},
+        {"outline": [""]},
+        {"outline": ["-h"]},
+    ):
+        text, failed = client.call(arguments)
+        assert failed, arguments
+        assert text
 
 
 def test_calls_suggests_the_near_defined_name_for_a_misspelling(client):
@@ -252,6 +292,36 @@ def test_bad_input(client):
         text, failed = client.call(arguments)
         assert failed, arguments
         assert text
+
+
+def test_calls_errors_show_one_valid_example(client):
+    text, failed = client.call({"calls": ["greet"], "names": ["greet"]})
+    assert failed and 'e.g. {"calls": ["async_load"]}' in text
+    text, failed = client.call({"calls": ["greet"], "pattern": "x"})
+    assert failed and 'e.g. {"calls": ["async_load"]}' in text
+    for value in ("sample.py:1", "no/such.py", "Greeter.greet"):
+        text, failed = client.call({"calls": [value]})
+        assert failed, value
+        assert "bare names" in text and 'e.g. "calls": ["async_load"]' in text
+
+
+def test_a_glob_in_paths_and_in_locations(client):
+    text, failed = client.call({"names": ["greet"], "paths": ["sam*.py"]})
+    assert not failed and "== sample.py:6-8" in text
+    text, failed = client.call({"names": ["greet"], "paths": ["nope*.py"]})
+    assert failed and "no file matches: nope*.py" in text
+    text, failed = client.call({"locations": ["sam*.py:6"]})
+    assert not failed and "== sample.py:6-8" in text
+
+
+def test_a_folder_in_locations_prints_its_files(client, tree):
+    (tree / "sub").mkdir()
+    (tree / "sub" / "other.py").write_text("def other():\n    return 1\n")
+    text, failed = client.call({"locations": ["sub"]})
+    assert not failed
+    assert text == "== sub/other.py:1-2\n1:def other():\n2:    return 1\n"
+    text, failed = client.call({"locations": ["sub:1"]})
+    assert failed and "is a folder" in text
 
 
 def test_bad_call_is_a_tool_error(client):

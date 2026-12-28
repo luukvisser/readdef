@@ -157,7 +157,7 @@ def test_the_list_aliases_are_outline(tmp_path, alias):
     (tmp_path / "a.py").write_text(PAIR)
     assert answer(alias, "a.py", cwd=tmp_path) == (
         0,
-        "a.py:1-2 one\na.py:5-6 two\ntip: readdef --outline a.py\n",
+        "a.py:1-2 def one():\na.py:5-6 def two():\ntip: readdef --outline a.py\n",
     )
 
 

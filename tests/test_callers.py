@@ -90,6 +90,11 @@ def test_a_folder_is_searched_and_a_file_range_counts_only_its_lines(tmp_path):
 def test_bad_use(tmp_path):
     (tmp_path / "a.py").write_text(PYTHON)
     assert answer("--callers", cwd=tmp_path) == (2, USAGE)
+    # A path where a NAME belongs gets one line with an example, not the whole usage.
+    assert answer("--callers", "a.py", cwd=tmp_path) == (
+        2,
+        "readdef: --callers needs a NAME, e.g. readdef --callers target a.py\n",
+    )
     # A qualified name is refused: the match is by last name only.
     assert answer("--callers", "Thing.method", "a.py", cwd=tmp_path) == (
         2,
@@ -461,6 +466,10 @@ def test_call_lines_searches_a_folder_and_counts_only_the_lines_of_a_range(tmp_p
 def test_call_lines_bad_use(tmp_path):
     (tmp_path / "a.py").write_text(PYTHON)
     assert answer("--call-lines", cwd=tmp_path) == (2, USAGE)
+    assert answer("--call-lines", "a.py", cwd=tmp_path) == (
+        2,
+        "readdef: --call-lines needs a NAME, e.g. readdef --call-lines target a.py\n",
+    )
     # A qualified name is refused: the match is by last name only.
     assert answer("--call-lines", "Thing.method", "a.py", cwd=tmp_path) == (
         2,

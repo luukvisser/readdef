@@ -31,6 +31,9 @@ Installing: [README](../README.md#install). This page: [calls](#what-to-ask),
 - A Markdown heading, in quotes: see [Markdown sections](#markdown-sections).
   An argument with a space is a heading when it starts with `#`, a Markdown file
   is named, or it is no list of names.
+- A release of a Markdown changelog, by its version: `1.2.3`, `v1.2.3`,
+  `[1.2.3]`, `Unreleased` or `[Unreleased]`, with or without a date or link
+  after it. See [Markdown sections](#markdown-sections).
 - `Class.method`, `ns::Class::f` or `Class#method`: only the definitions in that
   container. A container is an enclosing definition, a Go receiver, a Rust
   `impl` or `mod`, or a C++ namespace or `Class::`. The outer ones may be left
@@ -43,7 +46,18 @@ Installing: [README](../README.md#install). This page: [calls](#what-to-ask),
   real definition in the given paths wins, and when none is found it stays the
   path, so `src parse` looks up `parse` under `src`. An argument with a `/` or such a suffix that does not
   exist is an error. So write a method called like a suffix as `Class::go`, not
-  `Class.go`.
+  `Class.go`. When a name given as the first argument is not found and names an
+  existing folder, and no `PATH` was given to scope the search, the folder's
+  files are printed whole instead of the not-found line, as a file of a type
+  readdef does not parse is.
+- A `PATH`, the `FILE` of a `FILE:LINE` or of `--outline` with `*`, `?` or
+  `[...]` (`**` crosses folders) is a glob: each file it matches is read as
+  if named, in sorted order.
+  Hidden files match too and gitignored ones do not, as in a folder search of
+  the folder the pattern starts in. An existing file whose name holds glob
+  characters wins over the glob, and a glob that matches no file gets one line,
+  `readdef: no file matches: GLOB`, where a path that is no glob gets
+  `no such file or directory`.
 - An existing file of a type readdef does not parse — no known suffix and no
   `#!` line that names a language, such as `a.log` or a file without a suffix —
   is a path too, even as a first argument without a `/`. One that is no valid
@@ -54,7 +68,9 @@ Installing: [README](../README.md#install). This page: [calls](#what-to-ask),
   When all arguments are such files, two or more, all are printed whole,
   split by spaces or commas, with no lookup first.
 - Without a name or heading, each `PATH` that is a file is printed whole, as
-  `FILE:1-<last line>` would be, and a folder gets a line that says so.
+  `FILE:1-<last line>` would be, and so are the files of a folder, in sorted
+  order, hidden ones too and gitignored ones not; a folder that holds no files
+  gets one line, `readdef: FOLDER is a folder with no files to print`.
 - A `PATH` or the `FILE` of a `FILE:LINE` that is not there gets one line, the
   others are searched and the exit code is 2. When no `PATH` exists, or nothing
   is left to read, only the first such line is printed and nothing is searched.
@@ -65,7 +81,9 @@ Installing: [README](../README.md#install). This page: [calls](#what-to-ask),
   In a file type that is not covered: the 5 lines on each side of that line,
   each cut at 200 characters, with one line that says the file is not parsed,
   or past the end how many lines it has; the exit code stays 2.
-  A line number of more than 18 digits is bad use.
+  A line number of more than 18 digits is bad use. The `FILE` may be a glob
+  (above). A folder given as `FILE:LINE` gets one line:
+  `readdef: FOLDER is a folder: give a NAME to search it, or FILE:LINE of a file in it`.
 - `FILE:A-B`: lines `A` to `B` of any text file. `FILE A B`, the two line
   numbers as separate arguments after an existing file, means the same,
   unless files so named exist. A function or method that
@@ -272,24 +290,60 @@ A `#` line in front matter or in a code fence is no heading; one in an HTML
 comment is. An underlined heading (`===` or `---`) is one only when its text is a
 single line.
 
+A release is asked for by its version, as the common changelog formats write
+it: `readdef 1.2.3 CHANGELOG.md` prints that release's whole section, from its
+heading to the next heading of the same or a higher level, so its
+`### Added`-style subsections are inside it, not listed below it. The version
+may be typed as `1.2.3`, `v1.2.3`, `[1.2.3]`, `Unreleased` or `[Unreleased]`,
+with or without the date or link the heading carries, and it matches a heading
+that starts with the version — `[1.2.3] - 2024-05-01`,
+`[1.2.3](https://.../compare/...) (2024-05-01)`, `v1.2.3`, an underlined
+`1.2.3 - 2024-05-01` — as Keep a Changelog (keepachangelog.com),
+release-please, conventional-changelog, towncrier's Markdown mode and GitHub's
+release notes write them. Only the version is compared: without brackets, a
+leading `v` or case, and nothing after it. A release is matched without regard
+to case, also in a folder, where a name is matched only in the same case.
+`--outline` gives a release heading its whole section's range. Not covered:
+reStructuredText news files (`.rst` is not parsed), GNU-style `NEWS` and
+`debian/changelog` (no Markdown headings), and changelog files without a `.md`
+suffix (readdef tells Markdown by its suffix).
+
 ## An outline of a file
 
 `readdef --outline FILE [FILE...]` (experimental) prints, for each file, one
 line per definition, in file order and without the bodies:
-`path:first-last name`, or `path:line name` for a definition of one line. A
-definition wholly inside another is indented under it, so a method stands under
-its class and a nested function under its method. Constants and variables are
-not listed. Every line starts with `path:first-last`, so it reads back as
-`FILE:A-B`. A Go method with a receiver and a Rust function in an `impl` stand
-at the top level: a receiver or an `impl` is not a definition with lines of its
-own.
+`path:first-last header`, or `path:line header` for a definition of one line.
+The header is the definition's signature — its name with its parameters, and
+for a class its bases — joined to one line when it spans several, without the
+body or docstring; a trailing comma of a parameter list over several lines
+goes. A definition wholly inside another is indented under it, so a method
+stands under its class and a nested function under its method. Constants and
+variables are not listed. Every line starts with `path:first-last`, so it reads
+back as `FILE:A-B`. A Go method with a receiver and a Rust function in an
+`impl` stand at the top level: a receiver or an `impl` is not a definition with
+lines of its own.
+
+Decorators and annotations are left out, except the Python ones that change how
+the definition is called — `@property` (also `.setter` and `.deleter`),
+`@staticmethod` and `@classmethod` — which stay in front of the signature. A C
+or C++ macro gives its first line, without the `\` that continues it; a
+`template` line stays, as part of the signature. A declaration without a body,
+as an interface method, gives its own lines. A header holds no comment: its
+text is read from the file with comments blanked, so a string default keeps
+its `#` or `//`. The cut is found on the same file with comments and literals
+blanked, so a bracket inside one does not count; in JavaScript, TypeScript,
+TSX, Kotlin and bash only comments and templates are blanked there, so a
+bracket inside a plain string can still miscut it.
 
 In a Markdown file the headings are listed with their section's range, indented
 by their level; a section runs to the next heading, as `readdef "# Heading"`
-prints it.
+prints it. A heading that is a release by its version gets its whole section's
+range, subsections inside it, as `readdef 1.2.3 CHANGELOG.md` prints it, so the
+outline of a changelog lists the versions with the lines of each release.
 
 A folder, a name, `-e` or `FILE:LINE` together with `--outline` is bad use. A
-file that is not there or not searched is reported and the exit code is 2. A
+`FILE` may be a glob, as above: each file it matches is outlined. A file that
+is not there or not searched is reported and the exit code is 2. A
 searched file without definitions gets one line
 `readdef: no definitions found in FILE` and the exit code is 1. The size limit
 holds as for the other calls.
@@ -500,6 +554,12 @@ another language.
 A file in a folder that does not hold a `NAME` as a word is not
 reported.
 
+A path that does not exist gets `readdef: no such file or directory: PATH`, and
+a glob that matches no file `readdef: no file matches: GLOB`. A folder given as
+`FILE:LINE` gets `readdef: FOLDER is a folder: give a NAME to search it, or
+FILE:LINE of a file in it`; without a name its files are printed whole, and one
+that holds none gets `readdef: FOLDER is a folder with no files to print`.
+
 The reason can also be `ast-grep crashed or ran out of memory`. readdef then
 searches what that run was given again in halves, until the one that does it is
 alone, and prints what it finds in the others. After 50 such runs it halves no
@@ -546,7 +606,8 @@ with exit code 2 and nothing else printed. A file without definitions gets
 says how to. Over stdin and stdout it serves one tool, `read`, which runs readdef without a shell in the server's
 current folder. Its arguments are `names`, `locations` (`FILE:LINE`, `FILE:A-B,C-D` or `FILE`), `pattern` (as `-e`,
 not with `names`), `calls` (names to list the calls of, as `--call-lines`, not with `names`, `locations` or
-`pattern`) and `paths`. A name, location or path that starts with `-` is refused, and so is a value that holds
+`pattern`), `outline` (files to outline, as `--outline`, not with any other argument) and `paths`. A name, location
+or path that starts with `-` is refused, and so is a value that holds
 a NUL or a lone surrogate.
 
 The result is what readdef prints, under the same size limit. Exit codes 0 and 1 are results; exit 2, a crash and a
@@ -609,12 +670,16 @@ is absent, calls run one at a time.
 - Also not found: a pure virtual method that returns a function pointer, has its
   name in parentheses or a macro before `= 0`; a K&R function in a `.h`; a
   `main() {}` without a type in a `.c`; `export template`.
-- In redis, leveldb and fmt, 99.3 % of the functions were found whole, leaving
-  out operators and, in a `.c`, macro calls with a body. A brace matcher counted
-  this: it accepts a block with the right lines under whatever name, and does not
-  count blocks printed where none belongs. About six in ten of the misses are
-  blocks without lines that it counts as their first, such as a macro line without
-  a `;`.
+- In redis, leveldb and fmt, every function is found with its whole body,
+  except under the other limits in this section and in three more cases: an
+  `if` with a macro instead of a parenthesized condition, as in
+  `if FMT_CONSTEXPR20 (x) {`, cuts the function at the `if`'s close, with a
+  warning about its braces, and can hide a later member of the same class
+  without one; a macro before the return type inside an `#if` branch the
+  second read leaves out, as in redis's xxhash.h, is printed cut at the
+  header, without a warning; and a pattern query gets no second read, so a
+  definition only that read can parse, such as an operator with a macro before
+  it in fmt's core-test.cc, is not found by a pattern.
 - Some definitions in C and C++ are not found, mostly where macros stand in or
   before the header, and nothing says so when others of that name are found. A
   lowercase macro can hide one too, as in `class dll K : public B, private C`.

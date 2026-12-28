@@ -50,7 +50,7 @@ VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
 TIMEOUT_S = 60.0
 LONGEST_S = 2_000_000.0  # poll() takes its timeout in milliseconds as a C int
 GRACE_S = 0.5  # what a call has to end on SIGTERM before it is killed
-ARGUMENTS = ("names", "locations", "pattern", "calls", "paths")
+ARGUMENTS = ("names", "locations", "pattern", "calls", "paths", "outline")
 SIGNALS = [signal.SIGTERM, signal.SIGINT] + ([signal.SIGHUP] if hasattr(signal, "SIGHUP") else [])
 
 USAGE = (
@@ -61,9 +61,12 @@ USAGE = (
 # What --agents prints; docs/agents.md shows the same text.
 AGENTS = (
     "When reading code, use the `mcp__readdef__read` tool to print a whole function or class by name instead of Read "
-    "with line ranges; give all names you need in one call.\n"
+    "with line ranges; give all names you need in one call. Ask for a name rather than a whole file or folder, which "
+    "print everything in them.\n"
     "To list where a name is called, give `calls`: one `path:line: name: text` line per call, naming the function "
     "around it, not the code around each.\n"
+    "To see a file's definitions with their signatures before printing one, give `outline`: one `path:range: "
+    "signature` line per definition, without bodies.\n"
     "Use Grep to find where a word occurs, and Read only for whole files or ranges you already know. Keep each call to "
     "a few definitions: its output counts against your context."
 )
@@ -82,14 +85,17 @@ TOOL = {
             "names": {
                 "type": "array",
                 "items": {"type": "string"},
-                "description": "Definition names, Class.method or '# Heading'; looked up in paths.",
+                "description": (
+                    "Definition names, Class.method, '# Heading' or a changelog release by version like '1.2.3',"
+                    " 'v1.2.3' or 'Unreleased'; looked up in paths."
+                ),
             },
             "locations": {
                 "type": "array",
                 "items": {"type": "string"},
                 "description": (
                     "FILE:LINE, FILE:A-B,C-D or FILE: the definition around the line, those lines, or the whole file."
-                    " Files, not folders."
+                    " FILE may be a glob (*, ?, [...], **); a folder prints its files whole."
                 ),
             },
             "pattern": {
@@ -100,14 +106,25 @@ TOOL = {
                 "type": "array",
                 "items": {"type": "string"},
                 "description": (
-                    "Names to list the calls of, one path:line: name: text line per call, with the function around "
-                    "it named. Not with names, locations or pattern."
+                    'Bare names to list the calls of, e.g. ["async_load"], one path:line: name: text line per call,'
+                    " with the function around it named. Not with names, locations or pattern."
+                ),
+            },
+            "outline": {
+                "type": "array",
+                "items": {"type": "string"},
+                "description": (
+                    'Files to outline, e.g. ["src/a.py"]: one path:range: signature line per definition, no bodies.'
+                    " Not with the other arguments."
                 ),
             },
             "paths": {
                 "type": "array",
                 "items": {"type": "string"},
-                "description": "Files or folders to look in; default: the current folder. Plain paths, no globs.",
+                "description": (
+                    "Files, folders or globs (*, ?, [...], **) to look in; default: the current folder. A glob matches"
+                    " files as a folder search would: hidden files too, gitignored ones not."
+                ),
             },
         },
         "additionalProperties": False,
@@ -116,6 +133,8 @@ TOOL = {
 }
 # What no program takes as an argument: a NUL ends it, and a lone surrogate, which JSON can write, has no UTF-8.
 UNSENDABLE = re.compile(r"[\x00\ud800-\udfff]")
+# A bare definition name, as `calls` takes: no path, no line, no container (the command matches the last name only).
+IDENT = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*")
 
 
 def timeout_s() -> float:
@@ -133,14 +152,15 @@ def check(args: object) -> list[str]:
     No name, location or path may start with "-": readdef reads a leading dash as its own option ("-e" switches
     the whole call to pattern search, "--near" is stripped, "-h" prints its usage and exits 0), never as a name.
     A file whose name starts with "-" is named "./name". A pattern is safe: it stands directly after "-e",
-    which takes it as its argument.
+    which takes it as its argument. A `calls` value must be a bare name, not a path or a FILE:LINE. An `outline`
+    value is a file, and `outline` goes alone.
     """
     if not isinstance(args, dict):
         raise ValueError("arguments must be an object")
     if unknown := sorted(set(args) - set(ARGUMENTS)):
         raise ValueError(f"unknown argument: {', '.join(unknown)}")
     lists = {}
-    for key in ("names", "locations", "paths", "calls"):
+    for key in ("names", "locations", "paths", "calls", "outline"):
         value = args.get(key, [])
         if not isinstance(value, list) or any(not isinstance(v, str) or not v for v in value):
             raise ValueError(f"{key} must be an array of non-empty strings")
@@ -153,19 +173,36 @@ def check(args: object) -> list[str]:
     pattern = args.get("pattern")
     if pattern is not None and (not isinstance(pattern, str) or not pattern):
         raise ValueError("pattern must be a non-empty string")
-    names, locations, paths, calls = lists["names"], lists["locations"], lists["paths"], lists["calls"]
-    if not names and not locations and not calls and pattern is None:
-        raise ValueError("give at least one of names, locations, calls or pattern")
-    if calls and (names or locations or pattern is not None):
-        raise ValueError("calls does not go with names, locations or pattern")
+    names, locations, paths, calls, outline = (
+        lists["names"],
+        lists["locations"],
+        lists["paths"],
+        lists["calls"],
+        lists["outline"],
+    )
+    if not names and not locations and not calls and not outline and pattern is None:
+        raise ValueError("give at least one of names, locations, calls, outline or pattern")
+    if calls and (names or locations or outline or pattern is not None):
+        raise ValueError(
+            'calls goes alone, not with names, locations, outline or pattern; e.g. {"calls": ["async_load"]}'
+        )
+    if outline and (names or locations or calls or paths or pattern is not None):
+        raise ValueError(
+            'outline does not go with the other arguments; give outline alone, e.g. {"outline": ["src/a.py"]}'
+        )
+    for value in calls:
+        if not IDENT.fullmatch(value):
+            raise ValueError(f'calls takes bare names, not {value!r}; e.g. "calls": ["async_load"]')
     if names and pattern is not None:
         raise ValueError("names and pattern do not go together")
-    if any(UNSENDABLE.search(v) for v in [*names, *locations, *paths, *calls, pattern or ""]):
-        raise ValueError("a name, location, pattern or path holds a NUL or a lone surrogate")
+    if any(UNSENDABLE.search(v) for v in [*names, *locations, *paths, *calls, *outline, pattern or ""]):
+        raise ValueError("a name, location, pattern, path or outline file holds a NUL or a lone surrogate")
     if pattern is not None:
         return ["-e", pattern, *locations, *paths]
     if calls:
         return ["--call-lines", *calls, *paths]
+    if outline:
+        return ["--outline", *outline]
     return [*names, *locations, *paths]
 
 

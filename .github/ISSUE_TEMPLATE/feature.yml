@@ -14,3 +14,10 @@ body:
     attributes:
       label: Call and output you would expect
       render: console
+  - type: textarea
+    id: ai
+    attributes:
+      label: AI use
+      description: '"None", or which agent and model helped, and that you checked the facts yourself.'
+    validations:
+      required: true

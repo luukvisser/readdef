@@ -22,15 +22,17 @@ CORE = ROOT / "src" / "readdef_core.py"  # what the start file loads
 
 USAGE = (
     'usage: readdef NAME... [PATH...] [FILE:LINE|FILE:A-B...]   (NAME, Class.method or "# Heading"; spaces or commas)\n'
-    "without a NAME or heading, each file is printed whole\n"
+    "without a NAME or heading, each file is printed whole, and a folder's files too\n"
     'example: readdef parse_args Config.load "## Setup" src/ app.py:42\n'
-    "a NAME with * or ? is a pattern, as in 'test_*'; FILE A B means FILE:A-B; a folder may come first\n"
+    "a NAME with * or ? is a pattern, as in 'test_*'; a PATH with *, ? or [...] is a glob of files\n"
+    "FILE A B means FILE:A-B; a folder may come first\n"
     "FILE:A- prints line A to the end of the file, FILE:-N the last N lines\n"
+    "a release by version (1.2.3, v1.2.3, [1.2.3], Unreleased) prints its whole section in a Markdown file\n"
     "an existing file readdef does not parse is printed whole when named and no name is found\n"
     "or: readdef -e PATTERN [PATH...] [FILE:A-B...]"
     "   (the function, or Markdown section, around each line the regex finds; long ones in part)\n"
     "--near (experimental): for a name that is not found, also print the first one suggested for it (not with -e)\n"
-    "or: readdef --outline (experimental) FILE...   (each file's definitions with their line ranges, no bodies)\n"
+    "or: readdef --outline (experimental) FILE...   (each file's definitions: line range and signature, no bodies)\n"
     "or: readdef --callers (experimental) NAME[,NAME...] [PATH...]\n"
     "   (the function around each call of NAME, matched by the callee's last name only)\n"
     "or: readdef --agents   (the instruction text for AGENTS.md or CLAUDE.md)\n"

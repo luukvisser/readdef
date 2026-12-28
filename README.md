@@ -6,15 +6,20 @@
 
 <p align="center">
   <strong>Don't read lines. Read definitions.</strong><br>
-  Print whole functions, classes and Markdown sections by name. Built for coding agents.
+  Print whole functions, classes and Markdown sections by name. Built for coding agents.<br>
+  <strong>No index:</strong> nothing to build, store or keep up to date. It reads your files as they are on each call.
 </p>
 
 `readdef` is a command-line tool and MCP server that lets coding agents (Claude Code, Codex and others) read a whole function, class or Markdown section by name instead of guessing line ranges. It uses the syntax tree (ast-grep) for Python, TypeScript, JavaScript, Go, Rust, Java, Kotlin, C, C++, bash and Markdown, and saves tokens and model turns.
 
 <p align="center">
   <a href="https://github.com/luukvisser/readdef/actions/workflows/ci.yml"><img src="https://github.com/luukvisser/readdef/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
+  <a href="https://github.com/astral-sh/ruff"><img src="https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ruff/main/assets/badge/v2.json" alt="Ruff"></a>
+  <a href="https://github.com/astral-sh/ty"><img src="https://img.shields.io/endpoint?url=https://raw.githubusercontent.com/astral-sh/ty/main/assets/badge/v0.json" alt="ty"></a>
+  <a href="https://pre-commit.com/"><img src="https://img.shields.io/badge/pre--commit-enabled-brightgreen?logo=pre-commit" alt="pre-commit enabled"></a>
   <a href="https://github.com/luukvisser/readdef/blob/main/LICENSE"><img src="https://img.shields.io/badge/licence-BSD--3--Clause-blue" alt="Licence: BSD-3-Clause"></a>
   <img src="https://img.shields.io/badge/python-3.11%2B-blue" alt="Python 3.11 or newer">
+  <img src="https://img.shields.io/badge/platforms-Linux-blue" alt="Tested on Linux">
 </p>
 
 <p align="center">
@@ -97,6 +102,8 @@ Median of one lookup, geometric mean over the ten languages, on an Intel N150:
 | ast-outline | 124 ms | 633 ms |
 
 Caveat: `rg` is faster — it prints lines, not definitions — and so are probe and a running Serena in a named file; a step of an agent's model takes seconds, so these differences hardly show in a task.
+
+Serena keeps state: a running language server with its index of your project, which it updates as files change. It is timed here already running; once per session it also takes 8.4 s to start and at least 24.9 s for its first lookup in a whole project. readdef needs no index and reads the files on each call.
 
 ### Agent tasks, with and without readdef
 
