@@ -9,8 +9,11 @@
 - `readdef 1.2.3 CHANGELOG.md`: a release of a Markdown changelog by its version (`1.2.3`, `v1.2.3`, `[1.2.3]`,
   `Unreleased`, `[Unreleased]`, with or without a date or link after it), its whole section with its `### Added`-style
   subsections inside it; `--outline` lists a release heading with its whole section's range.
-- `readdef FILE:LINE` and `FILE:A-B`: the definition around a line, or a range of lines.
-- `readdef -e PATTERN`: the functions around the hits.
+- `readdef FILE:LINE` and `FILE:A-B`: the definition around a line, or a range of lines. A line outside every
+  definition prints the top-level statement around it — a multi-line import, a constant, a config table, `__all__`
+  and so on — in Python, JavaScript, TypeScript, TSX, Go, Rust, Java, Kotlin, C, C++ and bash.
+- `readdef -e PATTERN`: the functions around the hits. A hit outside every definition prints the top-level
+  statement around it, as `FILE:LINE` does; several hits in one statement print it once.
 - `readdef --outline FILE...` (experimental), and `outline` in the MCP tool: the definitions of each file with
   their line ranges and each signature on one line — the name with its parameters, a header over several lines
   joined, without the body, docstring, comments or decorators but for the Python ones that change the call
