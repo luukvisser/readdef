@@ -6,7 +6,17 @@ import subprocess
 import sys
 
 import pytest
-from helpers import CORE, DEFINITION, NO_FOLDER, READDEF, answer, block, readdef, without_a_temporary_folder
+from helpers import (
+    CORE,
+    DEFINITION,
+    NO_FOLDER,
+    READDEF,
+    answer,
+    block,
+    patched,
+    readdef,
+    without_a_temporary_folder,
+)
 
 # `#!` line -> (source behind it, lines of `wanted`)
 SCRIPTS = {
@@ -147,12 +157,50 @@ def test_it_runs_where_no_bytecode_can_be_kept(tmp_path):
 
 
 def test_the_start_file_without_its_module_says_so(tmp_path):
-    shutil.copy(READDEF, tmp_path)
+    folder = tmp_path / "\u2716"  # a name that cp1252 lacks
+    folder.mkdir()
+    shutil.copy(READDEF, folder)
+    code = (
+        "import io, runpy, sys; sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='cp1252'); "
+        "runpy.run_path(sys.argv.pop(1), run_name='__main__')"
+    )
     done = subprocess.run(
-        [sys.executable, "-I", "-S", str(tmp_path / "readdef"), "plain"],
+        [sys.executable, "-I", "-S", "-c", code, str(folder / "readdef"), "plain"],
         capture_output=True,
-        text=True,
         check=False,
         timeout=60,
     )
-    assert done.returncode == 2 and "readdef_core.py is missing beside" in done.stdout
+    assert done.returncode == 2 and b"readdef_core.py is missing beside" in done.stdout, done.stderr
+
+
+# The defaults of a Windows pipe: cp1252 and CRLF for what is written, cp1252 for a file opened without an encoding.
+CODE_PAGE = (
+    "import builtins, io, sys\n"
+    "sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding='cp1252', newline='\\r\\n')\n"
+    "real = builtins.open\n"
+    "def open(file, mode='r', buffering=-1, encoding=None, *args, **kwargs):\n"
+    "    if encoding is None and 'b' not in mode:\n"
+    "        encoding = 'cp1252'\n"
+    "    return real(file, mode, buffering, encoding, *args, **kwargs)\n"
+    "builtins.open = open"
+)
+NOT_ASCII = "def wanted():\n    return '\u00e9 \u2716'\n"
+
+
+@pytest.mark.parametrize(
+    ("args", "expected"),
+    [
+        (
+            ("a.txt:1-2",),
+            "== a.txt:1-2\n1:\u00e9 \u2716\n2:\ufffd\nreaddef: not UTF-8: a.txt, replaced characters in lines 2\n",
+        ),
+        (("-e", "\u2716", "a.txt"), "a.txt:1:\u00e9 \u2716\n"),
+        (("wanted", "a.py"), block("a.py", NOT_ASCII, 1, 2)),
+    ],
+    ids=["range", "pattern", "name"],
+)
+def test_files_are_read_and_the_output_written_as_utf_8_whatever_the_code_page(tmp_path, args, expected):
+    (tmp_path / "a.txt").write_bytes("\u00e9 \u2716\n".encode() + b"\xe9\n")
+    (tmp_path / "a.py").write_bytes(NOT_ASCII.encode())
+    done = patched(CODE_PAGE, *args, cwd=tmp_path, text=False)
+    assert (done.returncode, done.stdout, done.stderr) == (0, expected.encode(), b"")

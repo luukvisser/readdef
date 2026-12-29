@@ -317,14 +317,14 @@ def without_a_temporary_folder(*args, cwd):
 needs_scripts = pytest.mark.skipif(sys.platform == "win32", reason="needs a program that is a script")
 
 
-def patched(patch, *args, cwd):
+def patched(patch, *args, cwd, text=True):
     """readdef, run by a Python that has run `patch` first."""
     code = patch + "\nimport runpy, sys; runpy.run_path(sys.argv.pop(1), run_name='__main__')"
     return subprocess.run(
         [sys.executable, "-I", "-c", code, str(READDEF), *args],
         cwd=cwd,
         capture_output=True,
-        text=True,
+        text=text,
         check=False,
         timeout=60,
     )

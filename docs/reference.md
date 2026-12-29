@@ -320,11 +320,12 @@ real error.
 
 readdef gives ast-grep a configuration of its own, so a project's `sgconfig.yml`
 plays no part: in a temporary folder that also holds the copy, or an empty one
-when you only name files that are not C or C++ and have a suffix. When no
-temporary folder can be written, ast-grep gets an empty configuration (`/dev/null`, or
-`nul` on Windows, which is not tested): other languages are searched as usual,
-but `.h` files are read as C and there is no second read; readdef says so for C
-and C++ files that hold a `NAME`.
+when you only name files that are not C or C++ and have a suffix. The empty one
+is `/dev/null`; on Windows, where ast-grep cannot read `NUL`, it is an empty file
+in the temporary folder. When no temporary folder can be written, other languages
+are searched as usual, but `.h` files are read as C and there is no second read;
+readdef says so for C and C++ files that hold a `NAME`. On Windows ast-grep then
+has no configuration it can read, and the search fails with its message.
 
 The temporary folder is removed when readdef ends, also on a signal that would
 end it, such as `SIGINT`, `SIGQUIT` or `SIGTERM`, unless the signal was ignored
@@ -702,6 +703,10 @@ line.
 Everything is printed on stdout. When that cannot be written, as on a full disk
 or when it is closed, one line on stderr says so and the exit code is 2; a closed
 pipe ends readdef by `SIGPIPE` without a message.
+
+Files are read as UTF-8 and the output is UTF-8, whatever the locale or the
+Windows code page. Each line of the output ends in LF, so a line of a CRLF file
+ends in CRLF, as it does there.
 
 Bytes that are not UTF-8, in a source line or a file name, are printed as U+FFFD.
 For source lines, `readdef: not UTF-8: PATH, replaced characters in lines 3, 7-9`

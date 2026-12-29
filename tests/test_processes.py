@@ -371,7 +371,7 @@ def test_a_file_that_the_second_search_cannot_read_keeps_the_first(tmp_path, err
     failing = (
         "import builtins\nreal = builtins.open\n"
         "def open(file, *args, **kwargs):\n"
-        "    if str(file).endswith('a.cc') and kwargs.get('encoding') == 'utf-8':\n"
+        "    if str(file).endswith('a.cc') and kwargs.get('encoding') == 'utf-8' and 'errors' not in kwargs:\n"
         "        raise %s\n    return real(file, *args, **kwargs)\n"
         "builtins.open = open" % error
     )

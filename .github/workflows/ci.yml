@@ -71,7 +71,11 @@ jobs:
       - name: Install ripgrep (Windows)
         if: runner.os == 'Windows'
         run: choco install ripgrep -y
+      # The tests write and decode files and output with the default encoding, on Windows the code page. readdef
+      # itself runs with -I in them, which ignores this, so it still meets the platform's own defaults.
       - run: uv run --locked pytest -n auto
+        env:
+          PYTHONUTF8: "1"
 
   package:
     runs-on: ubuntu-latest

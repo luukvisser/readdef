@@ -277,7 +277,7 @@ def command_line(argv: list[str]) -> tuple[list[str], dict[str, str]]:
 # file's top; it is listed to keep the list identical to readdef_core's. _preload imports them in the parent,
 # once, before readdef_core, so a worker never pays an import during a call;
 # test_a_forked_call_imports_no_new_module fails when a call of any kind still imports one.
-LAZY_IMPORTS = ("pathlib", "ctypes", "warnings", "tokenize", "tempfile", "difflib", "math", "shlex", "traceback")
+LAZY_IMPORTS = ("pathlib", "ctypes", "warnings", "tokenize", "tempfile", "difflib", "math", "shlex", "traceback", "pwd")
 
 
 class _State:
@@ -385,6 +385,9 @@ def _work(core: ModuleType, argv: list[str], parent: int, pipes: tuple[int, int,
         for fd in (null, out_w, err_w):
             if fd > 2:
                 os.close(fd)
+        # A new writer for the pipe: the server's may hold that fd 1 can seek, as a file does, and cli() would then
+        # fail to change its encoding.
+        sys.stdout = open(1, "w", closefd=False)  # noqa: SIM115 - for as long as the worker lives
         argv, env = command_line(argv)
         os.environ.pop("READDEF_OUTLINE", None)
         os.environ.update(env)

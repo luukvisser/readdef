@@ -321,6 +321,8 @@ C_SUFFIXES = frozenset("c h cc c++ cpp cu cxx hh hpp ino".split())  # noqa: SIM9
 MISSING_OK = frozenset("python javascript tsx go rust java bash".split())  # noqa: SIM905
 # ast-grep reads a .h file as C. The C++ grammar reads C headers too, and most C++ is in .h files.
 CONFIG = "languageGlobs: {cpp: ['*.h']}\n"
+# The file of no_config() on Windows, while a call runs. A list, so that no global statement is needed.
+NO_CONFIG: list[str] = []
 MARKDOWN = (".md", ".markdown")
 ATX = lazy(r" {0,3}(#{1,6})(?:\s|$)")
 SETEXT = lazy(r" {0,3}(=+|-+)\s*$")
@@ -1285,7 +1287,7 @@ def has_any(folder: os.PathLike, files: tuple[str, ...]) -> bool:
 
 def read_if_there(path: str) -> str:
     try:
-        with open(path, errors="replace") as f:
+        with open(path, encoding="utf-8", errors="replace") as f:
             return f.read()
     except (OSError, MemoryError):
         return ""
@@ -2597,6 +2599,29 @@ def record_syntax(errors: list[dict], targets: list[str]) -> None:
             CHECKED.add(real)
 
 
+def no_config() -> str:
+    """The path of an empty configuration for ast-grep, so that it reads no sgconfig.yml of the searched project.
+
+    ast-grep on Windows cannot read NUL as one (os error 87): there it is an empty file, which answer() removes.
+    When that cannot be written, NUL all the same, which ast-grep
+    refuses with its own message.
+    """
+    if os.name != "nt":
+        return os.devnull
+    if not NO_CONFIG:
+        import tempfile  # noqa: PLC0415 - here: only Windows needs a file
+
+        try:
+            # Its name is known before it exists, so that a signal at any moment leaves a file to remove.
+            NO_CONFIG.append(os.path.join(tempfile.gettempdir(), f"readdef-{os.urandom(8).hex()}.yml"))
+            with open(NO_CONFIG[0], "x"):
+                pass
+        except OSError:
+            NO_CONFIG.clear()
+            return os.devnull
+    return NO_CONFIG[0]
+
+
 def error_spans(files: list[str]) -> None:
     """Record into SYNTAX the nodes that the grammar could not parse in `files`, by one ast-grep run with only their
     -error rules: the files whose blocks are printed, or that hold a name that is not found. Done here and not in
@@ -2616,8 +2641,9 @@ def error_spans(files: list[str]) -> None:
     plain = [path for path in files if path not in scripts]
 
     def run_in(folder: str | None) -> None:
-        config = os.devnull
-        if folder is not None:
+        if folder is None:
+            config = no_config()
+        else:
             config = os.path.join(folder, "sgconfig.yml")
             with open(config, "w") as f:
                 f.write(CONFIG)  # as the searches read it: a .h file as C++
@@ -2853,8 +2879,9 @@ def search_both(
     """
     # A configuration of our own, so that an sgconfig.yml of the searched project is not read; without a folder to
     # write one in, an empty one.
-    config = os.devnull
-    if folder is not None:
+    if folder is None:
+        config = no_config()
+    else:
         config = os.path.join(folder, "sgconfig.yml")
         with open(config, "w") as f:
             f.write(CONFIG)
@@ -3379,7 +3406,7 @@ def scripts_under(folders: list[str], names: list[str]) -> list[str]:
         if not script_suffix(file):
             continue
         try:
-            with open(file, errors="replace") as f:
+            with open(file, encoding="utf-8", errors="replace") as f:
                 text = f.read()
         except (OSError, MemoryError):
             continue
@@ -4213,7 +4240,7 @@ def read_lines(path: str) -> list[str]:
     """The lines of `path`, split as ast-grep counts them. A read that runs out of memory raises OSError
     (ENOMEM) instead, so that the callers' cannot-read handling answers for the file and still answers the rest."""
     try:
-        with open(path, errors="replace", newline="") as f:
+        with open(path, encoding="utf-8", errors="replace", newline="") as f:
             lines = f.read().split("\n")
     except MemoryError:
         raise OSError(errno.ENOMEM, os.strerror(errno.ENOMEM)) from None
@@ -4616,7 +4643,7 @@ def unparsed_lines(
         if not (unread or holds_unread_code(file)):
             return False
         try:
-            with open(file, errors="surrogateescape") as f:
+            with open(file, encoding="utf-8", errors="surrogateescape") as f:
                 return not any("\0" in part for part in iter(lambda: f.read(1 << 20), ""))
         except (OSError, MemoryError):
             return False
@@ -4638,7 +4665,7 @@ def unparsed_lines(
     for file, numbers in wanted.items():
         last = max(numbers)
         try:  # split on "\n" only, as ripgrep counts lines, and read no further than needed
-            with open(file, errors="surrogateescape", newline="\n") as f:
+            with open(file, encoding="utf-8", errors="surrogateescape", newline="\n") as f:
                 for number, line in enumerate(f, 1):
                     if number in numbers:
                         texts[file, number] = line.removesuffix("\n")
@@ -4820,7 +4847,7 @@ def defined_elsewhere(names: list[str], paths: list[str]) -> dict[str, str]:
         "--json=compact",
     ]
     try:
-        matches = scan([*command, "--no-ignore", "hidden", "--config", os.devnull, "--"], files, BATCH)[0]
+        matches = scan([*command, "--no-ignore", "hidden", "--config", no_config(), "--"], files, BATCH)[0]
     except (ScanError, ValueError):
         return {}
     one_spelling(matches, [])
@@ -5449,7 +5476,7 @@ def parsed_comments(path: str, language: str, lines: list[str], shift: int) -> l
     rule = f"{{id: comment, language: {language}, rule: {{kind: comment}}}}"
     command = ["ast-grep", "scan", "--inline-rules", rule, "--json=compact", "--no-ignore", "hidden"]
     try:
-        r = run([*command, "--config", os.devnull, "--", path], None)
+        r = run([*command, "--config", no_config(), "--", path], None)
         found = [m["range"] for m in json.loads(r.stdout)]
     except (ScanError, ValueError):
         return None
@@ -6067,7 +6094,8 @@ def print_blocks(
             continue
         try:
             # Split on "\n" only, as ast-grep counts lines: splitlines() also splits on a form feed.
-            with open(path, errors="surrogateescape", newline="") as f:  # kept apart from a U+FFFD of the file
+            # surrogateescape keeps a byte that is not UTF-8 apart from a U+FFFD of the file.
+            with open(path, encoding="utf-8", errors="surrogateescape", newline="") as f:
                 text = f.read()
         except (OSError, MemoryError) as e:
             print(f"readdef: cannot read {rev_display(path)}: {cannot_read(e)}")
@@ -6661,9 +6689,9 @@ LOOK_AROUND = lazy(r"\(\?<?[=!](?:[^()\\]|\\.|\((?:[^()\\]|\\.)*\))*\)")
 
 def pattern_refused(pattern: str) -> str:
     """Why `pattern` cannot be searched for, as a line to print, or ""."""
-    command = ["rg", "--no-config", "--crlf", "-e", pattern, "--", os.devnull]
-    try:
-        r = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, check=False)
+    command = ["rg", "--no-config", "--crlf", "-e", pattern, "--", "-"]
+    try:  # an empty input, not os.devnull: ripgrep on Windows cannot search NUL
+        r = subprocess.run(command, input=b"", capture_output=True, check=False)
     except (OSError, MemoryError):
         return ""  # cannot tell: no refusal line; the search itself says what fails
     if r.returncode != 2:
@@ -7773,6 +7801,9 @@ def answer(argv: list[str]) -> int:
         return held(argv, cap)
     finally:
         clear_rev_files()  # also after a signal or an error while a revision is read
+        while NO_CONFIG:
+            with contextlib.suppress(OSError):
+                os.remove(NO_CONFIG.pop())
 
 
 def calls(before: list[str], after: list[str], rest: list[str], *, lines: bool) -> int:
@@ -7897,6 +7928,10 @@ def cli() -> None:
         if signal.getsignal(number) != signal.SIG_IGN:
             signal.signal(number, stop)
     try:
+        # UTF-8 with LF line ends, not the locale's encoding or the Windows code page, which may lack a character
+        # of a source line or of ast-grep's message, and not CRLF, which would double the CR of a CRLF file.
+        if isinstance(sys.stdout, io.TextIOWrapper):
+            sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace", newline="\n")
         argv = sys.argv[1:]
         if argv == ["--agents"]:
             print(AGENTS)

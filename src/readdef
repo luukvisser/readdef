@@ -5,6 +5,7 @@ This starts readdef_core.py, which holds the tool and its documentation and belo
 file that a link to it leads to. As a module, Python keeps its bytecode, when the folder can be written.
 """
 
+import io
 import os
 import sys
 
@@ -15,6 +16,8 @@ try:
 except ModuleNotFoundError as e:
     if e.name != "readdef_core":
         raise
+    if isinstance(sys.stdout, io.TextIOWrapper):  # a path that the code page lacks must not end in a traceback
+        sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     print(f"readdef: readdef_core.py is missing beside {os.path.realpath(__file__)}; install both files")
     sys.exit(2)
 readdef_core.cli()

@@ -134,6 +134,12 @@
 
 ### Fixed
 
+- Source files are read, and the output is written, as UTF-8 with LF line ends, whatever the locale or the Windows
+  code page: a character that the code page lacks, as in an error message of ast-grep, no longer ends the call in a
+  traceback, and `é` in a UTF-8 file is no longer read as two characters.
+- On Windows, ast-grep and ripgrep are no longer given `NUL`, which they cannot read; that broke a search of named
+  files and every `-e` search.
+- The MCP server with `READDEF_STAY_ALIVE=1` preloads `pwd` too, so that no forked call imports it.
 - Every bad use of `--outline` — no FILE, a name, `-e`, `--near`, a `FILE:LINE`, both style flags, `--names`
   without `--outline` — gets one line instead of the whole usage, saying what to give instead and naming the MCP
   argument (in the command and in the MCP tool's `outline`): no FILE gets `readdef: --outline needs a file, e.g. readdef
