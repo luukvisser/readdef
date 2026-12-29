@@ -160,7 +160,8 @@ def test_near_prints_the_first_suggestion_labelled_wherever_it_stands(tmp_path, 
     tip_line = "tip: readdef get_value a.py\n"
     assert plain.endswith(tip_line)
     body = plain[: -len(tip_line)]
-    assert answer(*args, cwd=tmp_path) == (code, body + guess(block("a.py", NEAR, 1, 2), "get_valuez", "get_value"))
+    assert code == 1  # without --near nothing useful is printed; with it the suggested definition is
+    assert answer(*args, cwd=tmp_path) == (0, body + guess(block("a.py", NEAR, 1, 2), "get_valuez", "get_value"))
 
 
 def test_near_adds_nothing_without_a_suggestion(tmp_path):
@@ -199,7 +200,7 @@ def test_near_leaves_out_a_guess_before_a_block_asked_for(tmp_path, monkeypatch)
     source = functions("get_value") + "def other():\n" + "    x = 1\n" * 30
     (tmp_path / "a.py").write_text(source)
     code, out = capped("get_valuez", "other", "a.py", "--near", cwd=tmp_path, cap=450, monkeypatch=monkeypatch)
-    assert code == 1
+    assert code == 0
     assert "== a.py:3-33\n" in out and "1:def get_value" not in out and out.endswith(",1-2\n")
 
 
@@ -307,11 +308,11 @@ def test_a_miss_names_the_files_with_the_word_in_a_language_that_is_not_read(tmp
     (tmp_path / "p" / "c.lua").write_text("function bar() end\n")
     expected = "readdef: not found: bar" + UNREAD_HINT + "p/a.rb, p/b.PHP, p/c.lua\n"
     lines = "p/a.rb:1:def bar\np/b.PHP:1:<?php function bar() {}\np/c.lua:1:function bar() end\n"
-    assert answer("bar", "p", cwd=tmp_path) == (1, expected + lines)
+    assert answer("bar", "p", cwd=tmp_path) == (0, expected + lines)
     (tmp_path / "p" / "d").write_text("#!/usr/bin/env ruby\ndef bar; end\n")
     (tmp_path / "p" / "e.swift").write_text("func bar() {}\n")
     lines += "p/d:2:def bar; end\np/e.swift:1:func bar() {}\n"
-    assert answer("bar", "p", cwd=tmp_path) == (1, expected.replace("\n", " and 2 more\n") + lines)
+    assert answer("bar", "p", cwd=tmp_path) == (0, expected.replace("\n", " and 2 more\n") + lines)
 
 
 def test_a_miss_says_both_where_the_word_is_and_which_files_are_not_read(tmp_path):
@@ -319,7 +320,7 @@ def test_a_miss_says_both_where_the_word_is_and_which_files_are_not_read(tmp_pat
     (tmp_path / "d").write_text("#!/usr/bin/env ruby\ndef bar; end\n")
     (tmp_path / "s").write_text("#!/usr/bin/env python3\nbar()\n")
     expected = "readdef: not found: bar; the word is at a.py:1, s:2" + UNREAD_HINT + "d\n"
-    assert answer("bar", cwd=tmp_path) == (1, expected + "d:2:def bar; end\n")
+    assert answer("bar", cwd=tmp_path) == (0, expected + "d:2:def bar; end\n")
 
 
 def test_a_miss_names_no_text_or_data_file_and_no_ignored_one(tmp_path):
@@ -352,9 +353,9 @@ def test_a_name_that_is_found_names_no_other_file(tmp_path):
 def test_a_named_file_of_a_type_that_is_not_read_is_reported_once(tmp_path):
     (tmp_path / "a.rb").write_text("def bar\nend\n")
     expected = "readdef: not searched: a.rb (file type not covered)\nreaddef: not found: bar; the word is at a.rb:1\n"
-    assert answer("bar", "a.rb", cwd=tmp_path) == (2, expected + "a.rb:1:def bar\n")
+    assert answer("bar", "a.rb", cwd=tmp_path) == (0, expected + "a.rb:1:def bar\n")
     dotted = expected.replace(" a.rb", " ./a.rb") + "./a.rb:1:def bar\n"
-    assert answer("bar", "./a.rb", cwd=tmp_path) == (2, dotted)
+    assert answer("bar", "./a.rb", cwd=tmp_path) == (0, dotted)
 
 
 @pytest.mark.parametrize(
@@ -368,8 +369,7 @@ def test_a_named_file_of_a_type_that_is_not_read_is_reported_once(tmp_path):
 )
 def test_a_name_that_is_defined_outside_the_paths_is_named_with_its_place(tmp_path, cwd, args, place):
     repository_of(tmp_path, {"sub/a.py": "wanted()\n", "other/b.py": WANTED})
-    word = "sub/a.py" if cwd == "." else "a.py"
-    said = "readdef: not found: wanted; the word is at %s:1; defined at %s\n" % (word, place)
+    said = "readdef: not found: wanted; defined at %s (outside the given paths)\n" % place
     assert answer(*args, cwd=tmp_path / cwd) == (1, said)
 
 
@@ -377,13 +377,14 @@ def test_three_places_are_named_functions_before_variables(tmp_path):
     files = {"sub/a.py": "", "other/a.py": "wanted = 1\n", ".gitignore": "ignored.py\n", "ignored.py": WANTED}
     files |= {"other/%s.py" % n: WANTED for n in "bcde"}
     repository_of(tmp_path, files)
-    said = "readdef: not found: wanted; defined at other/b.py:1, other/c.py:1, other/d.py:1\n"
+    places = "other/b.py:1, other/c.py:1, other/d.py:1"
+    said = f"readdef: not found: wanted; defined at {places} (outside the given paths)\n"
     assert answer("wanted", "sub", cwd=tmp_path) == (1, said)
 
 
 def test_the_place_of_a_method_that_is_not_found_names_it_without_the_container(tmp_path):
     repository_of(tmp_path, {"sub/a.py": "", "other/b.py": WANTED})
-    said = "readdef: not found: C.wanted; wanted defined at other/b.py:1\n"
+    said = "readdef: not found: C.wanted; wanted defined at other/b.py:1 (outside the given paths)\n"
     assert answer("C.wanted", "sub", cwd=tmp_path) == (1, said)
 
 
@@ -400,34 +401,53 @@ def test_a_miss_names_no_place_when_the_repository_has_none_to_show(tmp_path, fi
     assert answer("wanted", "sub", cwd=tmp_path) == (1, "readdef: not found: wanted\n")
 
 
-def test_a_miss_searches_no_repository_without_a_path_or_outside_one(tmp_path):
-    files = {"sub/a.py": "", "other/b.py": WANTED}
-    (tmp_path / "plain").mkdir()
-    (tmp_path / "repo").mkdir()
-    repository_of(tmp_path / "repo", files)
+def test_a_miss_searches_nothing_more_without_a_path(tmp_path):
+    repository_of(tmp_path, {"sub/a.py": "", "other/b.py": WANTED})
+    assert answer("wanted", cwd=tmp_path / "sub") == (1, "readdef: not found: wanted\n")
+
+
+def plain_folder(folder, files):
     for name, source in files.items():
-        (tmp_path / "plain" / name).parent.mkdir(exist_ok=True)
-        (tmp_path / "plain" / name).write_text(source)
-    said = (1, "readdef: not found: wanted\n")
-    assert answer("wanted", cwd=tmp_path / "repo" / "sub") == said
-    assert answer("wanted", "sub", cwd=tmp_path / "plain") == said
+        (folder / name).parent.mkdir(parents=True, exist_ok=True)
+        (folder / name).write_text(source)
+
+
+def test_outside_a_repository_a_miss_names_the_place_in_the_working_folder(tmp_path):
+    plain_folder(tmp_path, {"src/core.py": "wanted()\nother()\n", "src/options.py": "\n" + WANTED})
+    plain_folder(tmp_path, {"lib/b.py": "def other():\n    pass\n"})
+    said = "readdef: not found: wanted; defined at src/options.py:2 (outside the given paths)\n"
+    assert answer("wanted", "src/core.py", cwd=tmp_path) == (1, said)
+    # also when the file that defines it is named for a range only
+    _, out = answer("wanted", "other", "src/options.py:1-1", "src/core.py", cwd=tmp_path)
+    assert said in out
+    assert "readdef: not found: other; defined at lib/b.py:1 (outside the given paths)\n" in out
+
+
+@pytest.mark.parametrize("cwd", [".", "work"])
+def test_outside_a_repository_a_miss_searches_no_home_folder_nor_one_that_holds_it(tmp_path, monkeypatch, cwd):
+    plain_folder(tmp_path, {"work/a.py": "", "work/b.py": WANTED})
+    monkeypatch.setenv("HOME", str(tmp_path / "work"))
+    assert answer("wanted", "a.py" if cwd == "work" else "work/a.py", cwd=tmp_path / cwd) == (
+        1,
+        "readdef: not found: wanted\n",
+    )
+
+
+def test_a_miss_searches_no_folder_that_holds_a_path_outside_the_working_folder(tmp_path):
+    plain_folder(tmp_path, {"there/a.py": "", "there/b.py": WANTED, "here/c.py": ""})
+    assert answer("wanted", "../there/a.py", cwd=tmp_path / "here") == (1, "readdef: not found: wanted\n")
 
 
 # A file whose name is not UTF-8: the call ends as any other, with what the other file gives.
 @pytest.mark.skipif(sys.platform != "linux", reason="needs a file name that is not UTF-8")
 @pytest.mark.parametrize(
-    ("asked", "code"),
-    [
-        (("plain", b"b\xe9.py"), 2),
-        (("plain", b"b\xe9.py:1"), 2),
-        (("plain", b"b\xe9.md:1"), 1),
-        (("plain", b"b\xe9.md:99"), 1),
-    ],
+    "asked",
+    [("plain", b"b\xe9.py"), ("plain", b"b\xe9.py:1"), ("plain", b"b\xe9.md:1"), ("plain", b"b\xe9.md:99")],
 )
-def test_no_message_about_a_name_that_is_not_utf8_ends_in_a_traceback(tmp_path, asked, code):
+def test_no_message_about_a_name_that_is_not_utf8_ends_in_a_traceback(tmp_path, asked):
     (tmp_path / os.fsdecode(b"b\xe9.py")).write_bytes(DEFINITION)
     (tmp_path / os.fsdecode(b"b\xe9.md")).write_text("text\nmore\n")
     (tmp_path / "mid.py").write_bytes(DEFINITION)
     done = readdef(*map(os.fsdecode, asked), "mid.py", cwd=tmp_path)
-    assert (done.returncode, done.stderr) == (code, ""), done.stdout
+    assert (done.returncode, done.stderr) == (0, ""), done.stdout
     assert "b\ufffd." in done.stdout and block("mid.py", DEFINITION.decode(), 1, 2) in done.stdout

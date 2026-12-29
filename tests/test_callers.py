@@ -62,9 +62,9 @@ def test_a_method_is_matched_by_its_last_name_and_a_nested_call_counts_too(tmp_p
 def test_a_name_without_a_call_gets_a_line_and_exit_1(tmp_path):
     (tmp_path / "a.py").write_text(PYTHON)
     assert answer("--callers", "nosuch", "a.py", cwd=tmp_path) == (1, "readdef: no call found: nosuch\n")
-    # Of two names, the one without a call is named; the exit code is 1.
+    # Of two names, the one without a call is named; the call of the other is printed, so the exit code is 0.
     assert answer("--callers", "target,nosuch", "a.py", cwd=tmp_path) == (
-        1,
+        0,
         "readdef: no call found: nosuch\na.py:25:top = target(3, 4)\n" + CALLER,
     )
 
@@ -83,8 +83,12 @@ def test_a_folder_is_searched_and_a_file_range_counts_only_its_lines(tmp_path):
 2:    return target(5, 6)
 """,
     )
-    # Only the call in lines 17-19 is in the range; the one on line 14 is not.
-    assert answer("--callers", "target", "a.py:17-19", cwd=tmp_path) == (0, CALLER)
+    # Only the call in lines 17-19 is in the range; the one on line 14 is not. The call in sub/b.py is outside
+    # the given paths, and the output says so.
+    assert answer("--callers", "target", "a.py:17-19", cwd=tmp_path) == (
+        0,
+        CALLER + "readdef: target has calls outside the given paths, in 1 file, such as sub/b.py (not printed)\n",
+    )
 
 
 def test_bad_use(tmp_path):
@@ -95,11 +99,8 @@ def test_bad_use(tmp_path):
         2,
         "readdef: --callers needs a NAME, e.g. readdef --callers target a.py\n",
     )
-    # A qualified name is refused: the match is by last name only.
-    assert answer("--callers", "Thing.method", "a.py", cwd=tmp_path) == (
-        2,
-        "readdef: --callers matches the last name only: give method, not Thing.method\n",
-    )
+    # A qualified name is taken as its last name: the match is by last name only.
+    assert answer("--callers", "Thing.method", "a.py", cwd=tmp_path) == (0, CALLER)
     assert answer("--callers", "-e", "target", "a.py", cwd=tmp_path) == (2, USAGE)
     # Right after -e, --callers is the pattern, as any other word; the plain name it holds gets a suggestion.
     assert answer("-e", "--callers", "a.py", cwd=tmp_path) == (
@@ -363,7 +364,8 @@ A.java:2:    Object z = new Thing();
 
 def test_a_define_in_c_is_no_call(tmp_path):
     (tmp_path / "a.c").write_text("#define target 1\nint caller(void) {\n    return 0;\n}\n")
-    assert answer("--callers", "target", "a.c", cwd=tmp_path) == (1, "readdef: no call found: target\n")
+    said = "readdef: no call found: target; defined at a.c:1, not called or referenced in the searched files\n"
+    assert answer("--callers", "target", "a.c", cwd=tmp_path) == (1, said)
 
 
 def test_a_call_through_a_macro_in_rust_is_not_seen(tmp_path):
@@ -423,7 +425,12 @@ def test_call_lines_skips_rust_macro_bodies_and_go_generic_calls(tmp_path):
         "func caller() {\n    target(1)\n    target[int](2)\n}\n"
     )
     # A generic call f[int](x) wraps the name in an index expression, which the call rule does not match.
-    assert answer("--call-lines", "target", "b.go", cwd=tmp_path) == (0, "b.go:6: caller:     target(1)\n")
+    # The calls in a.rs are outside the given path, and the output says so.
+    assert answer("--call-lines", "target", "b.go", cwd=tmp_path) == (
+        0,
+        "b.go:6: caller:     target(1)\n"
+        "readdef: target has calls outside the given paths, in 1 file, such as a.rs (not printed)\n",
+    )
 
 
 def test_call_lines_suggests_the_near_defined_names_for_a_name_without_a_call(tmp_path):
@@ -434,13 +441,14 @@ def test_call_lines_suggests_the_near_defined_names_for_a_name_without_a_call(tm
         "readdef: no call found: targett; near: target a.py:4\n",
     )
     # A name that is defined but never called gets the plain line, as --callers prints it.
-    assert answer("--call-lines", "caller", "a.py", cwd=tmp_path) == (1, "readdef: no call found: caller\n")
+    said = "readdef: no call found: caller; defined at a.py:13, not called or referenced in the searched files\n"
+    assert answer("--call-lines", "caller", "a.py", cwd=tmp_path) == (1, said)
 
 
 def test_call_lines_of_several_names_names_each_without_a_call(tmp_path):
     (tmp_path / "a.py").write_text(PYTHON)
     assert answer("--call-lines", "target,nosuch", "a.py", cwd=tmp_path) == (
-        1,
+        0,
         "readdef: no call found: nosuch\n"
         "a.py:14: caller:     x = target(1, 2)\n"
         "a.py:17: caller:     w = target(\n"
@@ -459,8 +467,13 @@ def test_call_lines_searches_a_folder_and_counts_only_the_lines_of_a_range(tmp_p
         "a.py:25:top = target(3, 4)\n"
         "sub/b.py:2: other:     return target(5, 6)\n",
     )
-    # Only the call in lines 17-19 is in the range; the ones on lines 14 and 25 are not.
-    assert answer("--call-lines", "target", "a.py:17-19", cwd=tmp_path) == (0, "a.py:17: caller:     w = target(\n")
+    # Only the call in lines 17-19 is in the range; the ones on lines 14 and 25 are not. The call in sub/b.py is
+    # outside the given paths, and the output says so.
+    assert answer("--call-lines", "target", "a.py:17-19", cwd=tmp_path) == (
+        0,
+        "a.py:17: caller:     w = target(\n"
+        "readdef: target has calls outside the given paths, in 1 file, such as sub/b.py (not printed)\n",
+    )
 
 
 def test_call_lines_bad_use(tmp_path):
@@ -470,10 +483,10 @@ def test_call_lines_bad_use(tmp_path):
         2,
         "readdef: --call-lines needs a NAME, e.g. readdef --call-lines target a.py\n",
     )
-    # A qualified name is refused: the match is by last name only.
+    # A qualified name is taken as its last name: the match is by last name only.
     assert answer("--call-lines", "Thing.method", "a.py", cwd=tmp_path) == (
-        2,
-        "readdef: --call-lines matches the last name only: give method, not Thing.method\n",
+        0,
+        "a.py:16: caller:     z = Thing().method()\n",
     )
     assert answer("--call-lines", "-e", "target", "a.py", cwd=tmp_path) == (2, USAGE)
     # Right after -e, --call-lines is the pattern, as any other word.
@@ -673,3 +686,19 @@ a.rs:9: caller:     let d = ns::target::<i32>(4);
 a.rs:10: caller:     let e = s.target::<i32>(5);
 """,
     )
+
+
+@pytest.mark.parametrize("path", ["src", "src/", "src/*.py", "src/a.py"])
+def test_a_path_before_the_flag_limits_the_calls_and_is_not_printed(tmp_path, path):
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "a.py").write_text("def helper():\n    pass\n\n\ndef user():\n    helper()\n")
+    (tmp_path / "other.py").write_text("def more():\n    helper()\n")
+    for flag in ("--callers", "--call-lines"):
+        code, out = after = answer(flag, "helper", path, cwd=tmp_path)
+        if path == "src":  # spelled as a name could be: it is said how it was taken
+            after = code, f"readdef: src is a folder, not looked up as a name: calls are searched in it\n{out}"
+        assert answer(path, flag, "helper", cwd=tmp_path) == after
+        assert "pass" not in after[1] and "def more" not in after[1], after
+    code, out = answer("user", path, "--call-lines", "helper", cwd=tmp_path)
+    assert code == 0
+    assert "5:def user():" in out and "src/a.py:6: user:     helper()\n" in out and "def more" not in out, out

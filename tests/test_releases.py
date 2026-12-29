@@ -120,17 +120,18 @@ def test_the_outline_lists_the_versions_with_their_whole_sections(tmp_path):
     name = changelog(tmp_path)
     assert answer("--outline", name, cwd=tmp_path) == (
         0,
-        f"{name}:1-3 # Changelog\n"
-        f"{name}:5-9   ## [Unreleased]\n"
-        f"{name}:7-9     ### Added\n"
-        f"{name}:11-20   ## [1.2.3] - 2024-05-01\n"
-        f"{name}:13-16     ### Added\n"
-        f"{name}:18-20     ### Fixed\n"
-        f"{name}:22-26   ## [1.2.2] - 2024-04-01\n"
-        f"{name}:24-26     ### Changed\n"
-        f"{name}:28-30   ## 1.2.1 - 2024-03-01\n"
-        f"{name}:32-36   ## v1.2.0\n"
-        f"{name}:34-36     ### Added\n",
+        f"== {name}\n"
+        "1-3 # Changelog\n"
+        "5-9   ## [Unreleased]\n"
+        "7-9     ### Added\n"
+        "11-20   ## [1.2.3] - 2024-05-01\n"
+        "13-16     ### Added\n"
+        "18-20     ### Fixed\n"
+        "22-26   ## [1.2.2] - 2024-04-01\n"
+        "24-26     ### Changed\n"
+        "28-30   ## 1.2.1 - 2024-03-01\n"
+        "32-36   ## v1.2.0\n"
+        "34-36     ### Added\n",
     )
 
 

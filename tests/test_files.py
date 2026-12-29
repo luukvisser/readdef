@@ -52,7 +52,7 @@ def test_a_file_without_a_suffix_of_another_language_is_not_searched(tmp_path, f
     (tmp_path / "tool").write_text(f"{first}\ndef wanted():\n    pass\n")
     said = "readdef: not searched: tool (file type not covered)\nreaddef: not found: wanted; the word is at tool:2\n"
     lines = "tool:2:def wanted():\n" if first.startswith("#!") else ""  # else not known to hold code
-    assert answer("wanted", "tool", cwd=tmp_path) == (2, said + lines)
+    assert answer("wanted", "tool", cwd=tmp_path) == (0 if lines else 2, said + lines)
 
 
 def test_a_name_finds_a_heading_of_a_folder_only_in_the_same_case(tmp_path):
@@ -84,7 +84,7 @@ def test_a_line_of_a_header_is_read_with_and_without_a_temporary_folder(tmp_path
     (tmp_path / "a.h").write_text(source)
     assert answer("a.h:2", cwd=tmp_path) == (0, block("a.h", source, 1, 3))
     done = without_a_temporary_folder("a.h:2", cwd=tmp_path)
-    assert (done.returncode, done.stdout, done.stderr) == (2, NO_FOLDER + block("a.h", source, 1, 3), "")
+    assert (done.returncode, done.stdout, done.stderr) == (0, NO_FOLDER + block("a.h", source, 1, 3), "")
 
 
 def test_a_member_is_found_in_a_file_without_a_suffix_and_in_two_languages(tmp_path):

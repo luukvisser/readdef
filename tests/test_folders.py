@@ -302,7 +302,7 @@ def test_a_file_without_a_status_line_of_its_own_gives_nothing_from_its_cleaned_
         (tmp_path / name).write_text(MACRO_HIDES % "f")
     done = readdef("f", "a.cc", "b.cc", cwd=tmp_path, path=path)
     said = "readdef: not searched: a.cc (fileTooLarge)\n"
-    assert (done.returncode, done.stdout, done.stderr) == (2, said + block("b.cc", MACRO_HIDES % "f", 1, 2), "")
+    assert (done.returncode, done.stdout, done.stderr) == (0, said + block("b.cc", MACRO_HIDES % "f", 1, 2), "")
     assert runs()[0] == ["a.cc", "b.cc", "0.cc", "1.cc"]
 
 
@@ -332,7 +332,7 @@ def test_a_file_that_crashes_the_one_run_does_not_lose_the_pieces_of_the_others(
     said = "readdef: not searched: a.cc (%s)\n" % CRASHED
     said += "readdef: not found: f (1 file was not searched); the word is at a.cc:2\n"
     said += "a.cc:2:%s\n" % MACRO_HIDES.split("\n", maxsplit=1)[0] % "f"
-    assert (done.returncode, done.stdout, done.stderr) == (2, said + block("b.cc", MACRO_HIDES % "g", 1, 2), "")
+    assert (done.returncode, done.stdout, done.stderr) == (0, said + block("b.cc", MACRO_HIDES % "g", 1, 2), "")
 
 
 @needs_scripts
@@ -373,7 +373,7 @@ def test_of_several_folders_only_those_that_crash_ast_grep_are_not_searched(tmp_
     done = readdef("plain,nothing", "one", "two", "three", cwd=tmp_path, path=path)
     said = NOT_LISTED % "one" + NOT_LISTED % "two"
     said += "readdef: not found: nothing (2 folders were not searched)\n"
-    assert (done.returncode, done.stdout, done.stderr) == (2, said + block("three/a.py", DEFINITION.decode(), 1, 2), "")
+    assert (done.returncode, done.stdout, done.stderr) == (0, said + block("three/a.py", DEFINITION.decode(), 1, 2), "")
 
 
 @needs_scripts
@@ -418,7 +418,7 @@ def test_a_named_file_with_a_line_break_in_its_name_is_reported_as_any_other(tmp
     (tmp_path / file).write_bytes(data)
     path = way.replace("ABSOLUTE", str(tmp_path)) + file
     done = readdef("plain", path, cwd=tmp_path)
-    assert (done.returncode, done.stderr) == (code, "")
+    assert (done.returncode, done.stderr) == (code, "")  # a line break in the path makes no line a result
     if code == 0:
         assert done.stdout.endswith(f"{file}:1-2\n1:void plain() LOCKS(mu) {{\n2:}}\n")
     else:

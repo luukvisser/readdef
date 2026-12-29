@@ -5,10 +5,11 @@ Add these lines to the instructions the agent reads. `readdef --agents` prints t
 ```markdown
 - **Read code with `readdef`, not with `sed -n` or line ranges.** It prints numbered definitions. Ask for all at once.
   - A call fits what the harness keeps: make big ones separate tool calls in one step, not chained with `;`.
-  - Known name: `readdef NAME[,NAME...] [PATH...]`, no search first.
+  - Known name: `readdef NAME[,NAME...] [PATH...]`, no `rg` or other search first. A name may hold `*` and `?` patterns, as in `*Backchannel` or `test_*`.
   - Known text in it: `readdef -e PATTERN [PATH...]` prints the functions or Markdown sections around the hits, long ones in part.
   - Known line, range or file: `readdef FILE:LINE`, `readdef FILE:A-B,C-D` or `readdef FILE`.
-  - A file's shape first: `readdef --outline FILE` lists each definition's signature with its line range, without the body.
+  - A file at a git revision: readdef REF:path reads it at that revision (REF:./path from the current folder).
+  - A file's shape first: `readdef --outline FILE` lists each definition's signature with its line range, without the body; a folder lists names only, and `--names`/`--signatures` force a style. Outline the folders you need, not the root.
   - Prefer a name over a whole file or folder: those print everything in them, which costs context.
   - Only where or which, or readdef finds nothing: `rg -n`. Do not print code too.
 ```
@@ -80,7 +81,29 @@ command = "readdef-mcp"
 ```
 
 Or register MCP with `vibe mcp add readdef --transport stdio --command readdef-mcp`.
-Tool: `readdef_read`; allow it without asking with `[tools.readdef_read] permission = "always"`.
+
+Vibe offers no direct MCP tool: `search_tool_functions` finds it as
+`mcp_readdef.read`, and a `run_typescript` program calls it as `await tools.mcp_readdef.read({...})`.
+`readdef_read` is its config and permission name, not a callable tool; allow it without asking with
+`[tools.readdef_read] permission = "always"`.
+
+The `readdef-mcp --agents` lines below name Claude Code's tool, so a Vibe model gets these lines instead:
+
+```markdown
+When reading code, use readdef's MCP tool. It is not in your direct tool list: call it from a run_typescript
+program as `await tools.mcp_readdef.read({...})` (`search_tool_functions` finds it as `mcp_readdef.read`).
+Give all names you need in one call, e.g. `{"names": ["parse_args", "Config.load"]}`; ask for a name rather
+than a whole file or folder, which print everything in them.
+To list where a name is called, give `calls`: one `path:line: name: text` line per call, naming the function
+around it, not the code around each.
+For a definition whose name you know, use `names`, not `rg`.
+To see a file's or folder's definitions before printing one, give `outline`: a `== path` line per file, then one
+line per definition with its line range (read it as FILE:A-B), without bodies; signatures for named files, names
+for folders, and `style` forces either. Outline the folders you need, not the root.
+Find where a word occurs with `rg` through bash. Give lines you already know as FILE:A-B in `locations`, in the
+same call as the names; read a file only when you need it whole.
+Keep each call to a few definitions: its output counts against your context.
+```
 
 ### Google Antigravity
 
@@ -114,10 +137,11 @@ claude mcp add --scope user readdef -- readdef-mcp
 Then give the agent these lines instead of the ones above, not both. `readdef-mcp --agents` prints them:
 
 ```markdown
-When reading code, use the `mcp__readdef__read` tool to print a whole function or class by name instead of Read with line ranges; give all names you need in one call. Ask for a name rather than a whole file or folder, which print everything in them.
+When reading code, use the `mcp__readdef__read` tool to print a whole function or class by name instead of Read with line ranges; give all names you need in one call. For a definition whose name you know, use `names`, not Grep. A name may hold `*` and `?` patterns, as in `*Backchannel` or `test_*`. Ask for a name rather than a whole file or folder, which print everything in them.
 To list where a name is called, give `calls`: one `path:line: name: text` line per call, naming the function around it, not the code around each.
-To see a file's definitions with their signatures before printing one, give `outline`: one `path:range: signature` line per definition, without bodies.
-Use Grep to find where a word occurs, and Read only for whole files or ranges you already know. Keep each call to a few definitions: its output counts against your context.
+To see a file's or folder's definitions before printing one, give `outline`: a `== path` line per file, then one line per definition with its line range (read it as FILE:A-B), without bodies; signatures for named files, names for folders, and `style` forces either. Outline the folders you need, not the root. Give `names` and `locations` you already know in the same call.
+A file at a git revision is REF:path in `locations`, `paths` or `outline`, as in HEAD:src/a.py.
+Use Grep to find where a word occurs. Give lines you already know as FILE:A-B in `locations`, in the same call as the names. Use Read for a file you are about to edit, an image or PDF, or a long file you need whole. Keep each call to a few definitions: its output counts against your context.
 ```
 
 ![Two agent sessions, each with its own readdef-mcp server; a main agent and two subagents share one; calls run side by side in two modes](assets/agents.svg)

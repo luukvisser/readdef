@@ -77,21 +77,21 @@ def put_unsearchable(folder, name):
 
 
 @pytest.mark.parametrize("file", UNSEARCHABLE)
-def test_a_named_file_that_is_not_searched_exits_2_and_says_why(tmp_path, file):
+def test_a_named_file_that_is_not_searched_says_why_and_exits_2_when_no_line_is_printed(tmp_path, file):
     why = put_unsearchable(tmp_path, file)
     done = readdef("plain", "./" + file, cwd=tmp_path)
     hint = "" if file == "locked.py" else "; the word is at ./%s:1" % file
     said = "readdef: not searched: ./%s (%s)\nreaddef: not found: plain%s\n" % (file, why, hint)
     if file.endswith((".py", ".lua")) and file != "locked.py":  # code that is not searched
         said += "./%s:1:%s\n" % (file, UNSEARCHABLE[file][0].decode(errors="replace").split("\n", maxsplit=1)[0])
-    assert (done.returncode, done.stdout, done.stderr) == (2, said, "")
+    assert (done.returncode, done.stdout, done.stderr) == (0 if "\n./" in said else 2, said, "")
 
 
-def test_a_match_beside_a_named_file_that_is_not_searched_is_printed_and_exits_2(tmp_path):
+def test_a_match_beside_a_named_file_that_is_not_searched_is_printed_and_exits_0(tmp_path):
     put_unsearchable(tmp_path, "latin.py")
     (tmp_path / "a.py").write_bytes(DEFINITION)
     done = readdef("plain", "latin.py", "a.py", cwd=tmp_path)
-    assert done.returncode == 2
+    assert done.returncode == 0
     assert done.stdout == "readdef: not searched: latin.py (invalidUtf8)\n" + block("a.py", DEFINITION.decode(), 1, 2)
 
 
@@ -100,7 +100,7 @@ def test_a_file_in_a_folder_that_is_not_searched_is_named(tmp_path, file):
     why = put_unsearchable(tmp_path, file)
     (tmp_path / "empty.py").touch()  # nothing to search, so nothing to say
     done = readdef("plain", cwd=tmp_path)
-    assert (done.returncode, done.stderr) == (1, "")
+    assert (done.returncode, done.stderr) == (1 if file == "locked.py" else 0, "")  # else lines with the word
     assert done.stdout.startswith("readdef: not searched: %s (%s)\nreaddef: not found: plain" % (file, why)), (
         done.stdout
     )
@@ -118,7 +118,7 @@ def test_a_folder_that_cannot_be_listed_is_named(tmp_path):
     assert done.stdout.startswith("readdef: not searched: ./closed: "), done.stdout
 
 
-def test_a_named_folder_that_cannot_be_listed_exits_2_beside_a_match(tmp_path):
+def test_a_named_folder_that_cannot_be_listed_is_said_beside_a_match_and_exits_0(tmp_path):
     needs_file_rights()
     closed = tmp_path / "closed"
     closed.mkdir(mode=0)
@@ -127,7 +127,7 @@ def test_a_named_folder_that_cannot_be_listed_exits_2_beside_a_match(tmp_path):
         done = readdef("plain", "closed", "a.py", cwd=tmp_path)
     finally:
         closed.chmod(0o700)
-    assert (done.returncode, done.stderr) == (2, "")
+    assert (done.returncode, done.stderr) == (0, "")
     assert done.stdout.startswith("readdef: not searched: closed: "), done.stdout
     assert done.stdout.endswith(block("a.py", DEFINITION.decode(), 1, 2))
 
@@ -155,7 +155,7 @@ def test_a_match_that_cannot_be_read_does_not_stop_the_others(tmp_path):
         with open(os.path.join(os.fsencode(tmp_path), name), "wb") as f:
             f.write(DEFINITION)
     done = readdef("plain", cwd=tmp_path)
-    assert done.returncode == 2
+    assert done.returncode == 0
     assert done.stdout.startswith("readdef: cannot read "), done.stdout
     assert "\n== z.py:1-2\n" in done.stdout.replace("== ./", "== "), done.stdout
 
@@ -234,7 +234,7 @@ def test_more_files_than_one_run_of_ast_grep_takes_are_all_searched(tmp_path, mo
         (tmp_path / file).write_text("def %s():\n    pass\n" % names[n % 80])
     put_unsearchable(tmp_path, "latin.py")  # named, so in the first batch
     done = readdef(",".join(names), "latin.py", "many", cwd=tmp_path)
-    assert (done.returncode, done.stderr) == (2, "")
+    assert (done.returncode, done.stderr) == (0, "")
     assert done.stdout.startswith("readdef: not searched: latin.py (invalidUtf8)\n")
     assert [line for line in done.stdout.splitlines() if line[:2] == "=="] == ["== %s:1-2" % file for file in files]
 

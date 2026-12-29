@@ -155,3 +155,46 @@ def test_what_only_looks_like_a_function_set_to_a_member_is_not_found(tmp_path, 
     (tmp_path / file).write_text("class A {\n  #no;\n  run() {\n    %s\n  }\n}\n" % "\n    ".join(NOT_ASSIGNED))
     done = readdef("no", file, cwd=tmp_path)
     assert (done.returncode, done.stdout.startswith("readdef: not found: no")) == (1, True), done.stdout
+
+
+# Each has a method `m` on line 2 in A, and a C that derives from it.
+INHERITING = {
+    "a.py": "class A:\n    def m(self):\n        pass\nclass B(A, metaclass=type):\n    pass\nclass C(B):\n    pass\n",
+    "a.java": "class A<T> {\n    void m() {}\n}\nclass C extends A<String> implements Runnable {\n}\n",
+    "a.ts": "class A<T> {\n  m(x: T) {}\n}\nclass C extends A<{a: string}> {}\n",
+    "a.cpp": "struct A {\n  int m() { return 0; }\n};\nclass C final : public A, private B {\n};\n",
+    "a.kt": "open class A {\n    fun m() {}\n}\nclass C(val x: Int = f()) : A(), I by y {\n}\n",
+}
+
+
+@pytest.mark.parametrize("file", INHERITING)
+def test_a_method_a_class_inherits_is_printed_from_its_parent(tmp_path, file):
+    (tmp_path / file).write_text(INHERITING[file])
+    done = readdef("C.m", file, cwd=tmp_path)
+    assert done.returncode == 0
+    assert "\n2:" in done.stdout
+    assert done.stdout.endswith("C has no m of its own; this is from its parent A\n")
+
+
+def test_a_method_of_no_parent_is_not_printed_as_inherited(tmp_path):
+    source = "class A:\n    pass\nclass C(A):\n    pass\nclass D:\n    def m(self):\n        pass\n"
+    (tmp_path / "a.py").write_text(source)
+    done = readdef("C.m", "a.py", cwd=tmp_path)
+    assert done.stdout == "readdef: not found: C.m; found: D.m a.py:6\n"
+
+
+def test_a_method_a_nested_class_inherits_is_printed_from_its_parent(tmp_path):
+    source = "class A:\n    def m(self):\n        pass\nclass Outer:\n    class B(A):\n        pass\n"
+    (tmp_path / "a.py").write_text(source)
+    done = readdef("Outer.B.m", "a.py", cwd=tmp_path)
+    assert done.returncode == 0
+    assert done.stdout.endswith("B has no m of its own; this is from its parent A\n"), done.stdout
+    done = readdef("Other.B.m", "a.py", cwd=tmp_path)
+    assert done.stdout.startswith("readdef: not found: Other.B.m"), done.stdout
+
+
+def test_a_static_method_a_class_inherits_is_printed_from_its_parent(tmp_path):
+    (tmp_path / "a.js").write_text("class A {\n  static s() {}\n}\nclass C extends A {}\n")
+    done = readdef("C.s", "a.js", cwd=tmp_path)
+    assert done.returncode == 0
+    assert done.stdout.endswith("C has no s of its own; this is from its parent A\n"), done.stdout

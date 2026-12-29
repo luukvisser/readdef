@@ -2,7 +2,7 @@
 
     readdef NAME... [PATH...] [FILE:LINE|FILE:A-B...]
     readdef -e PATTERN [PATH...] [FILE:A-B...]
-    readdef --outline FILE...
+    readdef --outline [--names|--signatures] FILE...
     readdef --callers NAME... [PATH...]
     readdef --call-lines NAME... [PATH...]
 
@@ -37,22 +37,37 @@ Installing: [README](../README.md#install). This page: [calls](#what-to-ask),
 - `Class.method`, `ns::Class::f` or `Class#method`: only the definitions in that
   container. A container is an enclosing definition, a Go receiver, a Rust
   `impl` or `mod`, or a C++ namespace or `Class::`. The outer ones may be left
-  out (`f`, `Class::f` and `ns::Class::f` all find it). If the name is only
-  elsewhere, one line says where.
+  out (`f`, `Class::f` and `ns::Class::f` all find it). When `Class` has no
+  `method` of its own, the one of its nearest parent is printed, with a line
+  under it that says so. This reads the parents that a Python, JavaScript,
+  TypeScript, Java, Kotlin or C++ class header writes as plain or dotted names,
+  five generations up, among the files searched; it does not follow a Go
+  embedded struct, a Rust trait or a parent imported under another name, and
+  with several parents it prints every nearest one that has the name. If the
+  name is only elsewhere, one line says where.
 - `PATH`: a later argument that exists. The first argument is a name even when a
   file or folder is called so, unless it has a `/` or a known file suffix, so
-  `./x` is always a path. A folder named first is a path after all when a later
-  argument is a name that exists nowhere, and it is looked up as a name too: a
-  real definition in the given paths wins, and when none is found it stays the
-  path, so `src parse` looks up `parse` under `src`. An argument with a `/` or such a suffix that does not
-  exist is an error. So write a method called like a suffix as `Class::go`, not
-  `Class.go`. When a name given as the first argument is not found and names an
-  existing folder, and no `PATH` was given to scope the search, the folder's
-  files are printed whole instead of the not-found line, as a file of a type
-  readdef does not parse is.
+  `./x` is always a path. A folder named first, with a name after it, is looked
+  up as a name too, in a first search that leaves that folder out: a real
+  definition of its name wins, and when none is found the folder stays the path
+  and the search runs again over the paths given, the folder among them, so
+  `src parse` looks up `parse` under `src`, with one line saying what was taken
+  as a folder:
+  `readdef: src is a folder, not a definition: searched only in it`, or
+  `searched in it and the other paths` when more `PATH`s were given. An argument
+  with a `/` or such a suffix that does not exist is an error. So write a method
+  called like a suffix as `Class::go`, not `Class.go`. When a name given as the
+  first argument is not found and names an existing folder, and no `PATH` was
+  given to scope the search, the folder's files are printed whole instead of the
+  not-found line, as a file of a type readdef does not parse is, with one line
+  saying so:
+  `readdef: src is a folder, not a definition: its files are printed whole`.
+  Beside an argument that is not there it is not printed, as described for a
+  folder without a name below.
 - A `PATH`, the `FILE` of a `FILE:LINE` or of `--outline` with `*`, `?` or
   `[...]` (`**` crosses folders) is a glob: each file it matches is read as
-  if named, in sorted order.
+  if named, in sorted order; for `--outline`, a folder it matches is outlined
+  as a folder, below.
   Hidden files match too and gitignored ones do not, as in a folder search of
   the folder the pattern starts in. An existing file whose name holds glob
   characters wins over the glob, and a glob that matches no file gets one line,
@@ -70,25 +85,33 @@ Installing: [README](../README.md#install). This page: [calls](#what-to-ask),
 - Without a name or heading, each `PATH` that is a file is printed whole, as
   `FILE:1-<last line>` would be, and so are the files of a folder, in sorted
   order, hidden ones too and gitignored ones not; a folder that holds no files
-  gets one line, `readdef: FOLDER is a folder with no files to print`.
+  gets one line, `readdef: FOLDER is a folder with no files to print`. Beside an
+  argument that is not there — a path, a glob that matches nothing, or the
+  `FILE` of a `FILE:A-B` or `FILE:LINE` — a folder is where that file was looked
+  for: it is not printed, nor outlined with `--outline`, and when something else
+  is printed one line says which folder was left out.
 - A `PATH` or the `FILE` of a `FILE:LINE` that is not there gets one line, the
-  others are searched and the exit code is 2. When no `PATH` exists, or nothing
+  others are searched. When no `PATH` exists, or nothing
   is left to read, only the first such line is printed and nothing is searched.
 - `FILE:LINE` (also `FILE:LINE:COL`): the innermost function, method or class
-  around that line, whole. For a class of more than 150 lines, its header and a
-  list of its members. On a line outside every definition, the top-level
-  statement around it — a multi-line import, a constant, a config table,
-  `__all__` and so on — where the parser gives one (Python, JavaScript,
-  TypeScript, TSX, Go, Rust, Java, Kotlin, C, C++ and bash); a long statement
-  is cut as a long function is. On a line in no statement either (a blank line,
-  a file with a syntax error, a language not covered), one line names the
-  definition before and the one after it. In a Markdown file: the section
-  around that line, whole.
-  In a file type that is not covered: the 5 lines on each side of that line,
-  each cut at 200 characters, with one line that says the file is not parsed,
-  or past the end how many lines it has; the exit code stays 2.
-  A line number of more than 18 digits is bad use. The `FILE` may be a glob
-  (above). A folder given as `FILE:LINE` gets one line:
+  around that line, whole. When it is too long for one call and the line stands
+  further down than what would fit, it is printed in part instead, as `-e`
+  prints an excerpt: its first 10 lines, up to 40 lines on each side of the line
+  asked for, `...` for what is left out, and the `FILE:A-B` that prints it
+  whole. For a class of more than 150 lines, its header and a list of its
+  members. On a line outside every definition, the top-level statement around it
+  — a multi-line import, a constant, a config table, `__all__` and so on — where
+  the parser gives one (Python, JavaScript, TypeScript, TSX, Go, Rust, Java,
+  Kotlin, C, C++ and bash); a long statement is cut as a long function is, and
+  statements that share a line, as one and the comment after it, are printed
+  together. On a
+  line in no statement either (a blank line, a file with a syntax error, a
+  language not covered), one line names the definition before and the one after
+  it. In a Markdown file: the section around that line, whole. In a file type
+  that is not covered: the 5 lines on each side of that line, each cut at 200
+  characters, with one line that says the file is not parsed, or past the end
+  how many lines it has. A line number of more than 18 digits is bad use. The
+  `FILE` may be a glob (above). A folder given as `FILE:LINE` gets one line:
   `readdef: FOLDER is a folder: give a NAME to search it, or FILE:LINE of a file in it`.
 - `FILE:A-B`: lines `A` to `B` of any text file. `FILE A B`, the two line
   numbers as separate arguments after an existing file, means the same,
@@ -105,19 +128,48 @@ Installing: [README](../README.md#install). This page: [calls](#what-to-ask),
   does, also in the list below and with `-e`.
 - `FILE:A-B,C-D` or `FILE:A,B`: several of these lines and ranges in one file,
   the same as one argument for each.
+- `REF:path`, `REF:path:LINE`, `REF:path:A-B`: the file as it is at a git
+  revision, where a file argument works today — as a `PATH`, the `FILE` of a
+  `FILE:LINE` or range, in `--outline`, and in the MCP tool's `locations`,
+  `paths` and `outline`. `REF:path` is relative to the repository root,
+  `REF:./path` to the current folder, as in `git show`. An argument naming an
+  existing file or folder keeps its current meaning; of the rest, one whose
+  ref resolves as a git revision is read at that revision, and one whose path
+  looks like a path (`/`, a known suffix, a leading `./`) gets a one-line
+  error when it does not — unknown revision, path not in that revision, not a
+  git repository, git not found. The blob is read with `git cat-file`, so no
+  textconv, filters or external programs run; a partial clone does not fetch,
+  and replace objects are ignored. The output headers keep the `REF:path`
+  form, so a follow-up call can reuse them; the language comes from the
+  suffix, and the same size limit and skipped-file-type rules apply as for a
+  file on disk. Folders at a revision, diffs and `A..B` are not supported.
 
 ## The function around a hit
 
-`readdef -e PATTERN [PATH...] [FILE:A-B...]` prints the innermost function
-or method around each line that `PATTERN` finds: ripgrep's regex, case-sensitive,
+`readdef -e PATTERN [PATH...] [FILE:A-B...]` prints the innermost function or
+method around each line that `PATTERN` finds: ripgrep's regex, case-sensitive,
 taken as it is also when it starts with `-`. The other arguments are paths or
 lines of a file, `.` when there is none; names do not go with `-e`. `FILE:A-B`
 (also `FILE:LINE`, `FILE:LINE:COL`, `FILE:A-`, `FILE:-N`, `FILE:A-B,C`) counts
-only the hits in those lines, unless `FILE` is also given whole. For a file with hits only outside them,
-one line says `no hit in ...; hits elsewhere in the file: N`. With no hit at all, each plain name the
-pattern holds — its runs of name characters, an escaped character counting as a separator — gets the line a
-name lookup prints for it when it has no definition: `readdef: not found: NAME; near: ...`, with the defined
-names close to it in spelling or words.
+only the hits in those lines, unless `FILE` is also given whole. For a file with
+hits only outside them, one line says
+`no hit in ...; hits elsewhere in the file: N`. With no hit at all, each plain
+name the pattern holds — its runs of name characters, an escaped character
+counting as a separator — gets the line a name lookup prints for it when it has
+no definition: `readdef: not found: NAME; near: ...`, with the defined names
+close to it in spelling or words. A pattern with look-around, which ripgrep's
+regex does not have, gets one line that names a pattern without it that finds
+those lines and more.
+
+The hits of source files print first, then those of documentation files (`.md`,
+`.rst`, `.txt`, `.adoc`) and then those of test files, so that the room under
+the size limit goes to code; within each, the order is by file and line.
+
+With `--names`, `-e` prints one line per hit instead of the code around it:
+`path:line: name: text`, with the name of the innermost definition that holds
+the hit — the function or method, or where no function holds the line, the class
+or statement around it; a hit in no definition keeps the bare `path:line:text`.
+The size limit holds as usual, and its last line says what was left out.
 
 - The files are those a `NAME` is looked up in: hidden ones too, gitignored ones
   only when named. Binary files in folders are passed over.
@@ -142,7 +194,8 @@ names close to it in spelling or words.
   Kotlin, C, C++ and bash): a multi-line import, a constant, a config table,
   `__all__` and so on, whole or in part as a function is, several hits in one
   statement printing it once. A hit inside a class or another definition but no
-  function keeps its bare `path:line:text`, before the blocks: at class level,
+  function keeps its bare `path:line:text`, before the blocks (of documentation
+  and test files: after them): at class level,
   or in a file type without definitions or a file that ast-grep cannot read,
   for which one line says why:
   `readdef: not searched for definitions: PATH (reason)`. A class is never
@@ -156,10 +209,11 @@ names close to it in spelling or words.
   with the fewest lines to print first, while they fit in 250 lines together
   with the hit lines, also when only one does not. Each other one is `==
   path:start-end name` with its hits as `line:text`, and a first line says how
-  many these are. Blocks are in file order, after the hits in no function. The
+  many these are. Blocks are in file order, between the hits in no function of
+  source files and those of documentation and test files. The
   hits past the 50th that are in no printed function are counted per file as
   `path: N hits`, most hits first, 50 files at most, and one line counts what is
-  beyond them.
+  beyond them. The first 50 hit lines are taken from source files first.
 - A hit line is cut at 200 characters and marked `[cut]`.
 
 ## What it finds
@@ -185,9 +239,17 @@ behind `env`):
 - TypeScript and TSX also: interfaces and their methods, type aliases,
   namespaces, `declare function`, overload signatures, abstract methods, and
   such a value behind `as` or `satisfies`.
-- Go: funcs, methods, types. Kotlin: funs, classes, objects, interfaces,
-  `typealias`. Rust: fns, structs, enums, unions, traits, type aliases and
-  `macro_rules!`. Java: classes, interfaces, `@interface`, enums, records,
+- Rust also: a block that a macro declares outside every function, with a name
+  as the first argument and `{ ... }` as the end of the last one, as
+  `rgtest!(name, |dir, cmd| { ... });`. Calls inside it are not seen.
+- Go: funcs, methods, types, and a closure that `:=` or `var` names,
+  `walk := func ...`, as the whole statement; of several names in one statement
+  the first three are found. Kotlin: funs, classes, objects, interfaces,
+  `typealias`. Rust: fns, structs, enums, unions, traits, type aliases,
+  `macro_rules!` and modules (`mod x;`, `mod x { }`). A module is found by its
+  name and outlined; a line or a hit inside one gives what is there, as in a
+  C++ namespace, and a folder of the same name given as an argument stays the
+  folder. Java: classes, interfaces, `@interface`, enums, records,
   methods. Bash: functions.
 - C and C++: functions and methods, classes, structs, unions and enums with a
   body, typedefs, `using NAME =`, concepts and `#define`. A `.h` file is read as
@@ -218,7 +280,11 @@ annotations are part of it. Lines are printed whole.
 
 The comment above a definition, back to the code before it, is printed with it
 and counts as its lines: whole comment blocks up to 30 lines, the rest named as
-`[comment: FILE:A-B, N lines]`, and never a licence comment at the top of a file.
+`[comment: FILE:A-B, N lines]`, and never a licence comment at the top of a file,
+nor a Rust `//!` or `/*!` comment, which says what is around it.
+
+A Rust raw identifier is found with and without its prefix: `r#type` and `type`
+name the same thing.
 
 In C and C++, prototypes and forward declarations are not printed; pure virtual
 methods and methods with `= default` or `= delete` are. `ns::Foo<T>::bar` is
@@ -322,16 +388,28 @@ suffix (readdef tells Markdown by its suffix).
 
 ## An outline of a file
 
-`readdef --outline FILE [FILE...]` (experimental) prints, for each file, one
-line per definition, in file order and without the bodies:
-`path:first-last header`, or `path:line header` for a definition of one line.
-The header is the definition's signature — its name with its parameters, and
-for a class its bases — joined to one line when it spans several, without the
+`readdef --outline FILE [FILE...]` (experimental) prints, for each file, a line
+`== FILE` and then one line per definition, in file order and without the
+bodies, in one of two styles: signatures, `first-last header`, or names,
+`first-last name` (the name alone), each `line ...` for a definition of one
+line. The FILE of the `==` line above with `first-last` is read as
+`FILE:first-last`. A FILE may
+be a folder, named or matched by a glob: it outlines the files a folder search
+of it reads, in sorted order, and a file named as such keeps its own place and
+style wherever it is given, also inside a folder given with it. Without a style
+flag readdef picks: signatures for a named file, names for a folder's files,
+and names throughout when the signatures would not fit the size limit, with one
+line saying so and how to get signatures. `--names` and `--signatures` force a
+style for files and folders alike; a forced style is never switched, and one
+that does not fit is capped as usual. The header is the definition's signature
+— its name with its parameters, and for a class its bases — joined to one line
+when it spans several, without the
 body or docstring; a trailing comma of a parameter list over several lines
 goes. A definition wholly inside another is indented under it, so a method
-stands under its class and a nested function under its method. Constants and
-variables are not listed. Every line starts with `path:first-last`, so it reads
-back as `FILE:A-B`. A Go method with a receiver and a Rust function in an
+stands under its class and a nested function under its method. Module-level
+constants and variables are listed too, one line each: in the signatures style
+their statement, joined to one line as a header is, in the names style the name
+alone. A Go method with a receiver and a Rust function in an
 `impl` stand at the top level: a receiver or an `impl` is not a definition with
 lines of its own.
 
@@ -347,18 +425,61 @@ blanked, so a bracket inside one does not count; in JavaScript, TypeScript,
 TSX, Kotlin and bash only comments and templates are blanked there, so a
 bracket inside a plain string can still miscut it.
 
+`FILE:A-B` (also `FILE:A-`, `FILE:-N` and `FILE:A-B,C-D`) instead of a FILE
+lists the definitions of those lines: each that starts or ends in them, with its
+full range, also past the lines given, and those around them; of a Markdown
+file, the sections that reach into them. When there are none, one line says
+`readdef: no definitions found in FILE:A-B`. A FILE also given whole is
+outlined whole.
+
 In a Markdown file the headings are listed with their section's range, indented
-by their level; a section runs to the next heading, as `readdef "# Heading"`
-prints it. A heading that is a release by its version gets its whole section's
+by their level, the same in both styles; a section runs to the next heading, as
+`readdef "# Heading"` prints it. A heading that is a release by its version gets
+its whole section's
 range, subsections inside it, as `readdef 1.2.3 CHANGELOG.md` prints it, so the
 outline of a changelog lists the versions with the lines of each release.
 
-A folder, a name, `-e` or `FILE:LINE` together with `--outline` is bad use. A
-`FILE` may be a glob, as above: each file it matches is outlined. A file that
-is not there or not searched is reported and the exit code is 2. A
-searched file without definitions gets one line
-`readdef: no definitions found in FILE` and the exit code is 1. The size limit
-holds as for the other calls.
+Bad use with `--outline` gets one line instead of the whole usage, saying what
+to give instead and naming the MCP argument where a command would not help an
+MCP client. No FILE:
+`readdef: --outline needs a file, e.g. readdef --outline a.py (MCP: "outline": ["a.py"])`.
+Both style flags at once:
+`readdef: choose one of --names and --signatures, not both (MCP: "style")`. A
+name:
+`readdef: --outline takes files, not the name NAME; for its definition use readdef NAME (MCP: give it in "names")`,
+and a word that is no name gets
+`readdef: --outline takes files, not WORD; give a file, e.g. readdef --outline a.py (MCP: "outline": ["a.py"])`.
+`-e`:
+`readdef: --outline does not go with -e; drop --outline: readdef -e PATTERN FILE (MCP: give it in "pattern")`,
+the call as given without `--outline`. A single `FILE:LINE`:
+`readdef: --outline takes a file or FILE:A-B; for the definition around a line use readdef FILE:LINE (MCP: give it in "locations")`
+(the location as given), and a folder with lines:
+`readdef: --outline takes a line range of a file, not of the folder FOLDER`. A
+`FILE` may be a glob, as above: each file and folder it matches is outlined, and
+a glob that matches nothing gets `readdef: no file matches: GLOB`. A file that
+is not there or not searched is reported. A named file searched without
+definitions gets one line `readdef: no definitions found in FILE`; a folder's
+files without definitions, and its files of types readdef does not cover, are
+skipped silently, and when nothing at all is outlined one line
+`readdef: no definitions found` stands instead. A folder named as such with no
+files to outline gets `readdef: FOLDER is a folder with no files to outline`;
+one matched by a glob is skipped silently. `--names` without `--outline` or `-e`
+gets
+`readdef: --names goes with --outline or -e, e.g. readdef --outline --names a.py or readdef -e PATTERN --names (MCP: "style": "names" with "outline" or "pattern")`,
+and `--near` gets `readdef: --near does not go with --outline`. The size limit
+holds as for the other calls, the tip included: what does not fit is left out in
+whole blocks, with one line naming them and the command that prints them in the
+style shown
+(`readdef: over N characters; not printed, read next: --outline --names FILE (MCP: give them in "outline" with "style": "names")`).
+The room goes to named files in the order given. A folder or glob outline that
+does not fit gives no definitions for its files but their names, one line per
+folder, `folder/: name name`, folders of tests last, after a line that says to
+outline a file or a subfolder for definitions; when the names do not all fit
+either, one line counts the rest by folder. A file named in the same call keeps
+its outline where that leaves room for the names. When not one block of named
+files fits, several blocks print the first one's lines while they fit and the
+line names every file not printed whole; one file alone prints all, and the
+limit cuts it as the other calls cut it.
 
 ## Callers of a name
 
@@ -367,16 +488,17 @@ of `NAME`: every real call expression whose callee's last name is one of the
 names, for `a.b.c(1)` that is `c`, found with ast-grep in every language
 readdef reads. A comment or a string with the word is not a match, and a call
 spread over lines is found. A constructor counts: `Thing()` and `new Thing()`
-are calls of `Thing`, also `new Outer.Thing()` in Java. The names are plain
-names, split by spaces or commas; a qualified name such as `Class.method` is
-refused, with one line that names the last name to give. `PATH` and `FILE:A-B`
-work as with `-e`, and `.` is searched when there is no path.
+are calls of `Thing`, also `new Outer.Thing()` in Java. The names are split by
+spaces or commas; a qualified name such as `Class.method` is taken as its last
+name, since the match is by the callee's last name only — it cannot tell
+`Class.method` apart from `other.method` or `self.method` in another class.
+`PATH` and `FILE:A-B` work as with `-e`, and `.` is searched when there is no path.
 
 The calls print as `-e` prints hits: the innermost function or method around
 each, whole or in part, and a call in no function, at module or class level or
 in a field initializer, as `path:line:text`, before the blocks, under the same
-limits. Two calls on one line, as in `Thing().method()`, give one hit, as one
-line of ripgrep output would.
+limits as `-e`. Two calls on one line, as in `Thing().method()`, give one hit,
+as one line of ripgrep output would.
 
 It matches by name only, as written at the call site. It cannot see an alias:
 `import { target as t }` is found as a call of `t`, not of `target`, and
@@ -388,24 +510,41 @@ name is the callee, so `command target` is a call of `command`, not of
 `target`. A function reference passed as a value, as `exec(f)` with `f`, is
 not a call of `f`.
 
-A NAME with no call gets one line `readdef: no call found: NAME` and the exit
-code is 1, as for a name that is not found; of several names, each without a
-call is named. A file that is not searched is reported as elsewhere, and the
-exit code is 2.
+A NAME with no call gets one line `readdef: no call found: NAME`; of several
+names, each without a call is named. Where it can be said, the line goes on with
+why: `referenced without a call, first at path:line: text`, as for a function
+passed as a callback, `written only where calls are not read, first at ...` when
+that line writes `NAME(`, as in the body of a Rust macro, or
+`defined at path:line, not called or referenced in the searched files`; a NAME
+with neither gets the near names of a name lookup. A file that is not searched
+is reported as elsewhere.
 
 `readdef --call-lines NAME [NAME...] [PATH...]` (experimental) finds the same
-calls and prints one line per call and nothing around them, under the same
-limits: for listing where a name is called, not for reading the code around
-each call. A call in a function or method prints as `path:line: name: text`,
-with the name of the innermost function or method that holds it, chosen as
-`--callers` chooses it, so that `readdef name` looks the definition up again;
-a call in no function, at module or class level or in a field initializer,
-keeps the bare `path:line:text`. Its limit is `--callers`' own: it matches by
-the callee's last name only, so an alias or a call through a variable is
-missed. Calls inside a Rust macro body and a Go generic call like `f[int](x)`
-are not listed either. A NAME with no call gets `readdef: no call found: NAME`,
-with the near defined names a name lookup suggests for it when it has no
-definition, and the exit code is 1.
+calls and prints one line per call and nothing around them: every call gets its
+line, since the 250-line and 50-hit limits of the blocks do not apply, only the
+size limit of one call does. It is for listing where a name is called, not for
+reading the code around each call. A call in a function or method prints as
+`path:line: name: text`, with the name of the innermost function or method that
+holds it, chosen as `--callers` chooses it, so that `readdef name` looks the
+definition up again; a call in no function, at module or class level or in a
+field initializer, keeps the bare `path:line:text`. Its limit is `--callers`'
+own: it matches by the callee's last name only, so an alias or a call through a
+variable is missed. Calls inside a Rust macro body and a Go generic call like
+`f[int](x)` are not listed either. A NAME with no call gets the same line as
+with `--callers`.
+
+Names given before `--callers` or `--call-lines` are looked up as definitions in
+the same call, in the same paths: `readdef user --call-lines helper src` prints
+the definition of `user` and then the calls of `helper`. A file or folder before
+the flag limits the search as one after it does, and is not printed. A path there
+that does not exist gets one line and is not looked up as a name, and a folder
+spelled as a name could be, such as `src`, gets
+`readdef: src is a folder, not looked up as a name: calls are searched in it`. When paths
+are given, a called name that has calls outside them gets one line saying so —
+`readdef: NAME has calls outside the given paths, in N files, such as FILE (not printed)`
+— found by searching the rest of the working folder or its repository for the
+name as a word and running the call rules on those files, under the same bounds
+as a name lookup's elsewhere search.
 
 ## Several names and long results
 
@@ -436,7 +575,14 @@ file path. So several big calls go as separate tool calls in one step, not
 chained with `;`. `READDEF_MAX_CHARS` sets another limit, a positive integer;
 anything else, or more than 18 digits, is bad use. It counts characters, not
 bytes, and Mistral Vibe captures 16,000 bytes by default: set it below that
-there.
+there. The block that crosses 24,000 characters is finished when the output
+then stays within 29,000, still below the 30,000, and nothing follows it, so
+that a function or the end of a file that barely does not fit costs no second
+call. That holds for names, `FILE:A-B`, `FILE:LINE`, whole files, `-e`, the
+calls of `--callers` and `--call-lines`, `REF:path` and the outline of named
+files; the outline of a folder or a glob stays within 24,000. A
+`READDEF_MAX_CHARS` set in the environment is not passed from about 1,000 up;
+below that, the lines that say what is left out can pass it.
 
 Longer output keeps whole blocks, in the usual order, while they fit; a smaller
 later block may still fit. The last line names the others as arguments for the
@@ -455,11 +601,12 @@ of members is cut, it names the whole class that way. A single line that is too
 long ends in `[cut]`. Messages such as "not found", the hit lines of `-e` and the
 places of definitions listed without source are kept before blocks, messages
 first. Such hit lines and places that do not fit are named as `FILE:A-B,C` for the
-next call, or, when these do not fit either, by file with their number; of a very
-long list of other messages, a line counts those left out. The exit code is the
-same as without the limit. A very small limit is exceeded, so that each call still
-gets further, and so can a limit that is small for the number of files with hits
-or listed definitions.
+next call, or, when these do not fit either, by file with their number. A list
+of files too long for its share of the limit is cut short: by folder with their
+counts, or the first ones and how many more there are (`and 80 more in 80
+files`). Of a very long list of other messages, a line counts those left out. The
+limit changes no exit code. Only a limit of a few hundred characters or less can
+be exceeded, so that each call still gets further.
 
 In these next calls, a name that is not UTF-8 is written as `$'b\351.py:2-4'`,
 which bash and zsh read back as the file's bytes. A path that starts with `#` is
@@ -481,12 +628,14 @@ printed whole instead, as `FILE:1-<last line>` would be (see
   of two words or more; scripts without a suffix are left out, and it names
   nothing when that output passes 40 million bytes or holds more than 200,000
   such words.
-- Where the git repository of a `PATH` you named defines it, outside the searched
-  files, three places at most: `readdef: not found: NAME; defined at a.c:5`. What
-  is said of the searched files stays before it:
-  `...; the word is at b.c:2; defined at a.c:5`. This needs `rg`, leaves out
-  ignored files, and is not said when the files that hold the names not found are
-  together over 800,000 bytes.
+- Where it is defined outside the `PATH`s you named, three places at most:
+  `readdef: not found: NAME; defined at a.c:5 (outside the given paths)`. Searched
+  is the git repository of a `PATH`, or without one the working folder, when the
+  `PATH` is in it; never a root folder or one that holds the home folder. It
+  replaces `the word is at`; a `near:` list stays before it. This needs `rg`,
+  leaves out ignored files. A file over 800,000 bytes is not read; nothing is said
+  when the others that hold the names not found are together over that, or when
+  `rg` has not ended after 2 seconds.
 - A searched file that holds the word and does not parse, so the definition may
   be hidden by a syntax error: `...; may be hidden by a syntax error in a.py near
   line 6`, with the line of its unparsed node nearest the word, three files at
@@ -518,8 +667,9 @@ first. `--near` does not go with `-e`.
 ## Quiet spellings and tips
 
 Some spellings work but stay out of the usage text, to keep it short:
-`--grep`, `--around` and `--containing` mean `-e`, `--list` and
-`--signatures` mean `--outline`, `--calls` means `--callers`, and `--head N`,
+`--grep`, `--around` and `--containing` mean `-e`, `--list` means `--outline`
+and `--signatures` means `--outline` with signatures forced, `--calls` means
+`--callers`, and `--head N`,
 `--tail N`, `--last N` and `--from N`, with a file named, mean `FILE:1-N`,
 `FILE:-N` and `FILE:N-` of each file named. The word right after `-e`, or
 after an alias of it, is the text searched for, also when it looks like an
@@ -533,9 +683,10 @@ also a file (`./NAME` reads the file, when it can be read whole and is not
 empty), a file printed whole while other places
 were given (the `-e` command for that text over those places), `-e` with a
 bare defined name and no other hit (the name over the files the blocks came
-from), a range that cuts a definition (the definition by name, with its
-container where the bare name would print more, or its first line when no
-name form prints it alone), a large code file printed whole that was
+from), a range that cuts a definition of at most 60 lines (the definition by
+name, with its container where the bare name would print more, or its first
+line when no name form prints it alone; a longer definition gets no tip), a
+large code file printed whole that was
 found to hold definitions (`--outline FILE`), a quiet spelling or `FILE A B`
 used in a call that exits 0 (the command it means), and a single range that is exactly one
 definition (the command that prints it alone, as for a range that cuts one).
@@ -566,11 +717,18 @@ another language.
 A file in a folder that does not hold a `NAME` as a word is not
 reported.
 
-A path that does not exist gets `readdef: no such file or directory: PATH`, and
-a glob that matches no file `readdef: no file matches: GLOB`. A folder given as
+A path that does not exist gets `readdef: no such file or directory: PATH` — of
+a `FILE:A-B`, the `FILE` part — and a glob that matches no file `readdef: no
+file matches: GLOB`. A folder given as
 `FILE:LINE` gets `readdef: FOLDER is a folder: give a NAME to search it, or
 FILE:LINE of a file in it`; without a name its files are printed whole, and one
 that holds none gets `readdef: FOLDER is a folder with no files to print`.
+
+A path that starts with `-` or `#` is spelled `./PATH` in messages, headers,
+outline lines and suggested commands, so the output pastes back as arguments,
+and suggestions are shell-quoted. In a message, control characters and bytes
+that are not UTF-8 in a path are escaped as `$'...'`, so a path cannot put
+lines of its own into the output.
 
 The reason can also be `ast-grep crashed or ran out of memory`. readdef then
 searches what that run was given again in halves, until the one that does it is
@@ -606,26 +764,45 @@ printed, and one line gives the better command instead,
 with exit code 2 and nothing else printed. A file without definitions gets
 `use: readdef FILE`. A `FILE:LINE` and a whole file are still printed.
 
+A call that printed something useful — a line that is no `readdef: ` message and
+no `tip: ` — exits 0, also when some name or file was not found or could not be
+searched, which its line says. The same notion decides whether the MCP server
+marks a result as an error. A call with nothing useful exits 1 or 2, and bad use
+exits 2 whatever else is printed.
+
 | Exit | Meaning |
 |---|---|
-| 0 | everything asked for found; with `-e`, a hit; with `--callers` or `--call-lines`, a call of every NAME; `-h` and `--help` |
-| 1 | a name not found, no definition around a line, no hit, with `--outline` a file without definitions, or with `--callers` or `--call-lines` a NAME without a call |
-| 2 | bad use, a `PATH` that does not exist or is neither a file nor a folder, a named file that was not searched, a named folder that cannot be listed or that ast-grep crashed on and readdef cannot split, a match that cannot be read, a second read of C or C++ that failed or could not be made, no usable `ast-grep`, output that cannot be written, or with `-e` a pattern that ripgrep refuses or no `rg` |
+| 0 | something useful printed; everything asked for found; `-h` and `--help` |
+| 1 | nothing useful printed, and: a name not found, no definition around a line, no hit, with `--outline` a file without definitions, or with `--callers` or `--call-lines` a NAME without a call |
+| 2 | bad use; or nothing useful printed, and: a `PATH` that does not exist or is neither a file nor a folder, a named file that was not searched, a named folder that cannot be listed or that ast-grep crashed on and readdef cannot split, a match that cannot be read, a second read of C or C++ that failed or could not be made, no usable `ast-grep`, output that cannot be written, or with `-e` a pattern that ripgrep refuses or no `rg` |
 
 ## MCP server
 
-`readdef-mcp` is optional: nothing registers it, and [agents.md](agents.md#optional-an-mcp-tool-instead-of-the-command)
-says how to. Over stdin and stdout it serves one tool, `read`, which runs readdef without a shell in the server's
-current folder. Its arguments are `names`, `locations` (`FILE:LINE`, `FILE:A-B,C-D` or `FILE`), `pattern` (as `-e`,
-not with `names`), `calls` (names to list the calls of, as `--call-lines`, not with `names`, `locations` or
-`pattern`), `outline` (files to outline, as `--outline`, not with any other argument) and `paths`. A name, location
-or path that starts with `-` is refused, and so is a value that holds
-a NUL or a lone surrogate.
+`readdef-mcp` is optional: nothing registers it, and
+[agents.md](agents.md#optional-an-mcp-tool-instead-of-the-command) says how to.
+Over stdin and stdout it serves one tool, `read`, which runs readdef without a
+shell in the server's current folder. Its arguments are `names` (a name may hold
+`*` and `?` patterns, as in `*Backchannel` or `test_*`), `locations`
+(`FILE:LINE`, `FILE:A-B,C-D` or `FILE`), `pattern` (as `-e`, not with `names`;
+with `style` `"names"` it prints one line per hit), `calls` (names to list the
+calls of, as `--call-lines`, with `names` in the same call, not with `locations`
+or `pattern`; a dotted name is taken as its last name), `outline` (files,
+`FILE:A-B` ranges or folders to outline, as `--outline`; with `names` and
+`locations` it is one call that prints their definitions and then, after a
+`--- outline ---` line, the outline, within one size limit; not with `calls` or
+`pattern`; without `names`, `paths` may only repeat files of `outline`), `style`
+(`"names"` or `"signatures"`, with `outline` or `pattern`: forces that style,
+which is never switched) and `paths`. A name, location or path that starts with
+`-` is refused, and so is a value that holds a NUL or a lone surrogate.
 
-The result is what readdef prints, under the same size limit. Exit codes 0 and 1 are results; exit 2, a crash and a
-timeout are tool errors. `READDEF_TIMEOUT_S` sets the seconds one call may take (default 60, also used for a value
-that is not above 0 and at most 2000000). The server runs the
-readdef installed beside it, or else the one on `PATH`; `READDEF_BIN` names another.
+The result is what readdef prints, under the same size limit. Exit codes 0 and 1
+are results; exit 2 (bad use, or a failure with nothing useful printed) is a tool
+error, and so are a crash and a timeout.
+A tip names the tool's arguments, not a command:
+`tip: read with {"locations": ["a.py:6"]}`. `READDEF_TIMEOUT_S` sets the seconds
+one call may take (default 60, also used for a value that is not above 0 and at
+most 2000000). The server runs the readdef installed beside it, or else the one
+on `PATH`; `READDEF_BIN` names another.
 
 `READDEF_STAY_ALIVE=1` on the server process runs each call in a worker forked from the server instead, which keeps
 readdef_core imported, its lazy regexes compiled and its lazy imports preloaded between calls: a call then costs

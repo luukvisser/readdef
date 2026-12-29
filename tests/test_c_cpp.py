@@ -311,7 +311,7 @@ def test_a_scope_is_no_name_of_what_is_defined_in_it(tmp_path):
     (tmp_path / "a.cc").write_text("int ns::Foo<int>::bar() {\n  return 0;\n}\n")
     code, said = answer("ns,Foo,bar", "a.cc", cwd=tmp_path)
     missing = "".join("readdef: not found: %s; the word is at a.cc:1\n" % name for name in ("ns", "Foo"))
-    assert (code, said) == (1, missing + block("a.cc", (tmp_path / "a.cc").read_text(), 1, 3))
+    assert (code, said) == (0, missing + block("a.cc", (tmp_path / "a.cc").read_text(), 1, 3))
 
 
 @pytest.mark.parametrize("file", ["a.c", "a.h"])

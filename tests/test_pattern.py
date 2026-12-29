@@ -199,7 +199,7 @@ def test_a_pattern_is_a_case_sensitive_regex_taken_as_it_is(tmp_path):
         (("-e",), None),
         (("-e", "a", "-e", "b"), None),
         (("-e", "a", "plain"), "readdef: no such file or directory: plain\n"),
-        (("-e", "a", "no.py:1"), "readdef: no such file or directory: no.py:1\n"),
+        (("-e", "a", "no.py:1"), "readdef: no such file or directory: no.py\n"),
         (("-e", "a", "a.py:2-1"), None),
         (("-e", "a", "a.py:" + "1" * 19), "readdef: a line number has more than 18 digits\n"),
     ],
@@ -259,7 +259,7 @@ def test_e_says_what_it_could_not_search(tmp_path, named):
     if os.access(tmp_path / "locked", os.R_OK):
         pytest.skip("this user reads every file")
     done = readdef("-e", "KEY", *(["a.txt", "locked"] if named else []), cwd=tmp_path)
-    assert (done.returncode, done.stderr) == (2, "")
+    assert (done.returncode, done.stderr) == (0, "")
     assert re.fullmatch(r"readdef: not searched: (\./)?locked: .*\na\.txt:1:KEY\n", done.stdout)
 
 
@@ -310,8 +310,8 @@ def test_e_counts_the_hit_lines_of_no_function_in_the_250(tmp_path, length, prin
     (tmp_path / "a.py").write_text(source)
     (tmp_path / "b.txt").write_text("KEY\n")
     listed = "== a.py:1-250 f\n" + "".join("%d:    KEY\n" % n for n in key_lines(250))
-    shown = block("a.py", source, 1, length) if printed else left_out(1, 1) + "b.txt:1:KEY\n" + listed
-    assert answer("-e", "KEY", cwd=tmp_path) == (0, "b.txt:1:KEY\n" + shown if printed else shown)
+    shown = block("a.py", source, 1, length) if printed else left_out(1, 1) + listed
+    assert answer("-e", "KEY", cwd=tmp_path) == (0, shown + "b.txt:1:KEY\n")  # documentation after the source
 
 
 def test_a_hit_beyond_50_in_a_printed_function_is_not_counted(tmp_path):
@@ -480,3 +480,97 @@ def test_only_the_listed_hits_get_a_statement_when_hits_exceed_the_limit(tmp_pat
     assert code == 0
     # The output is a listing, not 600 statement blocks: it says how many are left out.
     assert "hits left out" in out or "functions with only their hit lines" in out
+
+
+# case -> (file, source, the first and last line of the statement that holds line 3); the lines before it are
+# another statement or a comment, which must not be taken with it.
+STATEMENT_KINDS = {
+    "python raise": ("a.py", 'x = 1\nraise ValueError(\n    "x",\n)\n', 2, 4),
+    "js with": ("a.js", "// c\nwith (a) {\n  b();\n}\n", 2, 4),
+    "js using": ("a.js", "// c\nusing held = open(\n  1,\n);\n", 2, 4),
+    "ts call": ("a.ts", "// c\nfoo(\n  1,\n);\n", 2, 4),
+    "tsx throw": ("a.tsx", "// c\nthrow new Error(\n  'x',\n);\n", 2, 4),
+    "ts labeled": ("a.ts", "// c\nouter: for (;;) {\n  break outer;\n}\n", 2, 4),
+    "ts block": ("a.ts", "// c\n{\n  a();\n}\n", 2, 4),
+    "rust inner attribute": ("a.rs", "// c\n#![allow(\n    dead_code,\n)]\n", 2, 4),
+    "rust macro after a doc comment": ("a.rs", "//! doc\nrules!(\n    a,\n);\n", 2, 4),
+    "rust block comment": ("a.rs", "use a;\n/*\n words\n*/\n", 2, 4),
+    "java module": ("module-info.java", "// c\nmodule a.b {\n    requires c;\n}\n", 2, 4),
+    "java compact field": ("A.java", "// c\nint total = sum(\n    1);\n", 2, 3),
+    "kotlin script call": ("a.gradle.kts", '// c\nplugins {\n    id("a")\n}\n', 2, 4),
+    "kotlin script assignment": ("a.kts", "// c\nandroid.sdk = max(\n    1,\n)\n", 2, 4),
+    "c macro call after a define": ("a.c", "#define A 1\nEXPORT_SYMBOL(\n    first);\n", 2, 3),
+    "cpp static assert": ("a.cpp", '// c\nstatic_assert(\n    sizeof(int) == 4,\n    "x");\n', 2, 4),
+    "bash for": ("a.sh", "# c\nfor ((i = 0; i < 3; i++)); do\n  :\ndone\n", 2, 4),
+    "bash declare": ("a.sh", "# c\ndeclare -A m=(\n  [a]=1\n)\n", 2, 4),
+    "bash test": ("a.sh", "# c\n[[ -f a &&\n  -f b ]]\n", 2, 3),
+    "bash group": ("a.sh", "# c\n{\n  a\n}\n", 2, 4),
+}
+
+
+@pytest.mark.parametrize(("path", "source", "first", "last"), STATEMENT_KINDS.values(), ids=STATEMENT_KINDS)
+def test_a_line_of_a_statement_of_any_kind_prints_the_whole_statement(tmp_path, path, source, first, last):
+    (tmp_path / path).write_text(source)
+    assert answer(f"{path}:3", cwd=tmp_path) == (0, block(path, source, first, last))
+
+
+def test_a_hit_on_the_line_of_a_dotted_namespace_stays_the_line(tmp_path):
+    source = "namespace A.B {\n  foo(\n    1);\n}\n"
+    (tmp_path / "a.ts").write_text(source)
+    assert answer("-e", "namespace", "a.ts", cwd=tmp_path) == (0, "a.ts:1:namespace A.B {\n")
+    assert answer("a.ts:3", cwd=tmp_path) == (0, block("a.ts", source, 2, 3))
+
+
+@pytest.mark.parametrize("pattern", ["^(?=.*a)(?=.*b)", "^(?!.*test)", r"^\s*(?!#)", "(?<=x)"])
+def test_look_around_advice_names_no_pattern_that_matches_everything(tmp_path, pattern):
+    (tmp_path / "a.txt").write_text("ab\n")
+    code, out = answer("-e", pattern, cwd=tmp_path)
+    assert code == 2
+    assert out.startswith("readdef: bad pattern: ") and "without it" not in out, out
+    assert "search for the text itself" in out
+
+
+def test_look_around_advice_names_the_pattern_without_it(tmp_path):
+    (tmp_path / "a.txt").write_text("foobar\n")
+    code, out = answer("-e", "foo(?=bar)", cwd=tmp_path)
+    assert code == 2
+    assert "; the pattern foo, without it, finds those lines and more\n" in out, out
+
+
+DOCS_AND_CODE = {
+    "docs/a.md": "# KEY heading\n",
+    "notes.txt": "KEY in notes\n",
+    "src/z.py": 'def one():\n    return "KEY"\n\n\nX = [\n    "KEY",\n]\nclass C:\n    y = "KEY"\n',
+    "tests/test_a.py": 'def test_one():\n    return "KEY"\n',
+}
+
+
+@pytest.mark.parametrize("more", [0, 300], ids=["whole", "listed"])
+def test_hit_lines_of_docs_and_tests_outside_a_definition_come_after_the_source(tmp_path, more):
+    for name, source in DOCS_AND_CODE.items():
+        (tmp_path / name).parent.mkdir(exist_ok=True)
+        (tmp_path / name).write_text(source)
+    (tmp_path / "tests" / "zzz.txt").write_text("KEY\n" * more)
+    code, out = answer("-e", "KEY", cwd=tmp_path)
+    assert code == 0
+    source = [out.index("== src/z.py"), out.index("src/z.py:9:"), out.index("== tests/test_a.py")]
+    documentation = [out.index("docs/a.md:1:# KEY heading"), out.index("notes.txt:1:KEY in notes")]
+    assert max(source) < min(documentation), out
+
+
+@needs_scripts
+def test_a_file_ast_grep_crashed_on_is_not_given_to_it_again_for_its_statements(tmp_path):
+    log, real = tmp_path / "log", shutil.which("ast-grep")
+    (tmp_path / "bin").mkdir()
+    stand_in(
+        tmp_path / "bin",
+        "import os, signal, sys\nif any(a.endswith('big.js') for a in sys.argv):\n"
+        "    open(%r, 'a').write('run\\n')\n    os.kill(os.getpid(), signal.SIGKILL)\n"
+        "os.execv(%r, sys.argv)" % (str(log), real),
+    )
+    (tmp_path / "big.js").write_text("var x = 'KEY';\n")
+    path = "%s%s%s" % (tmp_path / "bin", os.pathsep, os.environ["PATH"])
+    done = readdef("-e", "KEY", "big.js", cwd=tmp_path, path=path)
+    said = "readdef: not searched for definitions: big.js (ast-grep crashed or ran out of memory)\n"
+    assert (done.returncode, done.stdout) == (0, said + "big.js:1:var x = 'KEY';\n")
+    assert log.read_text() == "run\n"

@@ -222,3 +222,88 @@ def test_the_matches_of_one_definition_give_one_block_in_any_order(tmp_path):
     stand_in(tmp_path, "print(%r)\n" % json.dumps([match(1, 2), match(0, 0)]))
     done = readdef("plain", "a.py", cwd=tmp_path, path=tmp_path)
     assert done.stdout.splitlines()[0] == "== a.py:1-3"
+
+
+def test_a_go_closure_is_found_by_the_name_given_to_it(tmp_path):
+    source = (
+        "package p\n\nfunc outer() int {\n\twalk := func(n int) int {\n\t\treturn n\n\t}\n"
+        '\tcount := len("")\n\treturn walk(count)\n}\n'
+    )
+    (tmp_path / "a.go").write_text(source)
+    assert readdef("walk", "a.go", cwd=tmp_path).stdout == block("a.go", source, 4, 6)
+    assert "4-6   walk := func(n int) int {" in readdef("--outline", "a.go", cwd=tmp_path).stdout
+    # A local that holds no closure stays no result.
+    assert readdef("count", "a.go", cwd=tmp_path).stdout.startswith("readdef: not found: count")
+
+
+def test_a_block_declared_by_a_rust_macro_is_found_by_its_name(tmp_path):
+    source = (
+        "#[cfg(unix)]\nrgtest!(one, |dir: Dir| {\n    target(dir);\n});\n\n"
+        "mod m {\n    rgtest!(two, |dir| {});\n}\n\nfn f() {\n    check!(three, {\n        4\n    });\n}\n"
+    )
+    (tmp_path / "a.rs").write_text(source)
+    assert readdef("one", "a.rs", cwd=tmp_path).stdout == block("a.rs", source, 1, 4)
+    outline = readdef("--outline", "a.rs", cwd=tmp_path).stdout
+    assert (
+        outline
+        == "== a.rs\n1-4 rgtest!(one, |dir: Dir| {\n" + "6-8 mod m {\n7   rgtest!(two, |dir| {});\n10-14 fn f() {\n"
+    )
+    # A macro call inside a function declares nothing.
+    assert readdef("three", "a.rs", cwd=tmp_path).stdout.startswith("readdef: not found: three")
+    called = readdef("--callers", "target", "a.rs", cwd=tmp_path).stdout
+    assert called.startswith("readdef: no call found: target; written only where calls are not read, first at a.rs:3")
+
+
+def test_a_rust_module_is_found_by_its_name(tmp_path):
+    source = "mod needle_mod;\n\n#[cfg(test)]\nmod tests {\n    use super::*;\n\n    const X: u8 = 1;\n}\n"
+    (tmp_path / "a.rs").write_text(source)
+    assert readdef("needle_mod", "a.rs", cwd=tmp_path).stdout == block("a.rs", source, 1, 1)
+    assert readdef("tests", "a.rs", cwd=tmp_path).stdout == block("a.rs", source, 3, 8)
+    outline = readdef("--outline", "a.rs", cwd=tmp_path).stdout
+    assert outline == "== a.rs\n1 mod needle_mod;\n3-8 mod tests {\n7   const X: u8 = 1;\n"
+    # A line inside it prints what is there, not the module.
+    assert readdef("a.rs:5", cwd=tmp_path).stdout == block("a.rs", source, 5, 5)
+    assert readdef("a.rs:1", cwd=tmp_path).stdout == block("a.rs", source, 1, 1)
+
+
+def test_a_name_in_a_rust_module_is_said_with_the_module_once(tmp_path):
+    (tmp_path / "a.rs").write_text("mod outer {\n    pub fn run() {}\n}\n")
+    out = readdef("other::run", "a.rs", cwd=tmp_path).stdout
+    assert "found: outer::run a.rs:2" in out
+
+
+def test_a_large_inline_rust_module_asked_by_name_stays_within_the_limit(tmp_path):
+    body = "".join(f'    const C{n}: &str = "{"x" * 60}";\n' for n in range(600))
+    (tmp_path / "a.rs").write_text(f"mod huge {{\n{body}}}\n")
+    done = readdef("huge", "a.rs", cwd=tmp_path)
+    assert done.returncode == 0
+    assert len(done.stdout) <= 29_000
+    assert "a.rs:1" in done.stdout
+
+
+def test_a_folder_named_first_stays_the_folder_beside_a_module_of_its_name(tmp_path):
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "t.rs").write_text("fn wanted() {}\n")
+    (tmp_path / "a.rs").write_text("mod tests {\n    fn other() {}\n}\n\nfn wanted() {}\n")
+    out = readdef("tests", "wanted", cwd=tmp_path).stdout
+    assert "tests/t.rs" in out
+    assert "mod tests" not in out
+    assert "== a.rs" not in out
+
+
+@pytest.mark.parametrize(
+    ("statement", "names"),
+    [
+        ("var c = func() {\n\t}", ["c"]),
+        ("a, b := func() {}, func() {\n\t}", ["a", "b"]),
+        ("var d, e = func() {}, func() {}", ["d", "e"]),
+        ("var (\n\t\tg = func() {}\n\t)", ["g"]),
+    ],
+)
+def test_every_name_a_go_statement_gives_a_closure_is_found(tmp_path, statement, names):
+    source = f"package p\n\nfunc outer() {{\n\t{statement}\n}}\n"
+    (tmp_path / "a.go").write_text(source)
+    for name in names:
+        done = readdef(name, "a.go", cwd=tmp_path)
+        assert done.returncode == 0 and f"{name}" in done.stdout.split("\n", 1)[1], done.stdout
+        assert done.stdout.startswith("== a.go:"), done.stdout

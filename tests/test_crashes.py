@@ -18,7 +18,7 @@ def test_only_the_file_that_crashes_ast_grep_is_not_searched(tmp_path, die):
     done = readdef("plain,nothing", *files, cwd=tmp_path, path=tmp_path / "bin")
     expected = "".join(block(file, DEFINITION.decode(), 1, 2) for file in files if file != "2.py")
     said = "readdef: not searched: 2.py (%s)\nreaddef: not found: nothing (1 file was not searched)\n" % CRASHED
-    assert (done.returncode, done.stdout, done.stderr) == (2, said + expected, "")
+    assert (done.returncode, done.stdout, done.stderr) == (0, said + expected, "")
 
 
 @needs_scripts
@@ -44,7 +44,7 @@ def test_a_file_in_a_folder_that_crashes_ast_grep_is_named_and_leaves_the_exit_c
     words = "; the word is at src/1.py:3, src/3.py:3\n"
     expected = skipped + "readdef: not found: gone (2 files were not searched)" + words
     expected += "".join("src/%d.py:3:# crash_marker gone\n" % n for n in (1, 3))
-    assert (done.returncode, done.stdout, done.stderr) == (1, expected, "")
+    assert (done.returncode, done.stdout, done.stderr) == (0, expected, "")
 
 
 @needs_scripts
@@ -81,7 +81,7 @@ def test_when_every_file_crashes_ast_grep_the_runs_are_bounded_and_no_file_is_le
     skipped, last, lines = skipped[:-5], skipped[-5], [*skipped[-4:], last]
     assert all(re.fullmatch(r"src/\d+\.py:1:def plain\(\):", line) for line in lines), lines
     assert last.startswith("readdef: not found: plain (300 files were not searched); the word is at src/")
-    assert (done.returncode, done.stderr) == (1, "")
+    assert (done.returncode, done.stderr) == (0, "")
     counts = re.findall(r"(?m)^readdef: not searched: (?:(\d+) files, such as )?src/\d+\.py \(", done.stdout)
     assert (len(counts), sum(int(n or 1) for n in counts)) == (len(skipped), 300)
     # 50 runs are split in halves, the 7 halves then left are each run once, and one run is of an empty file.
@@ -99,7 +99,7 @@ def test_a_file_that_crashes_the_second_search_keeps_the_result_of_the_first(tmp
         LOST + "a.cc: %s\nreaddef: not found: plain; the word is at a.cc:1;"
         " may be hidden by a syntax error in a.cc near line 1\n" % CRASHED
     )
-    assert (done.returncode, done.stdout, done.stderr) == (2, said + block("b.cc", other, 1, 3), "")
+    assert (done.returncode, done.stdout, done.stderr) == (0, said + block("b.cc", other, 1, 3), "")
 
 
 # The search for what a name is in, and for the definitions around a line, has a rule for every name.
@@ -122,7 +122,7 @@ def test_a_second_search_that_fails_while_looking_for_the_class_is_reported(tmp_
     crashing(tmp_path / "bin", tmp_path / "log", CRASH_ON_ALL_NAMES, only=r"\d+\.cc?")
     (tmp_path / "a.cc").write_text("struct A {\n  void wanted() LOCKS_EXCLUDED(mu_) {\n    crash_marker();\n  }\n};\n")
     done = readdef("A.wanted", "a.cc", cwd=tmp_path, path=tmp_path / "bin")
-    assert done.returncode == 2
+    assert done.returncode == 0
     assert done.stdout.startswith(LOST + "a.cc: %s\n" % CRASHED)
 
 
@@ -152,4 +152,4 @@ def test_a_script_that_crashes_ast_grep_is_named_by_its_path(tmp_path):
     done = readdef("wanted", "tool", cwd=tmp_path, path=tmp_path / "bin")
     said = "readdef: not searched: tool (%s)\nreaddef: not found: wanted (1 file was not searched)" % CRASHED
     said += "; the word is at tool:2\ntool:2:def wanted():\n"
-    assert (done.returncode, done.stdout, done.stderr) == (2, said, "")
+    assert (done.returncode, done.stdout, done.stderr) == (0, said, "")

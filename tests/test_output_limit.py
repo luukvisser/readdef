@@ -110,7 +110,7 @@ def test_one_definition_over_the_cap_is_cut_and_the_next_calls_give_every_line_o
 def test_a_range_inside_a_function_is_not_widened_to_the_function(tmp_path):
     source = of_lines("long", 100)
     (tmp_path / "a.py").write_text(source)
-    said = "readdef: long runs from 1 to 100\ntip: readdef long a.py\n"
+    said = "readdef: long runs from 1 to 100\n"  # over 60 lines: no tip with the command that prints it whole
     assert answer("a.py:40-100", cwd=tmp_path) == (0, block("a.py", source, 40, 100) + said)
 
 
@@ -151,14 +151,14 @@ def test_a_cap_that_is_no_positive_integer_exits_2(tmp_path, value, monkeypatch)
 def test_messages_are_printed_before_blocks_over_the_cap_and_the_exit_code_stays(tmp_path, monkeypatch):
     (tmp_path / "a.py").write_text(of_lines("one", 30))
     code, out = capped("one,absent", "a.py", cwd=tmp_path, cap=1000, monkeypatch=monkeypatch)
-    assert code == 1 and out.startswith("readdef: not found: absent\n== a.py:1-30\n")
+    assert code == 0 and out.startswith("readdef: not found: absent\n== a.py:1-30\n")
 
 
 def test_many_messages_are_bounded_and_leave_half_to_the_blocks(tmp_path, monkeypatch):
     (tmp_path / "a.py").write_text(of_lines("one", 10))
     names = ",".join("gone%03d" % n for n in range(200))
     code, out = capped("one," + names, "a.py", cwd=tmp_path, cap=2000, monkeypatch=monkeypatch)
-    assert code == 1 and block("a.py", of_lines("one", 10), 1, 10) in out
+    assert code == 0 and block("a.py", of_lines("one", 10), 1, 10) in out
     assert re.search(r"\nreaddef: over 2000 characters; lines of messages left out: \d+\n", out)
     assert out.startswith("readdef: not found: gone000\n")
 
@@ -166,7 +166,7 @@ def test_many_messages_are_bounded_and_leave_half_to_the_blocks(tmp_path, monkey
 def test_e_bounds_its_hit_lines_and_keeps_what_it_could_not_search(tmp_path, monkeypatch):
     (tmp_path / "a.txt").write_text("KEY\n" * 300)
     code, out = capped("-e", "KEY", "a.txt", "no/x", cwd=tmp_path, cap=600, monkeypatch=monkeypatch)
-    assert code == 2 and len(out) <= 600 and out.startswith("readdef: no such file or directory: no/x\n")
+    assert code == 0 and len(out) <= 600 and out.startswith("readdef: no such file or directory: no/x\n")
     assert "readdef: hits left out: 250, in 1 files\n" in out
     named = re.search(r"; hit lines not printed; read next: a\.txt:(\d+)-50; number of hits in: a\.txt \(250\)\n$", out)
     assert named and re.findall(r"(?m)^a\.txt:(\d+):KEY$", out) == [str(n) for n in range(1, int(named[1]))]
@@ -193,6 +193,11 @@ def test_e_names_the_hit_lines_that_the_cap_leaves_out_as_places_to_read(tmp_pat
     assert printed + [int(n) for n in named] == [n for n in range(1, 61) if n % 3]
 
 
+def named_or_counted(out, files):
+    """How many of `files` `out` names, and how many more it says there are, in places or in files to read next."""
+    return sum(file in out for file in files) + sum(int(n) for n in re.findall(r"and (\d+) more (?:files|in)", out))
+
+
 def test_e_counts_the_hits_of_the_files_that_cannot_be_named_as_places(tmp_path, monkeypatch):
     files = ["a_file_with_a_long_name_%02d.txt" % n for n in range(30)]
     for file in files:
@@ -201,7 +206,7 @@ def test_e_counts_the_hits_of_the_files_that_cannot_be_named_as_places(tmp_path,
     said = out.split("\n")[-2]
     assert code == 0 and said.startswith("readdef: over 800 characters; hit lines not printed; read next: a_file")
     assert "; number of hits in: a_file" in said and "lines of messages left out" not in out
-    assert all(file in out for file in files)
+    assert named_or_counted(out, files) == len(files) and len(out) <= 800, out
 
 
 GROUP = "package a\nconst (\n\tFirst = iota\n\t// %s\n\tSecond\n)\n" % ("x" * 2000)
@@ -340,8 +345,8 @@ def test_a_folder_called_minus_is_a_folder_and_not_the_input(tmp_path, how):
     # With -e the pattern is a bare defined name and nothing but its definition is found: the name form is tipped,
     # naming the block's file (./- so the leading dash is not read as an option).
     tip_line = "tip: readdef plain ./-/a.py\n" if how[0] == "-e" else ""
-    assert answer(*how, cwd=tmp_path) == (0, block("-/a.py", DEFINITION.decode(), 1, 2) + tip_line)
-    assert answer("-/a.py:1", cwd=tmp_path) == (0, block("-/a.py", DEFINITION.decode(), 1, 2))
+    assert answer(*how, cwd=tmp_path) == (0, block("./-/a.py", DEFINITION.decode(), 1, 2) + tip_line)
+    assert answer("-/a.py:1", cwd=tmp_path) == (0, block("./-/a.py", DEFINITION.decode(), 1, 2))
 
 
 def test_the_next_call_for_a_name_that_starts_with_a_hash_reads_it_as_a_file(tmp_path, monkeypatch):
@@ -426,8 +431,8 @@ def test_the_note_of_replaced_characters_takes_room_only_for_the_files_that_are_
     for name in names:
         (tmp_path / name).write_bytes(source)
     code, out = answer(*names, cwd=tmp_path)
-    # Full but for less than one more file of about 2,000 characters.
-    assert code == 0 and 22_000 < len(out) <= 24_000, len(out)
+    # Full but for less than one more file of about 2,000 characters; the file that crosses the limit is finished.
+    assert code == 0 and 22_000 < len(out) <= 29_000, len(out)
     printed = re.findall(r"(?m)^== (.*):1-40$", out)
     assert printed == re.findall(r"(?m)^readdef: not UTF-8: (.*), replaced", out)
 
@@ -462,25 +467,24 @@ def test_definitions_listed_without_source_that_the_cap_leaves_out_are_named(tmp
     if cap == 2000:  # some are named as places, some are too long for that and are counted
         assert "; definitions not printed; read next: a_file" in out, out
     assert "number of definitions in: a_file_with_a_long_name_" in out, out
-    for file in files:  # printed, as a place to read next, or counted
-        assert re.search(rf"== {file}:1-20\n| {file}:1-20[ \n;]| {file} \(1\)", out), (file, out)
+    assert named_or_counted(out, files) == len(files) and len(out) <= cap, out  # none is left unsaid
 
 
 # What the given paths have of a name stays named beside the place of its definition outside them.
 @pytest.mark.parametrize(
     ("files", "said", "lines"),
     [
-        ({"sub/a.py": "Wanted = 1\ny = wanted\n"}, "near: Wanted sub/a.py:1; the word is at sub/a.py:2; ", ""),
+        ({"sub/a.py": "Wanted = 1\ny = wanted\n"}, "near: Wanted sub/a.py:1; ", ""),
         ({"sub/x.rb": "wanted\n"}, "in files of a type readdef does not read: sub/x.rb; ", "sub/x.rb:1:wanted\n"),
         ({"sub/a.py": "Wanted = 1\n"}, "near: Wanted sub/a.py:1; ", ""),
     ],
 )
 def test_what_the_paths_have_of_a_name_stays_beside_where_it_is_defined(tmp_path, files, said, lines):
     repository_of(tmp_path, {**files, "other/b.py": WANTED})
-    expected = f"readdef: not found: wanted; {said}defined at other/b.py:1\n{lines}"
+    expected = f"readdef: not found: wanted; {said}defined at other/b.py:1 (outside the given paths)\n{lines}"
     if said.startswith("near:"):  # the misspelled name gets the full command with the suggestion in its place
         expected += "tip: readdef Wanted sub\n"
-    assert answer("wanted", "sub", cwd=tmp_path) == (1, expected)
+    assert answer("wanted", "sub", cwd=tmp_path) == (0 if lines else 1, expected)
 
 
 @pytest.mark.parametrize(
@@ -548,7 +552,10 @@ def test_every_reference_to_a_file_that_starts_with_a_hash_can_be_given_back(tmp
     expected = block("./#q/a.py", "def hh():\n    return other\n", 1, 2)
     assert answer("hh", cwd=tmp_path) == (0, expected)
     assert answer("./#q/a.py:1-2", cwd=tmp_path) == (0, expected)
-    assert answer("other", cwd=tmp_path) == (1, "readdef: not found: other; the word is at ./#q/a.py:2\n")
+    code, out = answer("other", cwd=tmp_path)
+    assert (code, out) == (1, "readdef: not found: other; the word is at './#q/a.py:2'\n")
+    ref = shlex.split(out.partition("the word is at ")[2].strip())  # the quoted reference pastes back
+    assert answer(*ref, cwd=tmp_path)[0] == 0
 
 
 @pytest.mark.parametrize("cap", [1000, 60])
@@ -626,7 +633,7 @@ RUNS = "readdef: outer runs from 1 to 243\n"
 def test_what_a_range_says_is_no_member_of_a_list_that_is_cut(tmp_path, monkeypatch, cap):
     (tmp_path / "n.py").write_text(METHODS)
     out = answer("n.py:2", "n.py:2-2", cwd=tmp_path)[1]
-    assert out.endswith("n.py:241 m119\n" + RUNS + "tip: readdef outer n.py\n")
+    assert out.endswith("n.py:241 m119\n" + RUNS)  # outer is over 60 lines: no tip
     out = capped("n.py:2", "n.py:2-2", cwd=tmp_path, cap=cap, monkeypatch=monkeypatch)[1]
     said = re.search(r"lines of the list of members left out: (\d+), of the class n\.py:2-242", out)
     assert said and int(said[1]) == 120 - len(re.findall(r"(?m)^n\.py:\d+ m\d+$", out)), out
@@ -731,3 +738,59 @@ def test_two_dollars_before_a_quote_of_bash_start_no_ansi_c_string(tmp_path):
     source = "x=$$'a\\'\n\n# about\nplain() {\n  :\n}\n"
     (tmp_path / "a.sh").write_text(source)
     assert answer("plain", cwd=tmp_path) == (0, block("a.sh", source, 3, 6))
+
+
+@pytest.mark.parametrize("asked", [2500, 3000])
+def test_a_line_far_down_a_huge_function_is_printed_with_its_head(tmp_path, asked):
+    source = "def huge():\n" + "".join("    value_%d = %d\n" % (n, n) for n in range(2, 3001))
+    (tmp_path / "a.py").write_text(source)
+    code, out = answer("a.py:%d" % asked, cwd=tmp_path)
+    assert code == 0 and out.startswith("== a.py:1-3000 excerpt, whole: a.py:1-3000\n1:def huge():\n"), out[:200]
+    assert f"\n{asked}:    value_{asked} = {asked}\n" in out and "\n...\n" in out and len(out) < 8000, len(out)
+
+
+def test_a_line_near_the_top_of_a_huge_function_prints_it_from_the_top_as_far_as_fits(tmp_path):
+    source = "def huge():\n" + "".join("    value_%d = %d\n" % (n, n) for n in range(2, 3001))
+    (tmp_path / "a.py").write_text(source)
+    code, out = answer("a.py:100", cwd=tmp_path)
+    assert code == 0 and "excerpt" not in out and "\n500:" in out and "cut after line" in out, out[-200:]
+
+
+@pytest.mark.parametrize("cap", [1500, 4000])
+def test_a_small_limit_still_shows_the_line_asked_for(tmp_path, monkeypatch, cap):
+    source = "def huge():\n" + "".join("    value_%d = %d\n" % (n, n) for n in range(2, 301))
+    (tmp_path / "a.py").write_text(source)
+    code, out = capped("a.py:250", cwd=tmp_path, cap=cap, monkeypatch=monkeypatch)
+    assert code == 0 and "\n250:    value_250 = 250\n" in out and len(out) <= cap, out
+
+
+FOLDERS = 300
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("-e", "KEY"),
+        ("-e", "KEY", "--names"),
+        ("--call-lines", "target"),
+        ("--callers", "target"),
+        ("target",),
+        ("f*",),
+        (),
+        ("--outline",),
+    ],
+    ids=str,
+)
+def test_many_files_in_many_folders_stay_in_the_limit_and_are_counted(tmp_path, args, monkeypatch):
+    for n in range(FOLDERS):
+        folder = tmp_path / "pk" / ("some-package-name-%04d" % n)
+        folder.mkdir(parents=True)
+        (folder / "index.py").write_text(
+            'def f%d():\n    return "KEY"\n\n\ndef target():\n    pass\n\n\ndef use():\n    target()\n' % n
+        )
+    code, out = capped(*args, "pk", cwd=tmp_path, cap=2000, monkeypatch=monkeypatch)
+    assert code == 0 and len(out) <= 2000, out
+    # A count said of a folder is at least the files of it that are not named, and never more than it has.
+    for folder, count in re.findall(r"(pk[\w./-]*) \((\d+)\)", out):
+        holds = len(list((tmp_path / folder).rglob("*.py"))) if (tmp_path / folder).is_dir() else 1
+        assert int(count) <= holds, out

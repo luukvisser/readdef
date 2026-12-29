@@ -79,14 +79,14 @@ def test_a_range_finishes_a_function_up_to_250_lines(tmp_path, length):
     if length == 249:
         expected = block("a.py", source, 1, 250)
     else:
-        expected = block("a.py", source, 1, 2) + "readdef: f runs from 2 to 251\ntip: readdef f a.py\n"
+        expected = block("a.py", source, 1, 2) + "readdef: f runs from 2 to 251\n"  # over 60 lines: no tip
     assert answer("a.py:1-2", cwd=tmp_path) == (0, expected)
 
 
 def test_a_range_of_more_than_250_lines_is_printed_as_asked(tmp_path):
     source = function("f", 0, 300)
     (tmp_path / "a.py").write_text(source)
-    said = "readdef: f runs from 1 to 300\ntip: readdef f a.py\n"
+    said = "readdef: f runs from 1 to 300\n"  # over 60 lines: no tip
     assert answer("a.py:1-260", cwd=tmp_path) == (0, block("a.py", source, 1, 260) + said)
 
 
@@ -180,22 +180,26 @@ def test_without_a_name_a_folder_prints_its_files_and_the_rest_is_printed(tmp_pa
     (tmp_path / "sub").mkdir()
     said = "readdef: sub is a folder with no files to print\n"
     whole = block("a.py", RANGED, 1, 12)
-    assert answer("a.py", "sub", cwd=tmp_path) == (2, said + whole)
-    assert answer("a.py:1-1", "sub", cwd=tmp_path) == (2, said + block("a.py", RANGED, 1, 1))
+    assert answer("a.py", "sub", cwd=tmp_path) == (0, said + whole)
+    assert answer("a.py:1-1", "sub", cwd=tmp_path) == (0, said + block("a.py", RANGED, 1, 1))
     assert answer(".", cwd=tmp_path) == (0, whole)
     # A folder that holds files prints them whole, after the files named before it.
     (tmp_path / "sub" / "b.py").write_text("def one():\n    pass\n")
     b = block("sub/b.py", "def one():\n    pass\n", 1, 2)
     assert answer("a.py", "sub", cwd=tmp_path) == (0, whole + b)
     assert answer(".", cwd=tmp_path) == (0, whole + b)
-    assert answer("sub", cwd=tmp_path) == (0, b)
+    # a bare name that is a folder says so before printing its files whole
+    assert answer("sub", cwd=tmp_path) == (
+        0,
+        "readdef: sub is a folder, not a definition: its files are printed whole\n" + b,
+    )
 
 
 def test_without_a_name_a_missing_path_is_said_and_the_rest_is_printed(tmp_path):
     (tmp_path / "a.py").write_text(RANGED)
     said = "readdef: no such file or directory: gone.py\n"
     assert answer("gone.py", cwd=tmp_path) == (2, said)
-    assert answer("gone.py", "a.py", cwd=tmp_path) == (2, said + block("a.py", RANGED, 1, 12))
+    assert answer("gone.py", "a.py", cwd=tmp_path) == (0, said + block("a.py", RANGED, 1, 12))
 
 
 def test_without_a_name_an_empty_or_binary_file_is_said(tmp_path):
@@ -225,17 +229,17 @@ def test_a_range_of_a_file_whose_name_is_not_utf8(tmp_path):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="needs a file that cannot be read")
-def test_a_range_of_a_file_that_cannot_be_read_exits_2(tmp_path):
+def test_a_range_beside_one_of_a_file_that_cannot_be_read_is_printed_and_exits_0(tmp_path):
     (tmp_path / "a.txt").write_text("a\n")
     (tmp_path / "locked").write_text("b\n")
     (tmp_path / "locked").chmod(0)
     if os.access(tmp_path / "locked", os.R_OK):
         pytest.skip("this user reads every file")
     expected = "readdef: cannot read locked: Permission denied\n" + block("a.txt", "a\n", 1, 1)
-    assert answer("a.txt:1-1", "locked:1-1", cwd=tmp_path) == (2, expected)
+    assert answer("a.txt:1-1", "locked:1-1", cwd=tmp_path) == (0, expected)
 
 
-def test_a_range_whose_second_search_failed_exits_2(tmp_path):
+def test_a_range_whose_second_search_failed_is_printed_and_exits_0(tmp_path):
     source = "int plain(void) {\n  return 0;\n}\n"
     (tmp_path / "a.cc").write_text(source)
     failing = (
@@ -247,7 +251,7 @@ def test_a_range_whose_second_search_failed_exits_2(tmp_path):
     )
     done = patched(failing, "a.cc:1-1", cwd=tmp_path)
     expected = LOST + "a.cc: MemoryError\n" + block("a.cc", source, 1, 3)
-    assert (done.returncode, done.stdout, done.stderr) == (2, expected, "")
+    assert (done.returncode, done.stdout, done.stderr) == (0, expected, "")
 
 
 @pytest.mark.parametrize(
@@ -297,3 +301,47 @@ def test_a_range_to_the_end_of_a_file_that_is_not_parsed(tmp_path):
     (tmp_path / "a.log").write_text("one\ntwo\nthree\n")
     assert answer("a.log:2-", cwd=tmp_path) == (0, block("a.log", "one\ntwo\nthree\n", 2, 3))
     assert answer("a.log:-2", cwd=tmp_path) == (0, block("a.log", "one\ntwo\nthree\n", 2, 3))
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("cmd_show:1-5", "."),
+        (".", "cmd_show:1-5"),
+        ("cmd_show:3", "sub"),
+        ("cmd_show:-5", "."),
+        ("sub/a.py:abc", "."),
+        ("gone.py", "1", "5", "."),
+        ("--outline", "cmd_show:1-5", "."),
+        ("missing.py", "sub"),
+        ("sub", "missing.py"),
+        ("nope/x", "sub"),
+        ("sub/a.py:name", "sub"),
+        ("nope/*.py", "sub"),
+        ("--outline", "missing.py", "sub"),
+        ("--outline", "nope/x", "sub"),
+        ("--outline", "sub/a.py:name", "sub"),
+    ],
+    ids=" ".join,
+)
+def test_a_file_that_is_not_there_does_not_print_the_folder_beside_it(tmp_path, args):
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "a.py").write_text(RANGED)
+    code, out = answer(*args, cwd=tmp_path)
+    said = ("readdef: no such file or directory: ", "readdef: no file matches: ")
+    assert code == 2 and out.startswith(said) and out.count("\n") == 1, out
+
+
+def test_what_is_there_is_printed_beside_what_is_not_and_the_folder_left_out_is_named(tmp_path):
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "a.py").write_text(RANGED)
+    (tmp_path / "b.py").write_text("x = 1\n")
+    said = "readdef: not printed whole beside an argument that is not there: sub\n"
+    said += "readdef: no such file or directory: gone.py\n"
+    assert answer("b.py:1", "gone.py:3", "sub", cwd=tmp_path) == (0, said + block("b.py", "x = 1\n", 1, 1))
+    assert answer("b.py", "gone.py", "sub", cwd=tmp_path) == (
+        0,
+        said.replace("gone.py:3", "gone.py") + block("b.py", "x = 1\n", 1, 1),
+    )
+    code, out = answer("--outline", "b.py", "gone.py", "sub", cwd=tmp_path)
+    assert code == 0 and out.startswith(said.replace("printed whole", "outlined")) and "def one" not in out, out

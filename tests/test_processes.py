@@ -40,7 +40,7 @@ def test_a_c_file_with_nothing_to_read_again_is_reported_as_before(tmp_path, fil
     said = "readdef: not searched: a.cc (invalidUtf8)\nreaddef: not found: plain; the word is at a.cc:1\n"
     said += "a.cc:1:void plain() LOCKS_EXCLUDED(mu_) {} // \ufffd\n"
     said += "readdef: not UTF-8: a.cc, replaced characters in lines 1\n"
-    expected = (2, said) if source else (1, "readdef: not found: plain\n")
+    expected = (0, said) if source else (1, "readdef: not found: plain\n")
     assert (done.returncode, done.stdout, done.stderr) == (*expected, "")
 
 
@@ -59,7 +59,7 @@ def test_a_failing_second_search_keeps_the_first_and_shows_no_temporary_path(tmp
     done = readdef("plain", "a.cc", cwd=tmp_path, path=tmp_path)
     why = "a definition in C or C++ may be missing or cut short: ast-grep exited 1"
     message = "readdef: second search failed, %s\n" % why
-    assert (done.returncode, done.stdout, done.stderr) == (2, message + block("a.cc", source, 1, 1), "")
+    assert (done.returncode, done.stdout, done.stderr) == (0, message + block("a.cc", source, 1, 1), "")
 
 
 def test_without_a_temporary_folder_another_language_is_searched_as_usual(tmp_path):
@@ -73,7 +73,7 @@ def test_without_a_temporary_folder_c_is_searched_once_and_says_what_is_lost(tmp
     (tmp_path / "a.c").write_text(source)
     done = without_a_temporary_folder("plain,A", "a.c", cwd=tmp_path)
     expected = block("a.c", source, 1, 1) + block("a.c", source, 2, 6)
-    assert (done.returncode, done.stdout, done.stderr) == (2, NO_FOLDER + expected, "")
+    assert (done.returncode, done.stdout, done.stderr) == (0, NO_FOLDER + expected, "")
 
 
 def running(pid):
@@ -377,7 +377,7 @@ def test_a_file_that_the_second_search_cannot_read_keeps_the_first(tmp_path, err
     )
     done = patched(failing, "plain,A", "a.cc", cwd=tmp_path)
     expected = LOST + "a.cc: %s\n" % error + block("a.cc", source, 1, 1) + block("a.cc", source, 2, 2)
-    assert (done.returncode, done.stdout, done.stderr) == (2, expected, "")
+    assert (done.returncode, done.stdout, done.stderr) == (0, expected, "")
 
 
 @needs_scripts
@@ -392,7 +392,7 @@ def test_a_second_search_whose_output_cannot_be_read_keeps_the_first(tmp_path):
     (tmp_path / "a.cc").write_text(source)
     done = readdef("plain", "a.cc", cwd=tmp_path, path=tmp_path)
     expected = LOST + "ast-grep's output cannot be read\n" + block("a.cc", source, 1, 1)
-    assert (done.returncode, done.stdout, done.stderr) == (2, expected, "")
+    assert (done.returncode, done.stdout, done.stderr) == (0, expected, "")
 
 
 @needs_scripts
@@ -511,7 +511,7 @@ def test_a_file_that_takes_more_memory_than_the_limit_is_skipped_and_the_others_
     (tmp_path / "good.c").write_text(source)
     done = readdef("plain,nothing", "bad.c", "good.c", cwd=tmp_path)
     said = "readdef: not searched: bad.c (%s)\nreaddef: not found: nothing (1 file was not searched)\n" % CRASHED
-    assert (done.returncode, done.stdout, done.stderr) == (2, said + block("good.c", source, 1, 1), "")
+    assert (done.returncode, done.stdout, done.stderr) == (0, said + block("good.c", source, 1, 1), "")
 
 
 # ast-grep starts 12 threads by itself on a machine with that many cores, each with memory of its own.

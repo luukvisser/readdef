@@ -142,11 +142,19 @@ def test_tools_list(client):
     tools = reply["result"]["tools"]
     assert [tool["name"] for tool in tools] == ["read"]
     tool = tools[0]
-    assert set(tool["inputSchema"]["properties"]) == {"names", "locations", "pattern", "calls", "paths", "outline"}
+    assert set(tool["inputSchema"]["properties"]) == {
+        "names",
+        "locations",
+        "pattern",
+        "calls",
+        "paths",
+        "outline",
+        "style",
+    }
     assert tool["inputSchema"]["additionalProperties"] is False
     assert tool["annotations"]["readOnlyHint"] is True
     # The answer is sent in every session: it must stay small.
-    assert len(json.dumps(reply)) < 2000
+    assert len(json.dumps(reply)) < 2200
 
 
 def test_protocol_errors(client):
@@ -171,6 +179,44 @@ def test_names_default_folder(client):
     text, failed = client.call({"names": ["Greeter"]})
     assert not failed
     assert "class Greeter:" in text
+
+
+def test_a_single_string_is_read_as_a_list_of_one(client):
+    # Each of the five list arguments takes one string as a list of that one string.
+    for argument, value in (
+        ("names", "greet"),
+        ("locations", "sample.py:6"),
+        ("calls", "greet"),
+        ("outline", "sample.py"),
+    ):
+        as_string = client.call({argument: value})
+        assert as_string == client.call({argument: [value]}), argument
+        assert not as_string[1], argument
+    as_string = client.call({"names": ["greet"], "paths": "."})
+    assert as_string == client.call({"names": ["greet"], "paths": ["."]})
+    assert not as_string[1]
+    # The string is not split beyond what a list element gets: a comma means the same either way.
+    assert client.call({"names": "greet,Greeter"}) == client.call({"names": ["greet,Greeter"]})
+
+
+@pytest.mark.parametrize(
+    "value",
+    [True, False, 0, 1, 1.5, {}, {"a": 1}, [], [""], ["a", 1], ["a", None], "", None],
+)
+def test_a_wrong_type_stays_refused(client, value):
+    for argument in ("names", "locations", "calls", "outline", "paths"):
+        text, failed = client.call({argument: value})
+        assert failed, (argument, value)
+        assert text
+
+
+def test_the_string_form_keeps_the_value_checks(client):
+    text, failed = client.call({"names": "a\x00b"})
+    assert failed and "NUL" in text
+    text, failed = client.call({"names": "-x"})
+    assert failed and "starts with '-'" in text
+    text, failed = client.call({"calls": "greet", "locations": ["sample.py:1"]})
+    assert failed and "does not go with" in text
 
 
 def test_heading(client):
@@ -228,29 +274,155 @@ def test_outline(client):
     text, failed = client.call({"outline": ["sample.py", "notes.md"]})
     assert not failed
     assert text == (
-        "sample.py:6-8 def greet(name):\n"
-        "sample.py:11-13 class Greeter:\n"
-        "sample.py:12-13   def greet(self, name):\n"
-        "notes.md:1-3 # Title\n"
-        "notes.md:5-8   ## Setup\n"
-        "notes.md:10-12   ## Usage\n"
+        "== sample.py\n"
+        "3 CONSTANT = 42\n"
+        "6-8 def greet(name):\n"
+        "11-13 class Greeter:\n"
+        "12-13   def greet(self, name):\n"
+        "== notes.md\n"
+        "1-3 # Title\n"
+        "5-8   ## Setup\n"
+        "10-12   ## Usage\n"
     )
 
 
-def test_outline_goes_alone(client):
+def test_outline_goes_without_calls_and_pattern(client):
     for arguments in (
-        {"outline": ["sample.py"], "names": ["greet"]},
-        {"outline": ["sample.py"], "locations": ["sample.py:6"]},
         {"outline": ["sample.py"], "calls": ["greet"]},
         {"outline": ["sample.py"], "pattern": "x"},
         {"outline": ["sample.py"], "paths": ["."]},
-        {"outline": "sample.py"},
         {"outline": [""]},
         {"outline": ["-h"]},
     ):
         text, failed = client.call(arguments)
         assert failed, arguments
         assert text
+
+
+def test_outline_with_one_line_says_what_reads_the_definition_around_it(client):
+    text, failed = client.call({"outline": ["sample.py:6"]})
+    assert failed
+    assert text == (
+        "readdef: --outline takes a file or FILE:A-B; for the definition around a line use readdef sample.py:6"
+        ' (MCP: give it in "locations")\n'
+    )
+
+
+def test_outline_with_a_line_range_lists_the_definitions_in_it(client):
+    text, failed = client.call({"outline": ["sample.py:12-13"]})
+    assert (failed, text) == (False, "== sample.py\n11-13 class Greeter:\n12-13   def greet(self, name):\n")
+
+
+def test_outline_with_names_and_locations_is_one_call(client):
+    text, failed = client.call({"outline": ["sample.py"], "names": ["greet"], "locations": ["notes.md:5-8"]})
+    assert not failed, text
+    bodies, outline = text.split("--- outline ---\n")
+    assert "== sample.py:6-8\n" in bodies and "## Setup" in bodies, text
+    assert (
+        outline
+        == "== sample.py\n3 CONSTANT = 42\n6-8 def greet(name):\n11-13 class Greeter:\n12-13   def greet(self, name):\n"
+    )
+    # The next call does not repeat the outline.
+    text, failed = client.call({"names": ["greet"]})
+    assert not failed and "outline" not in text, text
+
+
+def test_outline_with_names_keeps_the_style(client):
+    text, failed = client.call({"outline": ["sample.py"], "names": ["greet"], "style": "names"})
+    assert not failed and text.endswith(
+        "--- outline ---\n== sample.py\n3 CONSTANT\n6-8 greet\n11-13 Greeter\n12-13   greet\n"
+    ), text
+
+
+def test_outline_with_a_name_that_is_not_found_is_still_an_answer(client):
+    text, failed = client.call({"outline": ["sample.py"], "names": ["no_such_name"]})
+    assert not failed and "readdef: not found" in text and "3 CONSTANT = 42\n" in text, text
+
+
+def test_outline_and_names_that_give_nothing_are_an_error(client):
+    text, failed = client.call({"outline": ["nope.py"], "names": ["no_such_name"]})
+    assert failed and "no such file" in text, text
+
+
+def test_outline_takes_paths_that_only_repeat_its_files(client):
+    text, failed = client.call({"outline": ["sample.py"], "paths": ["sample.py"]})
+    assert (failed, text[:13]) == (False, "== sample.py\n"), text
+    text, failed = client.call({"outline": ["sample.py"], "paths": ["notes.md"]})
+    assert failed and "give names with it" in text, text
+
+
+def test_the_location_the_outline_error_names_prints_the_lines(client):
+    text, failed = client.call({"locations": ["sample.py:6-8"]})
+    assert not failed
+    assert text == (
+        "== sample.py:6-8\n"
+        "6:def greet(name):\n"
+        '7:    """Greet someone."""\n'
+        '8:    return f"hello {name}"\n'
+        'tip: read with {"locations": ["sample.py:6"]}\n'
+    )
+
+
+def test_outline_with_a_folder_outlines_its_files_with_names(client, tree):
+    (tree / "sub" / "deep").mkdir(parents=True)
+    (tree / "sub" / "extra.py").write_text("def extra():\n    return 1\n")
+    (tree / "sub" / "deep" / "more.py").write_text("def more():\n    return 2\n")
+    text, failed = client.call({"outline": ["sub"]})
+    assert not failed
+    assert text == "== sub/deep/more.py\n1-2 more\n== sub/extra.py\n1-2 extra\n"
+    # A glob that matches a folder under it outlines that folder the same way.
+    text, failed = client.call({"outline": ["sub/*/"]})
+    assert not failed
+    assert text == "== sub/deep/more.py\n1-2 more\n"
+
+
+def test_outline_style_forces_names_and_signatures_on_a_file_and_a_folder(client, tree):
+    (tree / "sub").mkdir()
+    (tree / "sub" / "extra.py").write_text("def extra():\n    return 1\n")
+    signatures = (
+        "== sample.py\n3 CONSTANT = 42\n6-8 def greet(name):\n11-13 class Greeter:\n12-13   def greet(self, name):\n"
+    )
+    names = "== sample.py\n3 CONSTANT\n6-8 greet\n11-13 Greeter\n12-13   greet\n"
+    text, failed = client.call({"outline": ["sample.py"], "style": "names"})
+    assert (failed, text) == (False, names)
+    text, failed = client.call({"outline": ["sample.py"], "style": "signatures"})
+    assert (failed, text) == (False, signatures)
+    text, failed = client.call({"outline": ["sub"], "style": "signatures"})
+    assert (failed, text) == (False, "== sub/extra.py\n1-2 def extra():\n")
+    text, failed = client.call({"outline": ["sub"], "style": "names"})
+    assert (failed, text) == (False, "== sub/extra.py\n1-2 extra\n")
+
+
+def test_outline_style_goes_with_outline_and_is_one_of_two(client):
+    for arguments in (
+        {"style": "names"},
+        {"style": "signatures", "names": ["greet"]},
+        {"outline": ["sample.py"], "style": "wide"},
+        {"outline": ["sample.py"], "style": ["names"]},
+        {"outline": ["sample.py"], "style": None},  # null is refused, as a null list is
+    ):
+        text, failed = client.call(arguments)
+        assert failed, arguments
+        assert text
+
+
+def test_outline_with_a_name_says_give_it_in_names_and_the_name_works(client):
+    text, failed = client.call({"outline": ["greet"]})
+    assert failed
+    assert text == (
+        "readdef: --outline takes files, not the name greet; for its definition use readdef greet"
+        ' (MCP: give it in "names")\n'
+    )
+    text, failed = client.call({"names": ["greet"]})
+    assert not failed
+    assert "== sample.py:6-8\n" in text and "6:def greet(name):\n" in text
+    assert "== sample.py:12-13\n" in text and "12:    def greet(self, name):\n" in text
+
+
+def test_an_empty_outline_is_refused_with_one_line(client):
+    text, failed = client.call({"outline": []})
+    assert failed
+    assert "give at least one of names, locations, calls, outline or pattern" in text
 
 
 def test_calls_suggests_the_near_defined_name_for_a_misspelling(client):
@@ -264,6 +436,38 @@ def test_pattern_miss_suggests_the_near_defined_name(client):
     assert not failed
     assert "no hit: gret" in text
     assert "not found: gret; near: greet sample.py:6" in text
+
+
+def test_a_call_that_readdef_refuses_is_an_error(client):
+    for arguments in (
+        {"locations": ["sample.py:9-5"]},
+        {"locations": ["sample.py:0-5"]},
+        {"names": ["greet"], "locations": ["sample.py:9-5"]},
+    ):
+        text, failed = client.call(arguments)
+        assert failed, arguments
+        assert text.startswith("usage: readdef "), text
+
+
+@pytest.mark.skipif(os.name != "posix", reason="a script as a program")
+def test_a_failing_ast_grep_is_an_error(command, tree):
+    program = command.parent / "ast-grep"  # the one beside the command comes first
+    program.write_text(f"#!{sys.executable}\nimport sys\nsys.stderr.write('boom\\n')\nsys.exit(3)\n")
+    program.chmod(0o755)
+    (tree / "app.js").write_text("function greet() {\n  return 1;\n}\n")
+    broken = Client(command, tree)
+    try:
+        text, failed = broken.call({"names": ["greet"], "paths": ["app.js"]})
+    finally:
+        broken.close()
+    assert (text, failed) == ("boom\n", True)
+
+
+def test_one_name_found_and_one_missed_is_a_normal_result(client):
+    text, failed = client.call({"names": ["greet", "no_such_name_xyz"], "paths": ["sample.py"]})
+    assert not failed
+    assert "def greet(name):" in text
+    assert "not found: no_such_name_xyz" in text
 
 
 def test_miss_is_a_normal_result(client):
@@ -280,13 +484,10 @@ def test_bad_input(client):
         {},
         {"paths": ["."]},
         {"names": ["greet"], "pattern": "x"},
-        {"names": "greet"},
         {"names": [""]},
         {"bogus": 1},
         {"calls": ["greet"], "pattern": "x"},
-        {"calls": ["greet"], "names": ["greet"]},
         {"calls": ["greet"], "locations": ["sample.py:1"]},
-        {"calls": "greet"},
         {"calls": [""]},
     ):
         text, failed = client.call(arguments)
@@ -295,14 +496,14 @@ def test_bad_input(client):
 
 
 def test_calls_errors_show_one_valid_example(client):
-    text, failed = client.call({"calls": ["greet"], "names": ["greet"]})
+    text, failed = client.call({"calls": ["greet"], "locations": ["sample.py:1"]})
     assert failed and 'e.g. {"calls": ["async_load"]}' in text
     text, failed = client.call({"calls": ["greet"], "pattern": "x"})
     assert failed and 'e.g. {"calls": ["async_load"]}' in text
-    for value in ("sample.py:1", "no/such.py", "Greeter.greet"):
+    for value in ("sample.py:1", "no/such.py"):
         text, failed = client.call({"calls": [value]})
         assert failed, value
-        assert "bare names" in text and 'e.g. "calls": ["async_load"]' in text
+        assert "calls takes names" in text and 'e.g. "calls": ["async_load"]' in text
 
 
 def test_a_glob_in_paths_and_in_locations(client):
@@ -319,7 +520,10 @@ def test_a_folder_in_locations_prints_its_files(client, tree):
     (tree / "sub" / "other.py").write_text("def other():\n    return 1\n")
     text, failed = client.call({"locations": ["sub"]})
     assert not failed
-    assert text == "== sub/other.py:1-2\n1:def other():\n2:    return 1\n"
+    assert text == (
+        "readdef: sub is a folder, not a definition: its files are printed whole\n"
+        "== sub/other.py:1-2\n1:def other():\n2:    return 1\n"
+    )
     text, failed = client.call({"locations": ["sub:1"]})
     assert failed and "is a folder" in text
 
@@ -332,6 +536,17 @@ def test_bad_call_is_a_tool_error(client):
     text, failed = client.call({"pattern": "([", "paths": ["."]})
     assert failed
     assert "bad pattern" in text
+
+
+def test_a_missing_path_names_the_files_with_its_base_name(client, tree):
+    (tree / "sub").mkdir()
+    (tree / "sub" / "other.py").write_text("def other():\n    return 1\n")
+    text, failed = client.call({"names": ["other"], "paths": ["nope/other.py"]})
+    assert failed
+    assert text == "readdef: no such file or directory: nope/other.py; same name: sub/other.py\n"
+    text, failed = client.call({"outline": ["nope/other.py"]})
+    assert failed
+    assert text == "readdef: no such file or directory: nope/other.py; same name: sub/other.py\n"
 
 
 def test_leading_dash(client, tree):
@@ -530,3 +745,53 @@ def test_a_request_without_a_method_is_answered_with_its_id(client):
     client.proc.stdin.flush()
     reply = json.loads(client.proc.stdout.readline())
     assert (reply["id"], reply["error"]["code"]) == (9, -32600)
+
+
+def test_pattern_with_style_names_prints_one_line_per_hit(client):
+    text, failed = client.call({"pattern": "hello|CONSTANT", "style": "names", "paths": ["."]})
+    assert not failed
+    assert "sample.py:3:CONSTANT = 42\n" in text  # a hit in no definition keeps the bare line
+    assert 'sample.py:8: greet:     return f"hello {name}"\n' in text  # the function around the hit named
+
+
+def test_pattern_with_style_signatures_is_refused(client):
+    text, failed = client.call({"pattern": "hello", "style": "signatures"})
+    assert failed and "signatures" in text
+
+
+def test_calls_with_names_in_one_call(client):
+    text, failed = client.call({"names": ["greet"], "calls": ["greet"], "paths": ["."]})
+    assert not failed
+    assert "== sample.py:6-8\n" in text  # the definition of the name
+    assert "sample.py:13: greet:         return greet(name)\n" in text  # the call
+
+
+def test_calls_takes_a_dotted_name(client):
+    text, failed = client.call({"calls": ["Greeter.greet"], "paths": ["."]})
+    assert not failed
+    assert text == "sample.py:13: greet:         return greet(name)\n"
+
+
+def test_the_tool_description_and_agents_text_name_patterns(client, command, tree):
+    reply = client.request("tools/list")
+    names = reply["result"]["tools"][0]["inputSchema"]["properties"]["names"]["description"]
+    assert "*Backchannel" in names and "test_*" in names
+    done = subprocess.run([str(command), "--agents"], cwd=tree, capture_output=True, text=True, check=False, timeout=60)
+    assert "*Backchannel" in done.stdout and "test_*" in done.stdout
+
+
+def test_a_file_at_a_revision_in_every_argument(client, tree):
+    for command in (["init", "-q"], ["add", "-A"], ["commit", "-q", "-m", "x"]):
+        identity = ["-c", "user.name=test", "-c", "user.email=test@example.com"]
+        subprocess.run(["git", *identity, *command], cwd=tree, check=True, capture_output=True)
+    at = "HEAD:sample.py"
+    for arguments in (
+        {"names": ["greet"], "outline": [at]},
+        {"locations": [f"{at}:7"], "outline": [at]},
+        {"names": ["greet"], "paths": [at]},
+        {"outline": [at]},
+    ):
+        text, failed = client.call(arguments)
+        assert not failed, (arguments, text)
+        assert f"== {at}" in text, (arguments, text)
+        assert "no such file" not in text and "readdef-rev-" not in text, (arguments, text)

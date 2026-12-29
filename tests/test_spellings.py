@@ -36,8 +36,14 @@ def test_one_file_alone_is_still_looked_up_as_a_name_first(tmp_path):
 def test_a_folder_named_first_with_a_name_after_it_is_a_path(tmp_path):
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "p.py").write_text("def parse():\n    pass\n")
-    assert answer("src", "parse", cwd=tmp_path) == (0, block("src/p.py", "def parse():\n    pass\n", 1, 2))
+    said = "readdef: src is a folder, not a definition: searched only in it\n"
+    assert answer("src", "parse", cwd=tmp_path) == (0, said + block("src/p.py", "def parse():\n    pass\n", 1, 2))
     assert answer("parse", "src", cwd=tmp_path) == (0, block("src/p.py", "def parse():\n    pass\n", 1, 2))
+    # With another path given, that one is searched too, and the line says so.
+    (tmp_path / "q.py").write_text("def parse():\n    pass\n")
+    said = "readdef: src is a folder, not a definition: searched in it and the other paths\n"
+    both = block("q.py", "def parse():\n    pass\n", 1, 2) + block("src/p.py", "def parse():\n    pass\n", 1, 2)
+    assert answer("src", "parse", "q.py", cwd=tmp_path) == (0, said + both)
 
 
 def test_a_folder_named_first_is_also_looked_up_as_a_name(tmp_path):
@@ -53,7 +59,8 @@ def test_a_folder_named_first_is_also_looked_up_as_a_name(tmp_path):
     parsed = "def parse():\n    pass\n\n\ndef other():\n    pass\n"
     (tmp_path / "src" / "p.py").write_text(parsed)
     under = block("src/p.py", parsed, 1, 2) + block("src/p.py", parsed, 5, 6)
-    assert answer("src", "parse", "other", cwd=tmp_path) == (0, under)
+    said = "readdef: src is a folder, not a definition: searched only in it\n"
+    assert answer("src", "parse", "other", cwd=tmp_path) == (0, said + under)
 
 
 def test_a_folder_alone_is_still_a_name(tmp_path):
@@ -152,12 +159,24 @@ def test_the_grep_aliases_are_e(tmp_path, alias):
     assert code == 0 and out.endswith("tip: readdef -e pass a.py\n")
 
 
-@pytest.mark.parametrize("alias", ["--list", "--signatures"])
-def test_the_list_aliases_are_outline(tmp_path, alias):
+def test_the_list_alias_is_outline(tmp_path):
     (tmp_path / "a.py").write_text(PAIR)
-    assert answer(alias, "a.py", cwd=tmp_path) == (
+    assert answer("--list", "a.py", cwd=tmp_path) == (
         0,
-        "a.py:1-2 def one():\na.py:5-6 def two():\ntip: readdef --outline a.py\n",
+        "== a.py\n1-2 def one():\n5-6 def two():\ntip: readdef --outline a.py\n",
+    )
+
+
+def test_the_signatures_alias_is_outline_with_signatures_forced(tmp_path):
+    (tmp_path / "a.py").write_text(PAIR)
+    assert answer("--signatures", "a.py", cwd=tmp_path) == (
+        0,
+        "== a.py\n1-2 def one():\n5-6 def two():\ntip: readdef --outline --signatures a.py\n",
+    )
+    # The tip names a command that gives the same answer.
+    assert answer("--outline", "--signatures", "a.py", cwd=tmp_path) == (
+        0,
+        "== a.py\n1-2 def one():\n5-6 def two():\n",
     )
 
 
@@ -204,7 +223,7 @@ def test_the_aliases_quote_file_names_with_spaces(tmp_path):
 @pytest.mark.parametrize(
     "text",
     [
-        *("--grep", "--around", "--containing", "--list", "--signatures", "--calls"),
+        *("--grep", "--around", "--containing", "--list", "--signatures", "--calls", "--names"),
         *("--head", "--tail", "--last", "--from", "--outline", "--callers"),
         *("--near", "--help", "-e"),
     ],

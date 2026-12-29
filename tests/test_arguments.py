@@ -19,7 +19,11 @@ def test_a_first_argument_that_is_also_a_folder_is_a_name(tmp_path):
     (tmp_path / "lib" / "b.py").write_text(source)
     both = block("a.py", source, 1, 2) + block("lib/b.py", source, 1, 2)
     assert answer("lib", cwd=tmp_path) == (0, both)
+    # Given again as a PATH, it limits the search as any PATH does.
     assert answer("lib", "lib", cwd=tmp_path) == (0, block("lib/b.py", source, 1, 2))
+    (tmp_path / "lib" / "b.py").write_text(PAIR)
+    assert answer("lib", "lib", cwd=tmp_path)[1].startswith("readdef: not found: lib")
+    (tmp_path / "lib" / "b.py").write_text(source)
     # Spelled as a path, the folder's files are printed whole, with no name to look up.
     assert answer("./lib", cwd=tmp_path) == (0, block("lib/b.py", source, 1, 2))
 
@@ -28,7 +32,7 @@ def test_a_first_argument_that_is_also_a_folder_is_a_name(tmp_path):
 def test_an_argument_that_looks_like_a_path_and_is_not_there_is_an_error(tmp_path, missing):
     (tmp_path / "a.py").write_text(PAIR)
     said = "readdef: no such file or directory: %s\n" % missing
-    assert answer("one", missing, "a.py", cwd=tmp_path) == (2, said + block("a.py", PAIR, 1, 2))
+    assert answer("one", missing, "a.py", cwd=tmp_path) == (0, said + block("a.py", PAIR, 1, 2))
 
 
 LINES_OF = "def one():\n    pass\n\n\ndef two():\n    pass\n\n\ndef three():\n    pass\n"
@@ -88,7 +92,7 @@ def gone(*paths):
 )
 def test_a_path_that_is_not_there_is_named_and_the_others_are_searched(tmp_path, args, missing):
     (tmp_path / "a.py").write_text(ONE)
-    assert answer(*args, cwd=tmp_path) == (2, gone(*missing) + block("a.py", ONE, 1, 2))
+    assert answer(*args, cwd=tmp_path) == (0, gone(*missing) + block("a.py", ONE, 1, 2))
 
 
 # Where every PATH is wrong, a name is not looked up in the current folder instead, which holds it.
@@ -116,7 +120,7 @@ def test_a_name_that_is_not_found_beside_a_missing_path_exits_2(tmp_path):
 def test_e_searches_the_paths_that_are_there(tmp_path):
     (tmp_path / "a.py").write_text(ONE)
     found = block("a.py", ONE, 1, 2)
-    assert answer("-e", "pass", "no/x", "a.py", cwd=tmp_path) == (2, gone("no/x") + found)
+    assert answer("-e", "pass", "no/x", "a.py", cwd=tmp_path) == (0, gone("no/x") + found)
     # No hit for a plain name: the near defined name a name lookup suggests for it follows.
     assert answer("-e", "none", "a.py", "no/x", cwd=tmp_path) == (
         2,
@@ -152,7 +156,7 @@ def test_a_file_readdef_does_not_parse_named_as_no_name_can_be_is_a_path(tmp_pat
     # With a name it is a place to search, as a later argument is.
     (tmp_path / "a.py").write_text(ONE)
     said = "readdef: not searched: my-log.log (file type not covered)\n" + block("a.py", ONE, 1, 2)
-    assert answer("one", "my-log.log", "a.py", cwd=tmp_path) == (2, said)
+    assert answer("one", "my-log.log", "a.py", cwd=tmp_path) == (0, said)
 
 
 def test_a_file_readdef_parses_is_still_a_name_as_the_first_argument(tmp_path):
@@ -166,7 +170,11 @@ def test_a_folder_and_a_missing_file_keep_their_meaning(tmp_path):
     # A bare folder name that is no definition prints the folder's files; one that holds none is said.
     assert answer("sub", cwd=tmp_path) == (1, "readdef: sub is a folder with no files to print\n")
     (tmp_path / "sub" / "b.py").write_text("def one():\n    pass\n")
-    assert answer("sub", cwd=tmp_path) == (0, block("sub/b.py", "def one():\n    pass\n", 1, 2))
+    assert answer("sub", cwd=tmp_path) == (
+        0,
+        "readdef: sub is a folder, not a definition: its files are printed whole\n"
+        + block("sub/b.py", "def one():\n    pass\n", 1, 2),
+    )
     assert answer("missing.log", cwd=tmp_path) == (1, "readdef: not found: missing.log\n")
 
 

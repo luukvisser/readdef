@@ -246,7 +246,7 @@ def test_e_prints_the_section_around_each_hit_in_markdown(tmp_path):
     (tmp_path / "a.md").write_text(SECTIONS)
     (tmp_path / "a.py").write_text("x = 'KEY'\n")  # a hit in code, in no function: its top-level statement
     spans = [(1, 1), (3, 5), (7, 10), (13, 13)]
-    expected = "".join(block("a.md", SECTIONS, *span) for span in spans) + block("a.py", "x = 'KEY'\n", 1, 1)
+    expected = block("a.py", "x = 'KEY'\n", 1, 1) + "".join(block("a.md", SECTIONS, *span) for span in spans)
     assert answer("-e", "KEY", cwd=tmp_path) == (0, expected)
 
 
@@ -254,7 +254,7 @@ def test_e_prints_markdown_hits_as_lines_when_a_hit_is_in_a_function(tmp_path):
     (tmp_path / "a.md").write_text("# One\nKEY\n")
     source = "def f():\n    KEY\n"
     (tmp_path / "a.py").write_text(source)
-    assert answer("-e", "KEY", cwd=tmp_path) == (0, "a.md:2:KEY\n" + block("a.py", source, 1, 2))
+    assert answer("-e", "KEY", cwd=tmp_path) == (0, block("a.py", source, 1, 2) + "a.md:2:KEY\n")
 
 
 @pytest.mark.parametrize(

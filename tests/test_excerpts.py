@@ -106,7 +106,7 @@ def test_a_line_of_a_file_that_is_not_parsed_prints_the_lines_around_it(tmp_path
     (tmp_path / "a.lua").write_text(source)
     said = "readdef: not searched: a.lua (file type not covered)\n"
     note = "readdef: a.lua:%d is not parsed: these are the lines around it\n" % line
-    assert answer("a.lua:%d" % line, cwd=tmp_path) == (2, said + block("a.lua", source, first, last) + note)
+    assert answer("a.lua:%d" % line, cwd=tmp_path) == (0, said + block("a.lua", source, first, last) + note)
 
 
 def test_a_line_of_a_binary_file_that_is_not_parsed_prints_no_lines(tmp_path):

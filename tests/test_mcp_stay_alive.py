@@ -208,7 +208,7 @@ def test_the_same_sequence_in_both_backends(command, tree):
     assert not alive[0][1] and "def greet(name):" in alive[0][0]
     assert not alive[2][1] and "not found" in alive[2][0]
     assert alive[5][1] and alive[6][1]  # both bad uses are tool errors
-    assert "tip: readdef sample.py:6" in alive[7][0]  # a call that prints a tip
+    assert 'tip: read with {"locations": ["sample.py:6"]}' in alive[7][0]  # a call that prints a tip
     assert "tip:" not in alive[8][0]  # and the next call does not inherit it
     assert "over 24000 characters" in alive[9][0]
     assert "tip:" not in alive[10][0] and "def greet(name):" in alive[10][0]
@@ -1008,6 +1008,7 @@ def test_an_ended_call_leaves_no_temporary_folder(command, tree, tmp_path, mode,
         assert list(temporary.glob("readdef-*")), "the call has no temporary folder to leave behind"
         if how == "cancel":
             client.send_message({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1}})
+            hold.unlink()  # the next call does not wait; the cancelled ast-grep is already asleep
             client.send(FAST)
             assert client.read_message()["id"] == 2
         elif how == "timeout":

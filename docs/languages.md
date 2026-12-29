@@ -15,6 +15,14 @@
 
 Markdown: a section by its heading. Local variables of functions are never results.
 
+Also found, by name:
+
+- Go: a closure that `:=` or `var` names, `walk := func ...`, the first three names of one statement.
+- Rust: a module (`mod x;`, `mod x { }`), and a block that a macro declares outside every function, such as
+  `rgtest!(name, ...)`.
+- Python, JavaScript, TypeScript, Java, Kotlin, C++: `Class.method` that `Class` does not define is printed from
+  its nearest parent class.
+
 A file without a known suffix is read as its `#!` line says. Suffixes per language: `EXTENSIONS` in
 [`src/readdef_core.py`](../src/readdef_core.py).
 

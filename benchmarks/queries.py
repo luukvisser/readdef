@@ -56,7 +56,9 @@ CALLERS_LINE = "  - To list the calls of a function: `readdef --callers NAME PAT
 # What the server's --agents says about tools that the side forced does not have.
 NOT_THERE = (
     " instead of Read with line ranges",
-    "Use Grep to find where a word occurs, and Read only for whole files or ranges you already know. ",
+    ", not Grep",
+    "Use Grep to find where a word occurs. ",
+    "Use Read for a file you are about to edit, an image or PDF, or a long file you need whole. ",
 )
 ROUNDS = 3
 SIZES = ((150, 300), (600, 900), (1800, 2600))  # lines of the small, the medium and the large module

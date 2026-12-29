@@ -23,12 +23,12 @@ def test_several_names_are_printed_in_file_order_and_a_duplicate_counts_once(tmp
 
 
 @pytest.mark.parametrize(("names", "missing"), [("one,b,c", "bc"), ("b,one", "b"), ("b,c", "bc"), ("one,b,b", "b")])
-def test_a_name_that_is_missing_among_several_is_named_and_exits_1(tmp_path, names, missing):
+def test_a_missing_name_among_several_is_named_and_exits_1_only_when_none_is_found(tmp_path, names, missing):
     (tmp_path / "a.py").write_text(TWO)
     done = readdef(names, "a.py", cwd=tmp_path)
     expected = block("a.py", TWO, 1, 2) if "one" in names else ""
     lines = "".join("readdef: not found: %s\n" % name for name in missing)
-    assert (done.returncode, done.stdout, done.stderr) == (1, lines + expected, "")
+    assert (done.returncode, done.stdout, done.stderr) == (0 if expected else 1, lines + expected, "")
 
 
 def test_each_of_several_names_is_matched_whole(tmp_path):

@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 import pytest
-from helpers import READDEF, answer, block
+from helpers import READDEF, answer, block, of_lines
 
 PAIR = "def one():\n    pass\n\n\ndef two():\n    pass\n"
 
@@ -116,7 +116,7 @@ def test_a_large_code_file_printed_whole_gets_the_outline_command_and_it_runs(tm
     (tmp_path / "a.py").write_text(source)
     code, out = answer("a.py", cwd=tmp_path)
     assert code == 0 and out.endswith("tip: readdef --outline a.py\n")
-    assert run_tip(out, tmp_path) == (0, "a.py:1-301 def f():\n")
+    assert run_tip(out, tmp_path) == (0, "== a.py\n1-301 def f():\n")
 
 
 def test_a_range_equal_to_one_definition_gets_the_name_command_and_it_runs(tmp_path):
@@ -137,8 +137,8 @@ def test_file_a_b_gets_the_canonical_command_and_it_runs(tmp_path):
 def test_an_alias_gets_the_canonical_command_and_it_runs(tmp_path):
     (tmp_path / "a.py").write_text(PAIR)
     code, out = answer("--list", "a.py", cwd=tmp_path)
-    assert (code, out) == (0, "a.py:1-2 def one():\na.py:5-6 def two():\ntip: readdef --outline a.py\n")
-    assert run_tip(out, tmp_path) == (0, "a.py:1-2 def one():\na.py:5-6 def two():\n")
+    assert (code, out) == (0, "== a.py\n1-2 def one():\n5-6 def two():\ntip: readdef --outline a.py\n")
+    assert run_tip(out, tmp_path) == (0, "== a.py\n1-2 def one():\n5-6 def two():\n")
 
 
 def test_readdef_hints_0_turns_the_tips_off(tmp_path):
@@ -186,7 +186,7 @@ def test_the_tip_command_is_shell_quoted(tmp_path):
         timeout=60,
     )
     assert done.returncode == 0, done.stderr
-    assert done.stdout == f"{name}:1-2 def one():\n{name}:5-6 def two():\n"
+    assert done.stdout == f"== {name}\n1-2 def one():\n5-6 def two():\n"
 
 
 def test_a_tip_command_with_a_leading_dash_file_name(tmp_path):
@@ -272,7 +272,7 @@ def test_no_tip_follows_a_bad_use_line(tmp_path):
         (("--list", "missing.py"), "readdef: no such file or directory: missing.py\n"),
         (
             ("--list", "a.py", "missing.py"),
-            "readdef: no such file or directory: missing.py\na.py:1-2 def one():\na.py:5-6 def two():\n",
+            "readdef: no such file or directory: missing.py\n== a.py\n1-2 def one():\n5-6 def two():\n",
         ),
         (("--calls", "one", "missing.py"), "readdef: no such file or directory: missing.py\n"),
         # A FILE A B tip, noted before the missing path was seen.
@@ -283,10 +283,11 @@ def test_no_tip_follows_a_bad_use_line(tmp_path):
     ],
 )
 def test_no_tip_follows_a_failed_call(tmp_path, args, said):
-    """A tip is noted before the call ends, so a call that fails (exit 2) prints none, in every mode: next
-    to a line that says what went wrong, a second command would only confuse."""
+    """A tip is noted before the call ends, so a call with an error prints none, in every mode: next to a line
+    that says what went wrong, a second command would only confuse. The exit status is 0 when something useful
+    was printed beside the error."""
     (tmp_path / "a.py").write_text(PAIR)
-    assert answer(*args, cwd=tmp_path) == (2, said)
+    assert answer(*args, cwd=tmp_path) == (0 if "def " in said else 2, said)
 
 
 def test_no_tip_names_a_file_that_cannot_be_read_whole(tmp_path):
@@ -436,12 +437,12 @@ def test_no_outline_tip_for_a_file_whose_name_is_not_utf8(tmp_path):
 
 @pytest.mark.skipif(sys.platform == "win32" or os.geteuid() == 0, reason="needs a file that cannot be read")
 def test_no_tip_when_the_call_cannot_read_a_named_file(tmp_path):
-    """An unreadable named file fails the call (exit 2), so no tip follows it, in every mode."""
+    """An unreadable named file is an error of the call, so no tip follows it, in every mode."""
     (tmp_path / "a.py").write_text("def plain():\n    pass\n")
     (tmp_path / "locked.py").write_text("def other():\n    pass\n")
     (tmp_path / "locked.py").chmod(0)
     code, out = answer("-e", "plain", "a.py", "locked.py", cwd=tmp_path)
-    assert code == 2
+    assert code == 0
     assert "tip:" not in out
     assert out.startswith("readdef: not searched: locked.py:")
     assert block("a.py", "def plain():\n    pass\n", 1, 2) in out
@@ -461,7 +462,7 @@ def test_no_tip_when_the_call_cannot_read_a_named_file(tmp_path):
 def test_a_quiet_spelling_that_finds_nothing_gets_no_tip(tmp_path, args):
     """The command it means would miss the same way."""
     (tmp_path / "a.py").write_text(PAIR)
-    (tmp_path / "data.py").write_text("x = [\n    1,\n]\nfor y in x:\n    print(y)\n")
+    (tmp_path / "data.py").write_text("for y in [1]:\n    print(y)\n")  # no definition and no module variable
     (tmp_path / "empty.py").write_text("")
     code, out = answer(*args, cwd=tmp_path)
     assert code == 1, out
@@ -497,7 +498,7 @@ def test_the_misspelled_name_tip_keeps_the_whole_command(tmp_path, args, command
     (tmp_path / "a.py").write_text(NAMED)
     (tmp_path / "r.md").write_text("# Setup\n\ntext\n")
     code, out = answer(*args, cwd=tmp_path)
-    assert code == 1, out
+    assert code == (0 if "\n== " in out else 1), out  # 0 when a definition was printed beside the miss
     assert f"tip: {command}\n" in out
     assert run_tip(out, tmp_path)[0] == 0
 
@@ -518,7 +519,7 @@ def test_no_misspelled_name_tip_when_the_corrected_command_would_miss(tmp_path, 
         "class Foo:\n    def other(self):\n        pass\n\nclass Bar:\n    def parse_argz(self):\n        pass\n"
     )
     code, out = answer(*args, cwd=tmp_path)
-    assert code == 1, out
+    assert code == (0 if "\n== " in out else 1), out
     assert "tip:" not in out
 
 
@@ -529,3 +530,20 @@ def test_a_misspelled_method_gets_the_corrected_command_of_its_class(tmp_path):
     assert code == 1
     assert "tip: readdef Foo.parse_args m.py\n" in out
     assert run_tip(out, tmp_path) == (0, block("m.py", source, 2, 3))
+
+
+def test_a_range_cutting_a_definition_of_60_lines_still_gets_its_command(tmp_path):
+    source = of_lines("one", 60)
+    (tmp_path / "a.py").write_text(source)
+    code, out = answer("a.py:2-3", cwd=tmp_path)
+    assert (code, out) == (
+        0,
+        block("a.py", source, 2, 3) + "readdef: one runs from 1 to 60\ntip: readdef one a.py\n",
+    )
+
+
+def test_a_range_cutting_a_definition_of_61_lines_gets_no_command(tmp_path):
+    source = of_lines("one", 61)
+    (tmp_path / "a.py").write_text(source)
+    code, out = answer("a.py:2-3", cwd=tmp_path)
+    assert (code, out) == (0, block("a.py", source, 2, 3) + "readdef: one runs from 1 to 61\n")

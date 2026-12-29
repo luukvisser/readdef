@@ -37,5 +37,22 @@ def test_each_form_in_the_text_for_agents_works(tmp_path):
             form = form.replace(placeholder, value)
         printed.append(answer(*form.split(), cwd=tmp_path))
     whole = block("a.py", source, 1, 6)
-    outlined = "a.py:1-2 def one():\na.py:5-6 def two():\n"
+    outlined = "== a.py\n1-2 def one():\n5-6 def two():\n"
     assert printed == [(0, one + two), (0, one), (0, one), (0, one + two), (0, whole), (0, outlined)]
+
+
+def test_the_vibe_block_names_no_tool_vibe_does_not_have():
+    """The Vibe block in docs/agents.md: the run_typescript call form, and no Claude Code tool name."""
+    text = (ROOT / "docs" / "agents.md").read_text(encoding="utf-8")
+    vibe = text.split("### Mistral Vibe")[1].split("### Google Antigravity")[0]
+    found = re.search(r"```markdown\n(.*?)```", vibe, re.S)
+    assert found is not None
+    shown = found.group(1)
+    assert "await tools.mcp_readdef.read({" in shown
+    assert not re.search(r"\b(?:Grep|Read|mcp__readdef__read)\b", shown)
+
+
+def test_the_cli_agents_text_names_patterns(tmp_path):
+    done = readdef("--agents", cwd=tmp_path, path=tmp_path / "nowhere")
+    assert (done.returncode, done.stderr) == (0, "")
+    assert "*Backchannel" in done.stdout and "test_*" in done.stdout

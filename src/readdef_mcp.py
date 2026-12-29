@@ -39,6 +39,7 @@ import os
 import re
 import select
 import selectors
+import shlex
 import signal
 import subprocess
 import sys
@@ -50,7 +51,7 @@ VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
 TIMEOUT_S = 60.0
 LONGEST_S = 2_000_000.0  # poll() takes its timeout in milliseconds as a C int
 GRACE_S = 0.5  # what a call has to end on SIGTERM before it is killed
-ARGUMENTS = ("names", "locations", "pattern", "calls", "paths", "outline")
+ARGUMENTS = ("names", "locations", "pattern", "calls", "paths", "outline", "style")
 SIGNALS = [signal.SIGTERM, signal.SIGINT] + ([signal.SIGHUP] if hasattr(signal, "SIGHUP") else [])
 
 USAGE = (
@@ -61,23 +62,27 @@ USAGE = (
 # What --agents prints; docs/agents.md shows the same text.
 AGENTS = (
     "When reading code, use the `mcp__readdef__read` tool to print a whole function or class by name instead of Read "
-    "with line ranges; give all names you need in one call. Ask for a name rather than a whole file or folder, which "
-    "print everything in them.\n"
+    "with line ranges; give all names you need in one call. For a definition whose name you know, use "
+    "`names`, not Grep. A name may hold `*` and `?` patterns, as in `*Backchannel` or `test_*`. Ask for a name rather "
+    "than a whole file or folder, which print everything in them.\n"
     "To list where a name is called, give `calls`: one `path:line: name: text` line per call, naming the function "
     "around it, not the code around each.\n"
-    "To see a file's definitions with their signatures before printing one, give `outline`: one `path:range: "
-    "signature` line per definition, without bodies.\n"
-    "Use Grep to find where a word occurs, and Read only for whole files or ranges you already know. Keep each call to "
-    "a few definitions: its output counts against your context."
+    "To see a file's or folder's definitions before printing one, give `outline`: a `== path` line per file, then "
+    "one line per definition with its line range (read it as FILE:A-B), without bodies; signatures for named files, "
+    "names for folders, and `style` forces either. Outline the folders you need, not the root. Give `names` and "
+    "`locations` you already know in the same call.\n"
+    "A file at a git revision is REF:path in `locations`, `paths` or `outline`, as in HEAD:src/a.py.\n"
+    "Use Grep to find where a word occurs. Give lines you already know as FILE:A-B in `locations`, in the same "
+    "call as the names. Use Read for a file you are about to edit, an image or PDF, or a long file you need whole. "
+    "Keep each call to a few definitions: its output counts against your context."
 )
 
 TOOL = {
     "name": "read",
     "description": (
         "Print whole definitions (functions, classes, constants) and Markdown sections, with line numbers: by "
-        "name, by FILE:LINE or FILE:A-B range, or around each regex hit. With calls, one path:line: name: text line "
-        "per call of the names, naming the function around each: use it to list where something is called. Replaces "
-        "Read with line ranges and sed -n. For where a word occurs, a plain search tool (rg) is better."
+        "name, by FILE:LINE or FILE:A-B range, or around each regex hit. Replaces Read with line ranges and sed -n. "
+        "For where a word occurs, a plain search tool (rg) is better."
     ),
     "inputSchema": {
         "type": "object",
@@ -86,8 +91,8 @@ TOOL = {
                 "type": "array",
                 "items": {"type": "string"},
                 "description": (
-                    "Definition names, Class.method, '# Heading' or a changelog release by version like '1.2.3',"
-                    " 'v1.2.3' or 'Unreleased'; looked up in paths."
+                    "Definition names, Class.method, '# Heading' or a release like '1.2.3' or 'Unreleased'. "
+                    "`*` and `?` patterns find a family, as in '*Backchannel' or 'test_*'."
                 ),
             },
             "locations": {
@@ -95,35 +100,48 @@ TOOL = {
                 "items": {"type": "string"},
                 "description": (
                     "FILE:LINE, FILE:A-B,C-D or FILE: the definition around the line, those lines, or the whole file."
-                    " FILE may be a glob (*, ?, [...], **); a folder prints its files whole."
+                    " A range prints on to the end of a function starting in it (up to 250 lines). FILE may be a glob,"
+                    " a folder (files printed whole), or REF:path at a git revision."
                 ),
             },
             "pattern": {
                 "type": "string",
-                "description": "Regex: the function or Markdown section around each hit. Not with names.",
+                "description": (
+                    'Regex: the function or Markdown section around each hit; with style "names", one line'
+                    " per hit. Not with names."
+                ),
             },
             "calls": {
                 "type": "array",
                 "items": {"type": "string"},
                 "description": (
-                    'Bare names to list the calls of, e.g. ["async_load"], one path:line: name: text line per call,'
-                    " with the function around it named. Not with names, locations or pattern."
+                    'Names to list the calls of, e.g. ["async_load"] (Class.method matches the last name), one'
+                    " path:line: name: text line per call, with the function around it named. With names; not with"
+                    " locations or pattern."
                 ),
             },
             "outline": {
                 "type": "array",
                 "items": {"type": "string"},
                 "description": (
-                    'Files to outline, e.g. ["src/a.py"]: one path:range: signature line per definition, no bodies.'
-                    " Not with the other arguments."
+                    'Files, FILE:A-B or folders to outline, e.g. ["src/a.py"]: definitions with line ranges, no'
+                    " bodies; signatures for named files, names for folders. Not with calls or pattern."
+                ),
+            },
+            "style": {
+                "type": "string",
+                "enum": ["names", "signatures"],
+                "description": (
+                    'With outline: "names" or "signatures" forces that style; with pattern, "names" gives one line'
+                    " per hit."
                 ),
             },
             "paths": {
                 "type": "array",
                 "items": {"type": "string"},
                 "description": (
-                    "Files, folders or globs (*, ?, [...], **) to look in; default: the current folder. A glob matches"
-                    " files as a folder search would: hidden files too, gitignored ones not."
+                    "Files, folders or globs (*, ?, [...], **) to look in; default: the current folder. Hidden files"
+                    " too, gitignored ones not."
                 ),
             },
         },
@@ -133,8 +151,13 @@ TOOL = {
 }
 # What no program takes as an argument: a NUL ends it, and a lone surrogate, which JSON can write, has no UTF-8.
 UNSENDABLE = re.compile(r"[\x00\ud800-\udfff]")
-# A bare definition name, as `calls` takes: no path, no line, no container (the command matches the last name only).
+# A definition name as `calls` takes it: no path, no line; a container (Class.method) is taken as its last name,
+# which is what the command matches.
 IDENT = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*")
+SEPARATOR = re.compile(r"::|\.|#")  # between a container's name and a name, as in readdef_core
+# Between the arguments for definitions and those of the outline that follows them: no value holds a NUL.
+OUTLINE = "\0"
+OUTLINE_LINES = re.compile(r":-?\d[-\d,:]*$")  # the lines of a FILE:A-B
 
 
 def timeout_s() -> float:
@@ -153,17 +176,29 @@ def check(args: object) -> list[str]:
     the whole call to pattern search, "--near" is stripped, "-h" prints its usage and exits 0), never as a name.
     A file whose name starts with "-" is named "./name". A pattern is safe: it stands directly after "-e",
     which takes it as its argument. A `calls` value must be a bare name, not a path or a FILE:LINE. An `outline`
-    value is a file, and `outline` goes alone.
+    value is a file, a FILE:A-B or a folder; `style` forces the outline style. `outline` goes with `names` and
+    `locations`, not with `calls` or `pattern`; then OUTLINE and the arguments of --outline follow the others.
+    `paths` says where names are looked up; without names it may only repeat files of `outline`.
+    One non-empty string given for `names`, `locations`, `paths`, `calls` or `outline` is read as a list of
+    that one string, not split; every check below applies to it as to a list element.
     """
     if not isinstance(args, dict):
         raise ValueError("arguments must be an object")
     if unknown := sorted(set(args) - set(ARGUMENTS)):
         raise ValueError(f"unknown argument: {', '.join(unknown)}")
+    if "style" in args:
+        style = args["style"]
+        if style not in ("names", "signatures"):  # null, a list, a number: refused, as a null list is
+            raise ValueError(f'style must be "names" or "signatures", not {style!r}')
+    else:
+        style = None
     lists = {}
     for key in ("names", "locations", "paths", "calls", "outline"):
         value = args.get(key, [])
+        if isinstance(value, str) and value:
+            value = [value]  # one string is a list of that one string
         if not isinstance(value, list) or any(not isinstance(v, str) or not v for v in value):
-            raise ValueError(f"{key} must be an array of non-empty strings")
+            raise ValueError(f"{key} must be a non-empty string or an array of non-empty strings")
         for v in value:
             if v.startswith("-"):
                 raise ValueError(
@@ -180,30 +215,57 @@ def check(args: object) -> list[str]:
         lists["calls"],
         lists["outline"],
     )
+    if style is not None and not outline and pattern is None:
+        raise ValueError(
+            'style goes with outline or pattern; give one too, e.g. {"outline": ["src/a.py"], "style": "names"}'
+        )
+    if pattern is not None and style == "signatures":
+        raise ValueError('style "signatures" goes with outline only; with pattern give "names" or no style')
     if not names and not locations and not calls and not outline and pattern is None:
         raise ValueError("give at least one of names, locations, calls, outline or pattern")
-    if calls and (names or locations or outline or pattern is not None):
+    if calls and (locations or outline or pattern is not None):
+        raise ValueError('calls does not go with locations, outline or pattern; e.g. {"calls": ["async_load"]}')
+    if outline and (calls or pattern is not None):
         raise ValueError(
-            'calls goes alone, not with names, locations, outline or pattern; e.g. {"calls": ["async_load"]}'
+            "outline does not go with calls or pattern; give those in a call of their own,"
+            ' e.g. {"calls": ["async_load"]}'
         )
-    if outline and (names or locations or calls or paths or pattern is not None):
-        raise ValueError(
-            'outline does not go with the other arguments; give outline alone, e.g. {"outline": ["src/a.py"]}'
-        )
+    if outline and paths and not names:
+        outlined = {os.path.normpath(OUTLINE_LINES.sub("", v)) for v in outline}
+        if any(os.path.normpath(path) not in outlined for path in paths):
+            raise ValueError(
+                "paths says where names are looked up, so give names with it, or give the path in outline, e.g."
+                ' {"outline": ["src/a.py"]}'
+            )
+        paths = []  # they only repeat what is outlined, and as a path alone would be printed whole
     for value in calls:
-        if not IDENT.fullmatch(value):
-            raise ValueError(f'calls takes bare names, not {value!r}; e.g. "calls": ["async_load"]')
+        if not all(IDENT.fullmatch(part) for part in SEPARATOR.split(value)):
+            raise ValueError(f'calls takes names, not {value!r}; e.g. "calls": ["async_load"]')
     if names and pattern is not None:
         raise ValueError("names and pattern do not go together")
     if any(UNSENDABLE.search(v) for v in [*names, *locations, *paths, *calls, *outline, pattern or ""]):
         raise ValueError("a name, location, pattern, path or outline file holds a NUL or a lone surrogate")
     if pattern is not None:
-        return ["-e", pattern, *locations, *paths]
+        return ["-e", pattern, *(["--names"] if style == "names" else []), *locations, *paths]
     if calls:
-        return ["--call-lines", *calls, *paths]
+        return [*names, "--call-lines", *calls, *paths]
     if outline:
-        return ["--outline", *outline]
+        files = [*([f"--{style}"] if style else []), *outline]
+        if names or locations:
+            return [*names, *locations, *paths, OUTLINE, *files]
+        return ["--outline", *files]
     return [*names, *locations, *paths]
+
+
+def command_line(argv: list[str]) -> tuple[list[str], dict[str, str]]:
+    """The arguments and environment of the readdef run for check()'s `argv`: what follows OUTLINE is outlined after
+    the definitions in the same run, which readdef takes from READDEF_OUTLINE.
+    """
+    env = {key: value for key, value in os.environ.items() if key != "READDEF_OUTLINE"}
+    if OUTLINE in argv:
+        at = argv.index(OUTLINE)
+        argv, env["READDEF_OUTLINE"] = argv[:at], json.dumps(argv[at + 1 :])
+    return argv, env
 
 
 # The modules a forked worker would otherwise import lazily during a call: every module readdef_core imports
@@ -323,6 +385,9 @@ def _work(core: ModuleType, argv: list[str], parent: int, pipes: tuple[int, int,
         for fd in (null, out_w, err_w):
             if fd > 2:
                 os.close(fd)
+        argv, env = command_line(argv)
+        os.environ.pop("READDEF_OUTLINE", None)
+        os.environ.update(env)
         sys.argv = ["readdef", *argv]
         try:
             core.cli()  # ends in os._exit(code); a signal's SystemExit comes out here
@@ -411,20 +476,100 @@ def _result(ident: object, text: str, failed: bool) -> dict:
     return {"jsonrpc": "2.0", "id": ident, "result": {"content": [{"type": "text", "text": text}], "isError": failed}}
 
 
+LOCATION = re.compile(r".+:-?\d+(?::\d+|-\d*)?(?:,-?\d+(?::\d+|-\d*)?)*:?")
+
+
+def _tip_arguments(command: str) -> str:
+    """The MCP arguments for a tip's readdef command line, as one JSON object, so that a hint in a reply tells the
+    tool's caller what to give the tool, not a command line it cannot run. The command as a `names` list when it
+    cannot be read."""
+    try:
+        argv = shlex.split(command)
+    except ValueError:
+        return json.dumps({"names": [command]})
+    names: list[str] = []
+    locations: list[str] = []
+    paths: list[str] = []
+    calls: list[str] = []
+    outline: list[str] = []
+    pattern: str | None = None
+    style: str | None = None
+    mode = "names"
+    i = 0
+    while i < len(argv):
+        a = argv[i]
+        if a == "-e" and i + 1 < len(argv):
+            pattern, mode = argv[i + 1], "pattern"
+            i += 2
+            continue
+        if a == "--outline":
+            mode = "outline"
+        elif a in ("--names", "--signatures"):
+            style = a[2:]
+        elif a in ("--callers", "--call-lines"):
+            mode = "calls"
+        elif a.startswith("-"):
+            pass  # no MCP argument for it (--near, say); the rest still says what to give
+        elif mode == "outline":
+            outline.append(a)
+        elif mode == "calls":
+            (calls if all(IDENT.fullmatch(p) for p in SEPARATOR.split(a)) else paths).append(a)
+        elif mode == "pattern":
+            (locations if LOCATION.fullmatch(a) or os.path.isfile(a) else paths).append(a)
+        elif LOCATION.fullmatch(a) or os.path.isfile(a):
+            locations.append(a)
+        elif os.path.lexists(a) or "/" in a:
+            paths.append(a)
+        else:
+            names.append(a)
+        i += 1
+    args: dict[str, object] = {}
+    if names:
+        args["names"] = names
+    if locations:
+        args["locations"] = locations
+    if paths:
+        args["paths"] = paths
+    if calls:
+        args["calls"] = calls
+    if outline:
+        args["outline"] = outline
+    if pattern is not None:
+        args["pattern"] = pattern
+    if style is not None:
+        args["style"] = style
+    return json.dumps(args)
+
+
+def _mcp_tips(text: str) -> str:
+    """`text` with each tip line's command as MCP arguments instead of CLI syntax."""
+    return "".join(
+        f"tip: read with {_tip_arguments(line[len('tip: readdef ') :].rstrip())}\n"
+        if line.startswith("tip: readdef ")
+        else line
+        for line in text.splitlines(keepends=True)
+    )
+
+
 def _map(stdout: bytes, stderr: bytes, code: int) -> tuple[str, bool]:
     """readdef's stdout plus its stderr lines, and whether the call is an error — shared by both backends.
 
-    Exit 0 (everything found) and 1 (not found) are normal results; exit 2 (bad use, a path that does not
-    exist, a bad pattern) and a crash are tool errors. A Python crash exits 1 with a traceback on stderr: that
-    is not a "not found".
+    The command's exit code says it, by the command's one rule: it exits 0 when it printed something useful, also
+    when another name or file was not found. So exit 0 and 1 (not found) are normal results, and exit 2 (bad use,
+    or nothing useful) and a crash are tool errors. A Python crash exits 1 with a traceback on stderr: that is
+    not a "not found". A call ended otherwise, by a signal, is an error unless it had printed something useful,
+    which a reply marked as an error may lose: a harness may cut its middle. Tips name MCP arguments, not CLI
+    syntax.
     """
     text = stdout.decode(errors="replace")
     err = stderr.decode(errors="replace").strip()
+    useful = any(
+        line and line != "--- outline ---" and not line.startswith(("readdef: ", "tip: ")) for line in text.splitlines()
+    )
     if err:
         text += ("\n" if text and not text.endswith("\n") else "") + err + "\n"
-    if code in (0, 1) and "Traceback" not in err:
-        return text, False
-    return text or f"readdef exited with code {code}", True
+    failed = "Traceback" in err or code == 2 or (code not in (0, 1) and not useful)
+    return _mcp_tips(text) or (f"readdef exited with code {code}" if failed else ""), failed
 
 
 def _line(reply: dict) -> str:
@@ -689,10 +834,12 @@ class _Loop:
             if death_signal:
                 death_signal()
 
+        argv, env = command_line(call.argv)
         out_r, out_w, err_r, err_w = _pipes()
         try:
             proc = subprocess.Popen(
-                [binary, *call.argv],
+                [binary, *argv],
+                env=env,
                 stdin=subprocess.DEVNULL,
                 stdout=out_w,
                 stderr=err_w,
@@ -844,9 +991,11 @@ class _Loop:
 def _run_sync(argv: list[str], limit: float) -> tuple[str, bool]:
     """One call start to finish, for the Windows loop; the POSIX loop runs calls side by side instead."""
     binary = _command()
+    argv, env = command_line(argv)
     try:
         run = subprocess.run(
             [binary, *argv],
+            env=env,
             stdin=subprocess.DEVNULL,
             capture_output=True,
             timeout=limit,
