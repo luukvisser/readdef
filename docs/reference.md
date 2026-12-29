@@ -913,10 +913,12 @@ for), `outline` (files,
 `locations` it is one call that prints their definitions and then, after a
 `--- outline ---` line, the outline, within one size limit; not with `calls` or
 `pattern`; without `names`, `paths` may only repeat files of `outline`), `style`
-(`"names"` or `"signatures"`, with `outline` or `pattern`: forces that style,
-which is never switched; `"code"`, as `--code`: source without comment lines,
-of every call that prints source) and `paths`. A name, location or path that starts with
-`-` is refused, and so is a value that holds a NUL or a lone surrogate.
+(`"names"` with `outline` or `pattern`, `"signatures"` with `outline` and refused
+with `pattern`: forces that style, which is never switched; both are ignored
+without `outline` or `pattern`; `"code"`, as `--code`: source without comment
+lines, of every call that prints source) and `paths`. A name, location or path
+that starts with `-` is refused, and so is a value that holds a NUL or a lone
+surrogate.
 
 The result is what readdef prints, under the same size limit. Exit codes 0 and 1
 are results; exit 2 (bad use, or a failure with nothing useful printed) is a tool

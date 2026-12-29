@@ -189,9 +189,10 @@ def check(args: object) -> list[str]:
     which takes it as its argument. A `calls` value must be a bare name, not a path or a FILE:LINE; of a result line
     of `calls` the name is taken. `calls` goes with `names` and `locations`, not with `outline` or `pattern`; with
     `locations`, CALLS and the names and paths for --call-lines follow the others. An `outline` value is a file, a
-    FILE:A-B or a folder; `style` forces the outline style. `outline` goes with `names` and `locations`, not with
-    `calls` or `pattern`; then OUTLINE and the arguments of --outline follow the others. `paths` says where names are
-    looked up; without names it may only repeat files of `outline`, or say where `calls` looks.
+    FILE:A-B or a folder; `style` forces the outline style; "names" and "signatures" are ignored without `outline`
+    or `pattern`. `outline` goes with `names` and `locations`, not with `calls` or `pattern`; then OUTLINE and the
+    arguments of --outline follow the others. `paths` says where names are looked up; without names it may only
+    repeat files of `outline`, or say where `calls` looks.
     One non-empty string given for `names`, `locations`, `paths`, `calls` or `outline` is read as a list of
     that one string, not split; every check below applies to it as to a list element.
     """
@@ -231,10 +232,6 @@ def check(args: object) -> list[str]:
     if style == "code" and not (names or locations or calls or pattern is not None):
         raise ValueError(
             'style "code" leaves comments out of source, and outline prints none; give names, locations or pattern'
-        )
-    if style not in (None, "code") and not outline and pattern is None:
-        raise ValueError(
-            'style goes with outline or pattern; give one too, e.g. {"outline": ["src/a.py"], "style": "names"}'
         )
     if pattern is not None and style == "signatures":
         raise ValueError('style "signatures" goes with outline only; with pattern give "names" or no style')

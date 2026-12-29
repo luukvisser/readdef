@@ -393,10 +393,23 @@ def test_outline_style_forces_names_and_signatures_on_a_file_and_a_folder(client
     assert (failed, text) == (False, "== sub/extra.py\n1-2 extra\n")
 
 
-def test_outline_style_goes_with_outline_and_is_one_of_two(client):
+def test_a_style_without_outline_or_pattern_changes_nothing(client):
+    for arguments, line in (
+        ({"names": ["greet"]}, "6:def greet(name):\n"),
+        ({"locations": ["sample.py:6-8"]}, "6:def greet(name):\n"),
+        ({"calls": ["greet"]}, "sample.py:13: greet:         return greet(name)\n"),
+        ({"calls": ["greet"], "locations": ["sample.py:6-8"]}, "6:def greet(name):\n"),
+    ):
+        plain, failed = client.call(arguments)
+        assert not failed and line in plain, plain
+        for style in ("names", "signatures"):
+            assert client.call({**arguments, "style": style}) == (plain, False), (arguments, style)
+
+
+def test_a_style_alone_or_of_an_unknown_value_is_refused(client):
     for arguments in (
         {"style": "names"},
-        {"style": "signatures", "names": ["greet"]},
+        {"style": "names", "paths": ["sub"]},
         {"outline": ["sample.py"], "style": "wide"},
         {"outline": ["sample.py"], "style": ["names"]},
         {"outline": ["sample.py"], "style": None},  # null is refused, as a null list is
@@ -404,6 +417,8 @@ def test_outline_style_goes_with_outline_and_is_one_of_two(client):
         text, failed = client.call(arguments)
         assert failed, arguments
         assert text
+        if arguments.get("style") == "names" and "outline" not in arguments:
+            assert "give at least one of names, locations, calls, outline or pattern" in text, arguments
 
 
 def test_outline_with_a_name_says_give_it_in_names_and_the_name_works(client):

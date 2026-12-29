@@ -34,12 +34,12 @@
   Without a style flag readdef picks: signatures for a named file, names for a folder's files, and names
   throughout when the signatures would not fit the size limit, with one line saying so and how to get
   signatures. `--names` and `--signatures` force a style, in the command and as `style` in the MCP tool, and a
-  forced style is never switched. Each file has one `== path` line, its definitions below it; a `FILE:A-B` lists
-  the definitions that start or end in that range and those around it. Of named files, what does not fit the size
-  limit is left out in whole blocks, with one line naming them and the command that prints them in the style
-  shown. A folder or glob outline that does not fit names its files instead, one line per folder, without
-  definitions, and counts by folder what still does not fit. In the MCP tool `outline` goes with `names` and
-  `locations` in one call.
+  forced style is never switched; the tool ignores either one in a call without `outline` or `pattern`. Each file
+  has one `== path` line, its definitions below it; a `FILE:A-B` lists the definitions that start or end in that
+  range and those around it. Of named files, what does not fit the size limit is left out in whole blocks, with one
+  line naming them and the command that prints them in the style shown. A folder or glob outline that does not fit
+  names its files instead, one line per folder, without definitions, and counts by folder what still does not fit.
+  In the MCP tool `outline` goes with `names` and `locations` in one call.
 - `readdef --call-lines NAME...` (experimental), and `calls` in the MCP tool: one line per call of NAME, not the
   code around each, as `path:line: name: text` with the name of the innermost function or method around the call
   (a call in no function keeps the bare `path:line:text`); a NAME with no call, and a `-e` pattern with no hit,
@@ -185,9 +185,9 @@
   `readdef: --near does not go with --outline`; a `FILE:LINE` gets `readdef: --outline
   takes a file or FILE:A-B; for the definition around a line use readdef FILE:LINE (MCP: give it in
   "locations")`; both style flags get
-  `readdef: choose one of --names and --signatures, not both (MCP: "style")`; `--names` without `--outline` gets
-  `readdef: --names goes with --outline, e.g. readdef --outline --names a.py (MCP: "outline" with "style":
-  "names")`.
+  `readdef: choose one of --names and --signatures, not both (MCP: "style")`; `--names` without `--outline` or `-e` gets
+  `readdef: --names goes with --outline or -e, e.g. readdef --outline --names a.py or readdef -e PATTERN --names
+  (MCP: "style": "names" with "outline" or "pattern")`.
 - A folder outline skips silently the files readdef does not cover and the files without definitions, so they
   neither fail the call nor push the definitions of the other files out; a file whose name starts with `#` or
   `-` no longer crashes an outline or a whole-folder print, and is spelled `./name` so the output pastes back.
