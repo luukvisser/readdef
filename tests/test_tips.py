@@ -162,11 +162,16 @@ def test_at_most_one_tip_and_the_exit_code_is_unchanged(tmp_path):
 
 
 def test_the_tip_command_is_shell_quoted(tmp_path):
-    name = "a b';$HOME;x\n.py"
+    windows = sys.platform == "win32"
+    name = "a b';$HOME;x.py" if windows else "a b';$HOME;x\n.py"  # no newline in a file name there
     (tmp_path / name).write_text(PAIR)
     code, out = answer("--list", name, cwd=tmp_path)
     assert code == 0 and out.count("tip: ") == 1
     line = next(line for line in out.splitlines() if line.startswith("tip: "))
+    expected = f"== {name}\n1-2 def one():\n5-6 def two():\n"
+    if windows:  # bash may be the WSL launcher there, and the shim below is a script: split the words as a shell does
+        assert answer(*shlex.split(line[len("tip: ") :])[1:], cwd=tmp_path) == (0, expected)
+        return
     bash = shutil.which("bash")
     if bash is None:
         pytest.skip("needs bash to run the suggested command")
@@ -186,7 +191,7 @@ def test_the_tip_command_is_shell_quoted(tmp_path):
         timeout=60,
     )
     assert done.returncode == 0, done.stderr
-    assert done.stdout == f"== {name}\n1-2 def one():\n5-6 def two():\n"
+    assert done.stdout == expected
 
 
 def test_a_tip_command_with_a_leading_dash_file_name(tmp_path):

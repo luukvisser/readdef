@@ -28,6 +28,11 @@ from helpers import (
     without_a_temporary_folder,
 )
 
+needs_a_null_device = pytest.mark.skipif(
+    sys.platform == "win32",
+    reason="Windows has no empty configuration that ast-grep can read without a temporary folder",
+)
+
 
 @pytest.mark.parametrize(
     ("file", "source"),
@@ -62,12 +67,14 @@ def test_a_failing_second_search_keeps_the_first_and_shows_no_temporary_path(tmp
     assert (done.returncode, done.stdout, done.stderr) == (0, message + block("a.cc", source, 1, 1), "")
 
 
+@needs_a_null_device
 def test_without_a_temporary_folder_another_language_is_searched_as_usual(tmp_path):
     (tmp_path / "a.py").write_bytes(DEFINITION)
     done = without_a_temporary_folder("plain", ".", cwd=tmp_path)
     assert (done.returncode, done.stdout, done.stderr) == (0, block("a.py", DEFINITION.decode(), 1, 2), "")
 
 
+@needs_a_null_device
 def test_without_a_temporary_folder_c_is_searched_once_and_says_what_is_lost(tmp_path):
     source = "int plain(void) { return 0; }\n" + DEFINES
     (tmp_path / "a.c").write_text(source)
@@ -335,6 +342,7 @@ def test_a_c_file_is_read_again_whatever_the_root_of_its_tree_is(tmp_path, tail)
     assert (done.returncode, done.stdout) == (0, block("a.c", COMMENTED, 1, 4))
 
 
+@needs_a_null_device
 @pytest.mark.parametrize(
     "config", ["ruleDirs: [nope\n", "languageGlobs: {python: ['*.txt']}\n"], ids=["broken", "globs"]
 )

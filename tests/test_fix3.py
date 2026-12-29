@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from helpers import READDEF, answer, capped, readdef
+from helpers import READDEF, answer, capped, needs_scripts, readdef
 
 import readdef_mcp
 
@@ -96,8 +96,9 @@ impl Foo for Worker<'_> {
         ("B.const_generic", "const_generic"),  # a const generic
     ],
 )
-def test_a2_a_rust_impl_with_a_lifetime_finds_its_methods(tmp_path, asked, name):
-    (tmp_path / "w.rs").write_text(RUST)
+@pytest.mark.parametrize("end", ["\n", "\r\n"], ids=["lf", "crlf"])
+def test_a2_a_rust_impl_with_a_lifetime_finds_its_methods(tmp_path, asked, name, end):
+    (tmp_path / "w.rs").write_bytes(RUST.replace("\n", end).encode())
     code, out = answer(asked, cwd=tmp_path)
     assert code == 0
     assert f"fn {name}" in out
@@ -126,6 +127,7 @@ def test_m1_an_outline_that_fits_no_block_names_every_file(tmp_path, monkeypatch
     assert "read next:" in out
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows permission bits cannot make a folder unreadable")
 def test_m3_a_folder_outline_reports_an_unreadable_subfolder(tmp_path):
     (tmp_path / "a.py").write_text(PY)
     (tmp_path / "locked").mkdir()
@@ -184,7 +186,8 @@ def test_m6_a_recursive_glob_over_a_symlink_loop_terminates(tmp_path):
 
 def test_s2_a_path_with_control_characters_cannot_inject_lines(tmp_path):
     weird = "ev\nil\x1b[31mred"
-    (tmp_path / weird).mkdir()
+    if sys.platform != "win32":  # its file names cannot hold control characters; the argument still can
+        (tmp_path / weird).mkdir()
     done = readdef("plain", weird + "/nope.py", cwd=tmp_path)
     assert done.returncode == 2
     assert done.stdout.count("\n") == 1  # one line only: the name is escaped, not printed raw
@@ -224,6 +227,7 @@ def test_s5_a_missing_file_of_a_range_in_a_pattern_search_gets_the_suggestion(tm
     )
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows cannot delete the working folder")
 def test_s6_a_deleted_working_folder_names_the_path(tmp_path):
     # Run readdef with a cwd that is deleted before the call: the missing path is still named, not a crash line.
     gone = tmp_path / "gone"
@@ -238,6 +242,7 @@ def test_s6_a_deleted_working_folder_names_the_path(tmp_path):
     assert "Traceback" not in done.stderr
 
 
+@needs_scripts  # and Windows has no password entry to name the home
 def test_s7_an_empty_home_still_guards_the_password_home(tmp_path, monkeypatch):
     # HOME="" must not switch the home guard off: with cwd in the password home, no walk happens. The `rg` on PATH
     # refuses and logs any listing from the home, so a broken guard cannot walk it in this test.

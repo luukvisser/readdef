@@ -702,3 +702,22 @@ def test_a_path_before_the_flag_limits_the_calls_and_is_not_printed(tmp_path, pa
     code, out = answer("user", path, "--call-lines", "helper", cwd=tmp_path)
     assert code == 0
     assert "5:def user():" in out and "src/a.py:6: user:     helper()\n" in out and "def more" not in out, out
+
+
+def test_call_lines_cuts_a_long_line_around_the_first_call_on_it(tmp_path):
+    one = 'x = "%s"; target(1); target("%s")' % ("é" * 300, "b" * 300)
+    split = 'y = ["%s", thing' % ("c" * 300)  # the name of this call is on the next line
+    (tmp_path / "a.py").write_text(f"{one}\n{split}\n    .target()]\n", encoding="utf-8")
+    first, second = one.index("target") - 100, split.index("thing") - 100
+    expected = f"a.py:1:[cut] {one[first : first + 200]} [cut]\na.py:2:[cut] {split[second:]}\n"
+    assert answer("--call-lines", "target", "a.py", cwd=tmp_path) == (0, expected)
+
+
+def test_a_reference_far_along_a_long_line_is_shown_for_each_name_without_a_call(tmp_path):
+    imported = "from elsewhere import %starget, other" % ("a, " * 100)  # still seen as an import
+    passed = 'register(other, "%s", target)' % ("b" * 300)
+    (tmp_path / "a.py").write_text(f"{imported}\n{passed}\n")
+    out = answer("--call-lines", "target,other", "a.py", cwd=tmp_path)[1]
+    said = "referenced without a call, first at a.py:2: "
+    assert f"target; {said}[cut] {passed[passed.index('target') - 100 :]}\n" in out
+    assert f"other; {said}{passed[:200]} [cut]\n" in out

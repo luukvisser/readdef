@@ -32,6 +32,9 @@ FLAGS = ("--context", "claude-code", "--agent-interface", "tools")
 
 def create(project, language):
     """Write the project's configuration, with the one language server."""
+    # Where the Dockerfile has Serena keep it; there after an earlier container with the same /tmp (resources.py).
+    if pathlib.Path(f"/tmp/serena-projects/{pathlib.Path(project).name}/.serena/project.yml").is_file():
+        return
     command = ["serena", "project", "create", str(project), "--language", SERVERS[language]]
     done = subprocess.run(command, capture_output=True, text=True, check=False)
     if done.returncode:
@@ -72,7 +75,9 @@ class Server:
         self.stdin, self.stdout = self.process.stdin, self.process.stdout
         self.last = 0
         client = {"name": "bench", "version": "1"}
-        self.request("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": client})
+        hello = {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": client}
+        self.name = "serena"
+        self.hello = self.request("initialize", hello)
         self.send({"method": "notifications/initialized"})
 
     def send(self, message):
@@ -116,7 +121,9 @@ class Serena:
         self.root = pathlib.Path.cwd()
         if language == "java":
             self.root = pathlib.Path("/tmp/java") / self.root.name
-            shutil.copytree(".", self.root, symlinks=True, ignore=shutil.ignore_patterns(".git", "pom.xml"))
+            shutil.copytree(
+                ".", self.root, symlinks=True, ignore=shutil.ignore_patterns(".git", "pom.xml"), dirs_exist_ok=True
+            )
 
     def split(self, path):
         """A file or folder as the other tools get it, as (project, path inside the project)."""

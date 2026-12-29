@@ -4,13 +4,21 @@ Run by run.py inside the tools container, from the folder that holds the sampled
 and looks each one up with every tool, by name and file. A tool that misses costs its own output plus `rg -A 20`
 and reading on until the end of the function is in sight. Each function is scored twice: for the function alone, and
 with the comments, decorators and annotations that touch it. Serena is a server, asked for the same name and file
-(tools/serena_mcp.py). Other ways an agent reads code are simulated on the same functions: `sed -n` blocks and the
-whole file.
+(tools/serena_mcp.py); how octocode, pitlane and cona are asked is in tools/adapters.py. A tool that does not support
+a language has no figures for it. Other ways an agent reads code are simulated on the same functions: `sed -n` blocks
+and the whole file.
+
+Each name is also looked up in the whole project, by every tool but Serena, whose first lookups there take minutes. A
+miss then costs its output plus `rg -A 20` over the project and reading on in the file. A second figure, "followed",
+first asks the tool again with what its output names (follow.py), and searches only when that misses too.
+
+With --project-only, only the lookups in the whole project are run.
 """
 
 import bisect
 import collections
 import json
+import os
 import pathlib
 import random
 import re
@@ -18,10 +26,13 @@ import subprocess
 import sys
 
 import braces
-from tools import serena_mcp
+import follow
+import speed
+from tools import adapters, serena_mcp
 
 READDEF = ["python3", "-I", "/readdef/readdef"]
-TOOLS = ("readdef", "ast-outline", "probe", "tilth", "serena")
+TOOLS = ("readdef", "ast-outline", "probe", "tilth", "serena", *adapters.TOOLS)
+PROJECT_TOOLS = ("readdef", "ast-outline", "probe", "tilth", *adapters.TOOLS)  # looked up in a whole project too
 BLOCKS = (45, 160)  # lines per `sed -n` block: the median and about the 90 % point of those counted
 # Not run but simulated, by an agent that knows where the function ends.
 SIMULATED = ("rg", *(f"sed{block}" for block in BLOCKS), "file")
@@ -75,17 +86,21 @@ def as_printed(lines, numbers):
     return sum(len(lines[n - 1]) + 1 for n in numbers)
 
 
-def read_on(file, pattern, lines, spans, block=None):
+def read_on(file, pattern, lines, spans, *, block=None, folder=None):
     """Bytes and calls of a search and reading on until the end of every definition is in sight.
 
     The search is `rg -A 20`, and each further read twice as long as the one before; with `block`, it is `rg` and
-    `sed -n` blocks of that many lines.
+    `sed -n` blocks of that many lines. With `folder`, the search is over that whole folder, which holds `file`.
     """
-    command = ["rg", "--no-config", "-n", *([] if block else ["-A", "20"]), "-e", pattern, "--", file]
+    where = ["--null", "--", folder] if folder else ["--", file]
+    command = ["rg", "--no-config", "-n", *([] if block else ["-A", "20"]), "-e", pattern, *where]
     out = subprocess.run(command, capture_output=True, check=False).stdout
     size, calls = len(out), 1
     # The first `sed -n` block starts at the line the search found, so that line counts as not read yet.
     seen = set() if block else {int(m[1]) for m in re.finditer(rb"^(\d+)[:-]", out, re.M)}
+    if folder:  # "path\0line:text"
+        found = re.finditer(rb"^([^\0\n]*)\0(\d+)[:-]", out, re.M)
+        seen = {int(m[2]) for m in found if os.path.normpath(os.fsdecode(m[1])) == file}
     for _, _, new in reads(lines, spans, seen, block):
         size, calls = size + (as_printed(lines, new) if block else as_read(lines, new)), calls + 1
     return size, calls
@@ -104,12 +119,25 @@ def reads(lines, spans, seen, block=None):
             seen |= new
 
 
-def whole(out, lines, spans):
-    """Whether the output holds every line of every definition, each in order."""
+def whole(out, lines, spans, blank=True, cut=False):
+    """Whether the output holds every line of every definition, each in order.
+
+    Without `blank`, blank lines are not counted. With `cut`, a definition may start within its first line, after
+    "export default ", say.
+    """
     raw = out.split(b"\n")
     gots = [[line.strip() for line in raw], [re.sub(rb"^\s*\d+\s*[:\t|]", b"", line).strip() for line in raw]]
     want = [[line.strip() for line in lines[a - 1 : b]] for a, b in spans]
-    return any(all(any(got[i : i + len(w)] == w for i in range(len(got))) for w in want) for got in gots)
+    if not blank:
+        gots, want = ([[line for line in part if line] for part in parts] for parts in (gots, want))
+
+    def at(got, i, w):
+        if not cut:
+            return got[i : i + len(w)] == w
+        first = got[i] and (got[i] == w[0] or w[0].endswith(b" " + got[i]))
+        return bool(first) and got[i + 1 : i + len(w)] == w[1:]
+
+    return any(all(any(at(got, i, w) for i in range(len(got))) for w in want) for got in gots)
 
 
 def all_code(out, lines, spans, comment):
@@ -126,6 +154,18 @@ def unterminated(lines, spans):
     """The lines without a "," or ";" behind a definition: Serena's text stops where the definition does."""
     ends = {b for _, b in spans}
     return [line.rstrip().rstrip(b",;") if n in ends else line for n, line in enumerate(lines, 1)]
+
+
+def complete(tool, printed, lines, spans, comment=None):
+    """Whether what `tool` printed holds every definition whole; with `comment`, tilth may leave out comment lines.
+
+    Serena's and pitlane's texts end where the definition does, and pitlane's starts there too. Octocode leaves out
+    blank lines.
+    """
+    texts = [lines, unterminated(lines, spans)] if tool in ("serena", "pitlane") else [lines]
+    if any(whole(printed, text, spans, blank=tool != "octocode", cut=tool == "pitlane") for text in texts):
+        return True
+    return bool(comment) and tool.startswith("tilth") and all_code(printed, lines, spans, comment)
 
 
 def above(language, lines, first_line):
@@ -228,12 +268,130 @@ def by_length(rows):
     for row in rows:
         bucket = found[LENGTHS[bisect.bisect_left(BOUNDS, sum(b - a + 1 for a, b in row["spans"]))]]
         bucket["functions"] += 1
-        for tool in ("readdef", "rg"):
+        for tool in ("readdef", "rg") if "readdef" in row else ("rg",):
             bucket[tool] += row[tool]["bytes"]
     return found
 
 
-def measured(language, file, name, spans, serena):
+def tilth_best(folder, name, check):
+    """tilth in a whole folder with the --expand that serves it best, which no agent knows: the smallest that prints
+    the function, 1 when none up to 10 does."""
+
+    def run(expand):
+        return subprocess.run(tool_command("tilth", folder, name, expand), capture_output=True, check=False)
+
+    most = run(10)  # without --full, tilth lists at most 10 matches of a name
+    if not check(most.stdout):
+        return run(1)
+    return next((done for done in map(run, range(1, 10)) if check(done.stdout)), most)
+
+
+def asked_again(tool, place, count, *, name, file, text, rivals):
+    """The follow-up call for `place`, the file or folder that `text` named: (bytes, printed, text, calls)."""
+    if tool == "octocode" and count is None:  # the next page of the listing
+        answer = adapters.Answer()
+        answer.run(["octocode-mcp", "structureSearch", place])
+        return answer.returned, b"", answer.output, 1
+    if tool in rivals:
+        if tool == "octocode":
+            answer = adapters.Answer()
+            ranges = follow.octocode_rows(text, name, file, (speed.searched(rivals[tool].language, file),))
+            query = {"queries": [{"path": file, "ranges": ranges}]}
+            answer.parts.append(answer.run(["octocode-mcp", "localFetch", json.dumps(query)]).stdout)
+        else:
+            definitions = adapters.PITLANE_LIMITS[1] if tool == "pitlane" else 1
+            answer = rivals[tool].find([(place, [name])], definitions)
+        return answer.returned, answer.printed, answer.output, len(answer.calls)
+    if tool == "probe":
+        command = ["probe", "extract", "--allow-tests", "-o", "plain", f"{place}#{name}"]
+    else:
+        command = tool_command(tool, place, name, min(count, 10))
+    done = subprocess.run(command, capture_output=True, check=False)
+    seen = done.stdout + (done.stderr if done.returncode else b"")
+    return len(seen), done.stdout, seen.decode(errors="replace"), 1
+
+
+def followed(tool, text, *, name, file, base, check, rivals):
+    """The calls after a miss that the outputs name: (bytes, calls, whether one of them was whole, how many)."""
+    size, calls, done = 0, 0, set()
+    for _ in range(follow.STEPS + follow.PAGES):
+        found = follow.target(tool, text, name, file, base)
+        if not found or found[0] in done:
+            break
+        done.add(found[0])
+        more, printed, text, made = asked_again(tool, *found, name=name, file=file, text=text, rivals=rivals)
+        size, calls = size + more, calls + made
+        if check(printed):
+            return size, calls, True, len(done)
+    return size, calls, False, len(done)
+
+
+def in_project(language, file, name, spans, *, lines, named, comment, rivals):
+    """One function looked up by name in its whole project: per tool bytes, calls and whether it was whole."""
+    folder = speed.searched(language, file)
+    pattern = PATTERNS[language].format(re.escape(name))
+    search_size, search_calls = read_on(file, pattern, lines, named, folder=folder)
+    row = {"rg": {"bytes": search_size, "calls": search_calls, "whole": True}}
+    for tool in PROJECT_TOOLS:
+        if not adapters.selected(tool) or (tool in adapters.TOOLS and tool not in rivals):
+            continue
+        calls = 1
+        if tool in rivals:
+            answer = rivals[tool].find([(folder, [name])])
+            size, printed, calls = answer.returned, answer.printed, len(answer.calls)
+            text = answer.output
+        else:
+            if tool == "tilth":
+                done = tilth_best(folder, name, lambda out: complete("tilth", out, lines, spans, comment))
+            elif tool == "probe":
+                command = ["sh", "-c", speed.PROBE_FOLDER, "sh", name, folder]
+                done = subprocess.run(command, capture_output=True, check=False)
+            else:
+                done = subprocess.run(tool_command(tool, folder, name, 0), capture_output=True, check=False)
+            printed = done.stdout
+            seen = done.stdout + (done.stderr if done.returncode else b"")
+            size, text = len(seen), seen.decode(errors="replace")
+
+        def check(printed, tool=tool):
+            return complete(tool, printed, lines, spans, comment)
+
+        ok = check(printed)
+        second = {"bytes": size, "calls": calls, "whole": ok, "asked": 0}
+        if not ok:
+            more, made, found, asked = followed(
+                tool, text, name=name, file=file, base=(folder,), check=check, rivals=rivals
+            )
+            second = {"bytes": size + more, "calls": calls + made, "whole": found, "asked": asked}
+            if not found:
+                second["bytes"] += search_size
+                second["calls"] += search_calls
+            size, calls = size + search_size, calls + search_calls
+        row[tool] = {"bytes": size, "calls": calls, "whole": ok, "followed": second}
+    return row
+
+
+def project_totals(rows):
+    """Per tool the sums of the whole-project lookups, without and with the follow-up the output names."""
+    totals = {}
+    for tool in rows[0]["project"]:
+        cells = [row["project"][tool] for row in rows]
+        totals[tool] = {
+            "bytes": sum(cell["bytes"] for cell in cells),
+            "whole": sum(cell["whole"] for cell in cells),
+            "calls": round(sum(cell["calls"] for cell in cells) / len(rows), 3),
+        }
+        if "followed" in cells[0]:
+            second = [cell["followed"] for cell in cells]
+            totals[tool]["followed"] = {
+                "bytes": sum(cell["bytes"] for cell in second),
+                "whole": sum(cell["whole"] for cell in second),
+                "calls": round(sum(cell["calls"] for cell in second) / len(rows), 3),
+                "asked_again": sum(bool(cell["asked"]) for cell in second),
+            }
+    return totals
+
+
+def measured(language, file, name, spans, *, serena, rivals, project_only=False):
     """One function's row: per tool bytes, calls and whether it was whole, alone and with the text above it."""
     lines = pathlib.Path(file).read_bytes().split(b"\n")
     if lines[-1] == b"":
@@ -245,12 +403,15 @@ def measured(language, file, name, spans, serena):
         if hit is None:
             return None
         named.append((hit, b))
+    comment = re.compile(rb"\s*(#.*)?$" if language in ("bash", "python") else rb"\s*(//.*|/\*.*|\*.*|\*/.*)?$")
+    if project_only:
+        found = in_project(language, file, name, spans, lines=lines, named=named, comment=comment, rivals=rivals)
+        return {"item": [file, name], "spans": spans, "project": found}
     search_size, search_calls = read_on(file, pattern, lines, named)
     leads = [above(language, lines, a) for a, _ in spans]
     wide = [(lead, b) for lead, (_, b) in zip(leads, spans, strict=True)]
     has_above = any(lead < a for lead, (a, _) in zip(leads, spans, strict=True))
     unread = sum(as_read(lines, range(lead, hit)) for lead, (hit, _) in zip(leads, named, strict=True))
-    comment = re.compile(rb"\s*(#.*)?$" if language in ("bash", "python") else rb"\s*(//.*|/\*.*|\*.*|\*/.*)?$")
     row = {
         "item": [file, name],
         "spans": spans,
@@ -259,28 +420,29 @@ def measured(language, file, name, spans, serena):
     }
     missed = sum(as_printed(lines, range(lead, hit)) for lead, (hit, _) in zip(leads, named, strict=True))
     for block in BLOCKS:
-        row[f"sed{block}"] = simulated(*read_on(file, pattern, lines, named, block), missed)
+        row[f"sed{block}"] = simulated(*read_on(file, pattern, lines, named, block=block), missed)
     row["file"] = simulated(pathlib.Path(file).stat().st_size, 1, 0)  # as `cat` prints it
     for tool in TOOLS:
-        texts = [lines]  # the forms of the file's lines that count as printed
+        if not adapters.selected(tool) or (tool in adapters.TOOLS and tool not in rivals):
+            continue  # not supported for this language: no figure, not a miss
+        calls = 1
         if tool == "serena":
             # No server for a language it does not support: an empty answer, a miss.
             answer = serena.find(name, file)[0] if serena else ""
             size = len(answer.encode())
             # The code is inside JSON: an agent reads the whole answer, the check reads the bodies.
             printed = "\n\0\n".join(serena_mcp.bodies(answer)).encode()
-            texts.append(unterminated(lines, spans))
+        elif tool in rivals:
+            answer = rivals[tool].find([(file, [name])], len(spans))
+            size, printed, calls = answer.returned, answer.printed, len(answer.calls)
         else:
             done = subprocess.run(tool_command(tool, file, name, len(spans)), capture_output=True, check=False)
             printed = done.stdout
             size = len(done.stdout) + (len(done.stderr) if done.returncode else 0)
-        ok = any(whole(printed, text, spans) for text in texts) or (
-            tool == "tilth" and all_code(printed, lines, spans, comment)
-        )
-        calls = 1
+        ok = complete(tool, printed, lines, spans, comment)
         if not ok:
             size, calls = size + search_size, calls + search_calls
-        got_above = ok and (not has_above or any(whole(printed, text, wide) for text in texts))
+        got_above = ok and (not has_above or complete(tool, printed, lines, wide))
         extra = 0
         if not got_above:
             extra = (
@@ -294,17 +456,30 @@ def measured(language, file, name, spans, serena):
             "calls_above": calls + bool(extra),
             "above": got_above,
         }
+    row["project"] = in_project(language, file, name, spans, lines=lines, named=named, comment=comment, rivals=rivals)
     return row
 
 
 def main():
-    language, listing, out = sys.argv[1:]
+    language, listing, out, *options = sys.argv[1:]
+    project_only = options == ["--project-only"]
     files = [f for f in pathlib.Path(listing).read_bytes().decode().split("\0") if f and pathlib.Path(f).is_file()]
     items, total = drawn(language, files)
-    serena = serena_mcp.Serena(language) if language in serena_mcp.SERVERS else None
-    rows = [row for (file, name), spans in items if (row := measured(language, file, name, spans, serena))]
-    if serena:
-        serena.close()
+    serves = language in serena_mcp.SERVERS and adapters.selected("serena") and not project_only
+    serena = serena_mcp.Serena(language) if serves else None
+    rivals = adapters.load(language)
+    rows = [
+        row
+        for (file, name), spans in items
+        if (row := measured(language, file, name, spans, serena=serena, rivals=rivals, project_only=project_only))
+    ]
+    for server in (*rivals.values(), *([serena] if serena else [])):
+        server.close()
+    if project_only:
+        summary = {"functions": len(rows), "of": total, "left_out": len(items) - len(rows)}
+        summary["project"] = project_totals(rows)
+        pathlib.Path(out).write_text(json.dumps({"summary": summary, "rows": rows}))
+        return
     have = [row for row in rows if row["has_above"]]
     summary = {"functions": len(rows), "of": total, "left_out": len(items) - len(rows), "with_text_above": len(have)}
     summary["tools"] = {
@@ -317,7 +492,10 @@ def main():
             "calls_above": round(sum(row[tool]["calls_above"] for row in rows) / len(rows), 3),
         }
         for tool in (*TOOLS, *SIMULATED)
+        if tool in rows[0]
     }
+    summary["project"] = project_totals(rows)
+    summary["not_supported"] = [tool for tool, without in adapters.UNSUPPORTED.items() if language in without]
     summary["by_length"] = by_length(rows)
     pathlib.Path(out).write_text(json.dumps({"summary": summary, "rows": rows}))
 

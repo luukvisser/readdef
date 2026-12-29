@@ -2,11 +2,10 @@
 
 import json
 import os
-import shutil
 import subprocess
 import sys
 
-from helpers import ROOT
+from helpers import ROOT, real_rg
 
 # What an installer's command does, without `-I`: the arguments are the program's.
 START = (
@@ -39,8 +38,7 @@ def test_a_module_of_the_searched_folder_does_not_stand_for_one_of_python(tmp_pa
 def test_the_ast_grep_beside_the_interpreter_is_found_without_it_on_path(tmp_path):
     (tmp_path / "a.py").write_text("def plain():\n    pass\n")
     (tmp_path / "bin").mkdir()
-    (tmp_path / "bin" / "rg").symlink_to(shutil.which("rg"))
-    done = installed("plain", "a.py", cwd=tmp_path, PATH=str(tmp_path / "bin"))
+    done = installed("plain", "a.py", cwd=tmp_path, PATH=str(real_rg(tmp_path / "bin")))
     assert (done.returncode, done.stdout.startswith("== a.py:1-2\n")) == (0, True), done.stdout
 
 
@@ -51,7 +49,7 @@ SERVE = "import sys; sys.path.insert(0, sys.argv.pop(1)); import readdef_start; 
 def test_the_stay_alive_server_finds_the_ast_grep_beside_the_interpreter(tmp_path):
     (tmp_path / "a.py").write_text("def plain():\n    pass\n")
     (tmp_path / "bin").mkdir()
-    (tmp_path / "bin" / "rg").symlink_to(shutil.which("rg"))
+    tools = real_rg(tmp_path / "bin")
     environment = {key: value for key, value in os.environ.items() if not key.startswith("READDEF_")}
     call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call"}
     call["params"] = {"name": "read", "arguments": {"names": ["plain"], "paths": ["a.py"]}}
@@ -59,7 +57,7 @@ def test_the_stay_alive_server_finds_the_ast_grep_beside_the_interpreter(tmp_pat
         [sys.executable, "-c", SERVE, str(ROOT / "src")],
         input=json.dumps(call) + "\n",
         cwd=tmp_path,
-        env={**environment, "PATH": str(tmp_path / "bin"), "READDEF_STAY_ALIVE": "1"},
+        env={**environment, "PATH": str(tools), "READDEF_STAY_ALIVE": "1"},
         capture_output=True,
         text=True,
         check=False,

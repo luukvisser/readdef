@@ -4,13 +4,16 @@ Run by run.py inside the tools container, from the folder that holds the sampled
 size.py samples from, it draws groups of 2, 3, 5 and 10 names, within one file and spread over files of one project.
 Each tool is asked in the best form its command line has:
 
-    readdef      one call: all names, all files
+    readdef      one call: `FILE:NAME,NAME...` per file, so each name is looked up in its own file only
     ast-outline  `show FILE NAME...`: one call per file
     probe        one call: `extract FILE#NAME...`
     tilth        `tilth A,B --scope FILE --expand=N`: one call per file, of at most 5 names, with the smallest N that
                  prints all that any N does; an agent cannot know N beforehand, so this is tilth's best case
     tilth-each   the same with one call per name: more calls, and fewer lines of where a name is used
     serena       find_symbol takes one name: one call per name
+    octocode     one `structureSearch` for all names and files, one `localFetch` for their lines; 5 files per call
+    pitlane      `locate_code` and `read_code_unit` take one name: two calls per name
+    cona         one call: `cona show --all FILE:NAME...`
     rg           one `rg -A 20` with a pattern per name, then reads on as in size.py
 
 A name whose definitions a tool did not print whole is then fetched like the rg row, in one search for all of them.
@@ -31,7 +34,7 @@ import time
 
 import size
 import speed
-from tools import serena_mcp
+from tools import adapters, serena_mcp
 
 SIZES = (2, 3, 5, 10)  # names per request
 PLACES = ("one", "spread")  # within one file, or each name in another file
@@ -73,8 +76,7 @@ class Sample:
 
     def tilth_whole(self, printed, file, name):
         """Whether tilth's output holds the definitions of `name`; comment lines, which it leaves out, aside."""
-        lines, spans = self.lines(file), self.spans[file, name]
-        return size.whole(printed, lines, spans) or size.all_code(printed, lines, spans, self.comment)
+        return size.complete("tilth", printed, self.lines(file), self.spans[file, name], self.comment)
 
     def tilth_command(self, file, chunk):
         """The search of the names `chunk` in `file`, with the --expand of the module's note."""
@@ -145,9 +147,8 @@ def rg_command(sample, group):
 def commands(tool, sample, group):
     """The commands of one request for `group`, as they are run."""
     files = by_file(group)
-    names = [name for _, name in group]
     if tool == "readdef":
-        return [[*speed.READDEF, *names, *files]]
+        return [[*speed.READDEF, *(f"{file}:{','.join(found)}" for file, found in files.items())]]
     if tool == "ast-outline":
         return [["ast-outline", "show", file, *found] for file, found in files.items()]
     if tool == "probe":
@@ -196,8 +197,17 @@ def search_and_read(sample, group):
     return returned, asked, calls
 
 
-def asked_of(tool, sample, group, serena):
+def answered(rival, sample, group):
+    """The answer of octocode, pitlane or cona to `group`."""
+    return rival.find(list(by_file(group).items()), max(len(sample.spans[key]) for key in group))
+
+
+def asked_of(tool, sample, group, serena, rivals):
     """One request: (bytes returned, bytes of the calls, calls, the texts to look for definitions in)."""
+    if tool in rivals:
+        answer = answered(rivals[tool], sample, group)
+        asked = sum(written(*call) for call in answer.calls)
+        return answer.returned, asked, len(answer.calls), answer.printed
     if tool == "serena":
         returned, asked, bodies = 0, 0, []
         for file, name in group:
@@ -218,23 +228,26 @@ def asked_of(tool, sample, group, serena):
     return returned, asked, len(run), b"\n\0\n".join(printed)
 
 
-def measured(sample, group, serena):
+def supported(rivals):
+    return [
+        tool
+        for tool in TOOLS
+        if (tool == "rg" or adapters.selected(tool)) and (tool not in adapters.TOOLS or tool in rivals)
+    ]
+
+
+def measured(sample, group, serena, rivals):
     """Per tool: bytes returned, bytes written, calls, and the names it printed whole itself."""
     row = {}
-    for tool in TOOLS:
+    for tool in supported(rivals):
         if tool == "rg":
             returned, asked, calls = search_and_read(sample, group)
             row[tool] = {"bytes": returned, "call_bytes": asked, "calls": calls, "whole": len(group)}
             continue
-        returned, asked, calls, printed = asked_of(tool, sample, group, serena)
+        returned, asked, calls, printed = asked_of(tool, sample, group, serena, rivals)
         missed = []
         for file, name in group:
-            lines, spans = sample.lines(file), sample.spans[file, name]
-            texts = [lines, size.unterminated(lines, spans)] if tool == "serena" else [lines]
-            ok = any(size.whole(printed, text, spans) for text in texts) or (
-                tool.startswith("tilth") and sample.tilth_whole(printed, file, name)
-            )
-            if not ok:
+            if not size.complete(tool, printed, sample.lines(file), sample.spans[file, name], sample.comment):
                 missed.append((file, name))
         if missed:
             more = search_and_read(sample, missed)
@@ -243,20 +256,23 @@ def measured(sample, group, serena):
     return row
 
 
-def timed(sample, groups, serena, seconds):
+def timed(sample, groups, serena, rivals, seconds):
     """Add each group's time per tool to `seconds`; serena after the others, as in speed.py. Returns its errors."""
-    for tools in ([tool for tool in TOOLS if tool != "serena"], ["serena"] if serena else []):
+    for tools in ([tool for tool in supported(rivals) if tool != "serena"], ["serena"] if serena else []):
         for key, group in groups:
             for round_ in range(speed.ROUNDS + 1):
                 for tool in random.Random(round_).sample(tools, len(tools)):
-                    run = [] if tool == "serena" else commands(tool, sample, group)
-                    start = time.perf_counter()
-                    if tool == "serena":
-                        for file, name in group:
-                            serena.find(name, file)
-                    for command in run:
-                        subprocess.run(command, capture_output=True, check=False)
-                    taken = time.perf_counter() - start
+                    if tool in rivals:
+                        taken = answered(rivals[tool], sample, group).seconds
+                    else:
+                        run = [] if tool == "serena" else commands(tool, sample, group)
+                        start = time.perf_counter()
+                        if tool == "serena":
+                            for file, name in group:
+                                serena.find(name, file)
+                        for command in run:
+                            subprocess.run(command, capture_output=True, check=False)
+                        taken = time.perf_counter() - start
                     if round_:
                         seconds.setdefault((key, tool), {}).setdefault(tuple(group), []).append(taken)
 
@@ -267,27 +283,31 @@ def main():
     sample = Sample(language, files)
     # A copy Python can write its bytecode beside, as beside an installed one; /readdef is read-only.
     shutil.copytree("/readdef", "/tmp/readdef", ignore=shutil.ignore_patterns("__pycache__"))
-    serena = serena_mcp.Serena(language) if language in serena_mcp.SERVERS else None
+    serves = language in serena_mcp.SERVERS and adapters.selected("serena")
+    serena = serena_mcp.Serena(language) if serves else None
+    rivals = adapters.load(language)
     rows, to_time = [], []
     for place in PLACES:
         for count in SIZES:
             groups = sample.groups(place, count)
-            rows += [{"place": place, "names": count, "group": g, "tools": measured(sample, g, serena)} for g in groups]
+            for group in groups:
+                found = measured(sample, group, serena, rivals)
+                rows.append({"place": place, "names": count, "group": group, "tools": found})
             to_time += [((place, count), group) for group in groups[:TIMED]]
     seconds = {}
-    timed(sample, to_time, serena, seconds)
-    if serena:
-        serena.close()
+    timed(sample, to_time, serena, rivals, seconds)
+    for server in (*rivals.values(), *([serena] if serena else [])):
+        server.close()
     summary = {}
     for place in PLACES:
         for count in SIZES:
             found = [row["tools"] for row in rows if row["place"] == place and row["names"] == count]
             if not found:
                 continue
-            tools = {tool: {key: sum(row[tool][key] for row in found) for key in found[0][tool]} for tool in TOOLS}
-            for tool in TOOLS:
+            tools = {tool: {key: sum(row[tool][key] for row in found) for key in found[0][tool]} for tool in found[0]}
+            for tool, figures in tools.items():
                 if times := seconds.get(((place, count), tool)):
-                    tools[tool]["seconds"] = round(statistics.median(map(min, times.values())), 4)
+                    figures["seconds"] = round(statistics.median(map(min, times.values())), 4)
             summary.setdefault(place, {})[count] = {"groups": len(found), "tools": tools}
     pathlib.Path(out).write_text(json.dumps({"summary": summary, "rows": rows}))
 

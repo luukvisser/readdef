@@ -38,6 +38,9 @@ TOOLS = {
     "tilth": "tilth",
     "tilth-each": "tilth, 1/call",
     "serena": "serena",
+    "octocode": "octocode",
+    "pitlane": "pitlane",
+    "cona": "cona",
     "rg": "rg + read",
     "sed45": "rg + sed 45",
     "sed160": "rg + sed 160",
@@ -391,7 +394,10 @@ def heat_table(y, heads, rows, *, wide=105, form="{:.2f}×"):
     for label, ratios in rows:
         parts.append(text(20, y + 16, label))
         parts += [
-            cell(120 + wide * column, y, wide - 5, ratio, form.format(ratio)) for column, ratio in enumerate(ratios)
+            text(120 + wide * (column + 0.5), y + 16, "-", "muted", "middle")  # not supported
+            if ratio is None
+            else cell(120 + wide * column, y, wide - 5, ratio, form.format(ratio))
+            for column, ratio in enumerate(ratios)
         ]
         y += 28
     parts.append(text(20, y + 18, "Color, log scale:", "muted"))
@@ -402,13 +408,21 @@ def heat_table(y, heads, rows, *, wide=105, form="{:.2f}×"):
     return parts, y + 30
 
 
+def columns(count, widest):
+    """The width of a heat table's columns, `widest` at most, and of the chart that holds `count` of them."""
+    wide = min(widest, max(72, 630 // count))
+    return wide, max(760, 130 + wide * count)
+
+
 def size_chart(sizes):
     title = "Text an agent reads to get one whole function, relative to readdef (lower is better)"
     if not sizes:
         return placeholder(title)
-    tools = [tool for tool in TOOLS if all(tool in data["tools"] for data in sizes.values())]
-    order = sorted(tools, key=lambda tool: mean_ratio(sizes, tool, "bytes"))
-    largest = max(mean_ratio(sizes, tool, key) for tool in tools for key in ("bytes", "bytes_above"))
+    # Per tool the languages it supports: its figures are over those.
+    of_tool = {tool: {language: data for language, data in sizes.items() if tool in data["tools"]} for tool in TOOLS}
+    tools = [tool for tool in TOOLS if of_tool[tool]]
+    order = sorted(tools, key=lambda tool: mean_ratio(of_tool[tool], tool, "bytes"))
+    largest = max(mean_ratio(of_tool[tool], tool, key) for tool in tools for key in ("bytes", "bytes_above"))
     widest = min(largest, LONGEST)
     parts = [text(20, 28, title, "head")]
     y = 50
@@ -420,26 +434,35 @@ def size_chart(sizes):
         parts.append(text(740, y + 8, "complete", "muted", "end"))
         y += 20
         for tool in order:
-            ratio = mean_ratio(sizes, tool, key)
+            ratio = mean_ratio(of_tool[tool], tool, key)
             width = 420 * min(ratio, widest) / widest
             parts.append(text(20, y + 11, TOOLS[tool]))
             parts.append(bar(130, y, width, 14, "main" if tool == "readdef" else "other"))
             parts.append(text(136 + width, y + 11, f"{ratio:.2f}×"))
             simulated = tool == "rg" or tool in HABITS
-            done = "simulated" if simulated else f"{share(sizes, tool, found, of):.1f} %"
+            done = "simulated" if simulated else f"{share(of_tool[tool], tool, found, of):.1f} %"
+            if len(of_tool[tool]) < len(sizes):
+                done += f" ({len(of_tool[tool])} lang.)"
             parts.append(text(740, y + 11, done, "muted", "end"))
             y += 24
         y += 16
     # One cell per language and tool: the same ratio, for the function alone.
     parts.append(text(20, y + 8, "Per language, the function alone", "head"))
     y += 26
-    columns = [tool for tool in tools if tool not in HABITS]
+    shown = [tool for tool in tools if tool not in HABITS]
     rows = [
-        (LANGUAGES[language], [data["tools"][tool]["bytes"] / data["tools"]["readdef"]["bytes"] for tool in columns])
+        (
+            LANGUAGES[language],
+            [
+                data["tools"][tool]["bytes"] / data["tools"]["readdef"]["bytes"] if tool in data["tools"] else None
+                for tool in shown
+            ],
+        )
         for language, data in sizes.items()
     ]
-    rows.append(("All", [mean_ratio(sizes, tool, "bytes") for tool in columns]))
-    grid, y = heat_table(y, [TOOLS[tool] for tool in columns], rows)
+    rows.append(("All", [mean_ratio(of_tool[tool], tool, "bytes") for tool in shown]))
+    wide, width = columns(len(shown), 105)
+    grid, y = heat_table(y, [TOOLS[tool] for tool in shown], rows, wide=wide)
     parts += grid
     count = sum(data["functions"] for data in sizes.values())
     parts.append(
@@ -450,7 +473,7 @@ def size_chart(sizes):
     if largest > LONGEST:
         y += 18
         parts.append(text(20, y + 16, f"A bar ends at {LONGEST}×; the number beside it is the whole ratio.", "muted"))
-    return svg(760, y + 32, title, parts)
+    return svg(width, y + 32, title, parts)
 
 
 def speed_chart(speeds):
@@ -480,6 +503,11 @@ def speed_chart(speeds):
     ]
     if any("readdef-mcp" in data.get("file", {}) for data in speeds.values()):
         notes.append("readdef (MCP): the server is already up and warm; what starting it costs is not counted.")
+    builds = {
+        tool: [data["index"][tool] for data in speeds.values() if tool in data.get("index", {})] for tool in TOOLS
+    }
+    if built := [f"{TOOLS[tool]} {geometric_mean(seconds):.2f} s" for tool, seconds in builds.items() if seconds]:
+        notes.append(f"Building the index, once per project and not in the bars: {', '.join(built)}.")
     once = [data["serena_once"] for data in speeds.values() if "serena_once" in data]
     if once:
         start, first = (geometric_mean([data[key] for data in once]) for key in ("start", "first_project"))
@@ -504,12 +532,16 @@ def figure(found, tool, key):
     """One figure of a request over the languages `found`: bytes, with or without those of the calls, relative to
     readdef's; calls per request; the share of names printed whole, in %; milliseconds.
     """
-    tools = [data["tools"] for data in found]
+    tools = [data["tools"] for data in found if tool in data["tools"]]
+    if not tools or (key == "seconds" and not any("seconds" in of[tool] for of in tools)):
+        return None  # not supported in these languages, or not timed
     if key in ("bytes", "all_bytes"):
         keys = ("bytes",) if key == "bytes" else ("bytes", "call_bytes")
         return geometric_mean([sum(of[tool][k] for k in keys) / sum(of["readdef"][k] for k in keys) for of in tools])
     if key == "calls":
-        return sum(data["tools"][tool]["calls"] / data["groups"] for data in found) / len(found)
+        return sum(data["tools"][tool]["calls"] / data["groups"] for data in found if tool in data["tools"]) / len(
+            tools
+        )
     if key == "seconds":
         return 1000 * geometric_mean([of[tool]["seconds"] for of in tools if "seconds" in of[tool]])
     return sum(of[tool]["whole"] for of in tools)
@@ -521,6 +553,7 @@ def multi_chart(multi):
         return placeholder(title)
     tools = [tool for tool in TOOLS if any(tool in found[0]["tools"] for _, _, found in several(multi))]
     heads = [TOOLS[tool] for tool in tools]
+    wide, width = columns(len(tools), 90)
     parts = [text(20, 28, title, "head")]
     y = 54
     for heading, key, form in (
@@ -532,21 +565,22 @@ def multi_chart(multi):
             (f"{count} {PLACES[place].format(count)}", [figure(found, tool, key) for tool in tools])
             for place, count, found in several(multi)
         ]
-        grid, y = heat_table(y + 22, heads, rows, wide=90, form=form)
+        grid, y = heat_table(y + 22, heads, rows, wide=wide, form=form)
         parts += grid
         y += 28
     notes = [
         f"Mean over {len(multi)} languages, those whose files hold so many names. A name that a tool did not",
         "print whole is then searched and read. tilth: with the --expand that serves it best, which no agent knows.",
+        "A tool's figures are over the languages it supports.",
     ]
     parts += [text(20, y + 18 * number, note, "muted") for number, note in enumerate(notes)]
-    return svg(760, y + 18 * len(notes), title, parts)
+    return svg(width, y + 18 * len(notes), title, parts)
 
 
 def multi_table(multi):
     """The figures of multi.py that its chart does not show, one table each."""
     requests = list(several(multi))
-    tools = [tool for tool in TOOLS if tool in requests[0][2][0]["tools"]]
+    tools = [tool for tool in TOOLS if any(tool in found[0]["tools"] for _, _, found in requests)]
     out = []
     for heading, key, form in (
         ("Bytes with those of the calls, relative to readdef", "all_bytes", "{:.2f}×"),
@@ -560,8 +594,9 @@ def multi_table(multi):
             for _, count, found in requests:
                 if tool == "rg" and key != "all_bytes":  # its reads are simulated: whole by construction, not timed
                     value = None
-                elif key == "whole":
-                    value = 100 * figure(found, tool, key) / sum(int(count) * data["groups"] for data in found)
+                elif key == "whole" and (names := figure(found, tool, key)) is not None:
+                    asked = sum(int(count) * data["groups"] for data in found if tool in data["tools"])
+                    value = 100 * names / asked
                 else:
                     value = figure(found, tool, key)
                 cells.append("-" if value is None else form.format(value))

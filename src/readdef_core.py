@@ -8,7 +8,9 @@ Arguments, in any order except that the first is a name even when a file or fold
 first, with a name after it, is looked up as a name too:
 - NAME, or several split by spaces or commas. `Class.method`, `ns::Class::f` and `Class#method` print only what is in
   that container: an enclosing definition, a Go receiver, a Rust `impl` or `mod`, a C++ namespace or `Class::`.
-  A NAME with `*` or `?` is a pattern and prints every matching definition, as in 'test_*'.
+  A NAME with `*` or `?` is a pattern and prints every matching definition, as in 'test_*'. A name that is no
+  identifier is asked for as written: a Kotlin name in backticks, `Class.#name` or `FILE:#name` for a JavaScript
+  private one, a C++ operator of punctuation; a bash name with `-` as `FILE:my-func`, as a bare one can be a path.
 - A Markdown heading: its section is printed up to the next heading, with its subheadings listed. An argument is a
   heading when it starts with `#`, or has a space and a Markdown file is named or it is no list of names. In a
   folder, headings are searched only for a heading and for a NAME without a definition in code, and for a NAME only in
@@ -30,9 +32,13 @@ first, with a name after it, is looked up as a name too:
   and one that is a valid name or `Class.method` is looked up as that first and printed whole when no definition or
   heading is found, so a real definition still wins. When all the arguments are such files, all are printed whole.
 - FILE:LINE (also FILE:LINE:COL): the innermost function or class around that line, in a
-  Markdown file the section. A class of more than 150 lines is printed as its header and a list of its members.
+  Markdown file the section. A class of more than 150 lines is printed as its header and a list of its members;
+  a name of such a class gets that too, when the class does not fit the call.
   A line outside every definition prints the top-level statement around it — a multi-line import, a constant,
   a config table, __all__ and so on — where the parser gives one; a long statement is cut as a long function is.
+- FILE:NAME (also FILE:Class.name, FILE:Class::name and FILE:a,b): the names are looked up in FILE alone, while
+  other names are looked up in the PATHs. One FILE per argument. NAME is not spelled as a path, so REF:path at a git
+  revision stays one.
 - FILE:A-B: lines A to B of any text file, also written FILE A B. A function or method that starts there and ends
   after B is printed to its end when that makes at most 250 lines, else one line says where it ends. FILE:A- prints
   from line A to the end of the file, FILE:-N the last N lines (the whole file when it has fewer than N).
@@ -44,8 +50,9 @@ other hit outside every definition as the top-level statement around it, where t
 (a hit inside a class but no function keeps its path:line:text). When no hit is in a function or method, a hit in
 a Markdown file prints the section around it. Binary files in folders are passed over, as rg does.
 A function or section is printed whole, or in part when that leaves out 25 lines or more: its heading or the
-10 lines from its name, those of the innermost function around each hit, and 3 lines on each side of each hit,
-`...` for what is between, and the FILE:A-B that prints it whole.
+10 lines from its name, those of the innermost function around each hit, the headers that decide whether a hit runs
+(the conditions, loops, cases and `catch` around it, of an if chain only its branch, for an `else` also the `if`), and
+3 lines on each side of each hit, `...` for what is between, and the FILE:A-B that prints it whole.
 Above 250 printed lines together, of the functions or sections that hold the first 50 hit lines,
 those with the fewest lines to print are printed while they fit and the others are listed with their hit
 lines, then the left-out hits per file.
@@ -59,7 +66,8 @@ expressions whose callee's last name is one of the names, with ast-grep, in ever
 the name is `c`, and a qualified name such as `Class.method` is taken as its last name. Names given before the
 flag are looked up as definitions in the same call. It prints them as -e prints hits: the innermost function or
 method around each call, whole or in
-part, and a call in no function as path:line:text, under the same limits. It matches by name only: an alias, a call
+part (without the headers that decide whether it runs), and a call in no function as path:line:text, under the same
+limits. It matches by name only: an alias, a call
 through a variable, a dynamic call and a macro are not seen, and in bash a command name is the callee. A NAME with
 no call gets one line `readdef: no call found: NAME`, with why where that can be said: the first line that refers
 to it without calling it, or where it is defined.
@@ -139,6 +147,8 @@ USAGE = (
     'usage: readdef NAME... [PATH...] [FILE:LINE|FILE:A-B...]   (NAME, Class.method or "# Heading"; spaces or commas)\n'
     "without a NAME or heading, each file is printed whole, and a folder's files too\n"
     'example: readdef parse_args Config.load "## Setup" src/ app.py:42\n'
+    "FILE:NAME (or FILE:a,b) looks NAME up in that file alone; one FILE per argument\n"
+    "--code leaves out the comments and Python docstrings that have their lines to themselves\n"
     "a NAME with * or ? is a pattern, as in 'test_*'; a PATH with *, ? or [...] is a glob of files\n"
     "FILE A B means FILE:A-B; a folder may come first\n"
     "FILE may be REF:path at a git revision; REF:./path is relative to the current folder\n"
@@ -203,7 +213,16 @@ WORDS = lazy(r"[A-Z]+(?![a-z])|[A-Z][a-z0-9]*|[a-z0-9]+")
 # ranked_by_words().
 MIN_SCORE = 2.0
 IDENT = lazy(r"[A-Za-z_$][A-Za-z0-9_$]*")
-SEPARATOR = lazy(r"::|\.|#")  # between a container's name and a name
+# Between a container's name and a name; not inside backticks, and `#` only after a name, so `A.#x` keeps its `#x`.
+SEPARATOR = lazy(r"(?:::|\.|(?<=[\w$`])#)(?=[^`]*(?:`[^`]*`[^`]*)*$)")
+# A name that can be asked for: an identifier, a Kotlin name in backticks, a JavaScript `#private` one, a C++ operator
+# of punctuation.
+NAME = lazy(r"`[^`\n]+`|#?(?!\d)[\w$]+|operator(?:[^\w\s,.:#`]+|\(\)|\[\])")
+# A bash function name with `-`. A bare such word can be a file, so it is a name only where no file can stand: in
+# FILE:NAME and as the name of --callers.
+DASHED = lazy(r"(?!\d)\w+(?:-\w+)+")
+# The words of a list of names; backticks keep their spaces.
+NAME_WORDS = lazy(r"(?:`[^`\n]*`|[^,\s`])+|`")
 # FILE:LINE, FILE:LINE:COL, FILE:A-B, FILE:A- (to the end), FILE:-N (the last N lines) and several of them as
 # FILE:A-B,C, also with the `:` that grep leaves behind. A spot is a line, optionally with a column or a last line;
 # a last line of "" is the end of the file, and a negative line with no last line is the last -line lines.
@@ -214,6 +233,16 @@ PATH_SUFFIXES = frozenset(
     "py pyi js jsx mjs cjs ts tsx mts cts go rs java kt kts c h cc c++ cpp cu cxx hh hpp ino sh bash "  # noqa: SIM905
     "md markdown json yaml yml toml txt".split()
 )
+
+
+def slashed(path: str) -> str:
+    """`path` with `/` between its parts, as readdef prints a path on every platform; Windows takes it as well."""
+    return path.replace(os.sep, "/")
+
+
+def normalized(path: str) -> str:
+    """os.path.normpath(), slashed()."""
+    return slashed(os.path.normpath(path))
 
 
 def looks_like_path(arg: str) -> bool:
@@ -246,6 +275,9 @@ CLASS_HEAD = lazy(
 )
 # The most that is read to say something about a name that is not found.
 HINT_BYTES = 40_000_000
+# The longest name, without `_`, that near_pattern() writes the close forms of: they grow with the square of the
+# length, and past this they are more than Linux takes in one argument of a program.
+NEAR_KEY = 200
 
 # Node kinds whose `name` field is the definition's name, per ast-grep language.
 BY_NAME_FIELD = {
@@ -323,6 +355,8 @@ MISSING_OK = frozenset("python javascript tsx go rust java bash".split())  # noq
 CONFIG = "languageGlobs: {cpp: ['*.h']}\n"
 # The file of no_config() on Windows, while a call runs. A list, so that no global statement is needed.
 NO_CONFIG: list[str] = []
+# Rules too long for the command line of Windows -> the file that holds them, while a call runs: rules_in_a_file().
+RULE_FILES: dict[str, str] = {}
 MARKDOWN = (".md", ".markdown")
 ATX = lazy(r" {0,3}(#{1,6})(?:\s|$)")
 SETEXT = lazy(r" {0,3}(=+|-+)\s*$")
@@ -335,10 +369,11 @@ BLOCK_START = lazy(r" {4}|\t| {0,3}(?:[>|]|[-*+](?:\s|$)|\d+[.)]\s)")
 # alone: without the brackets and a leading `v`, casefolded, and nothing after it.
 RELEASE = lazy(r"\[?\s*(?:v)?(\d+(?:\.\d+)+(?:[-+.]?[0-9A-Za-z][0-9A-Za-z.-]*)?|unreleased(?![0-9A-Za-z]))\s*\]?", re.I)
 # Path characters for one ast-grep run. Windows allows 32,767 for the whole command line: there the rules, which
-# grow with the names, the configuration's path and 200 for the other arguments come off that.
-# Elsewhere, larger batches start ast-grep less often.
+# grow with the names, the configuration's path and 200 for the other arguments come off that. Rules longer than
+# LONG_RULES go to ast-grep in a file. Elsewhere, larger batches start ast-grep less often.
 BATCH = 100_000
 WINDOWS_LINE = 32_767 - 200
+LONG_RULES = 16_000
 LARGE = 3_000_000  # bytes of a C or C++ file
 # The address space of one ast-grep run, on Linux. A deeply nested file takes about 2 GB of memory for each MB.
 MEMORY = 1 << 30
@@ -357,6 +392,19 @@ STOPPED = {number for number in signal.valid_signals() if signal.getsignal(numbe
 # context of 8,200 tokens weighted, 7-13 tokens a line, 28 later turns that re-send the text).
 LINES = 250
 LISTED = 50
+# A name with too many definitions that can be told apart is answered without source: a line on how to narrow down
+# and the places, in about this many characters.
+SHORT_CHARS = 4000
+# A name with no more definitions than this gets the smallest of them printed, not the short answer.
+SHORT_ABOVE = 20
+# How many classes of the first places are tried for the `Class.name` that a short answer gives.
+OWNERS_TRIED = 3
+# For what listed places are in, the files of this many are outlined at a time.
+PLACE_BATCH = 60
+# Where most definitions of a name are in at least this many folders side by side, as one per component or plugin, the
+# folder tells them apart: the short answer asks for one, and lists this many places.
+SIBLINGS = 10
+SIBLING_PLACES = 5
 # A harness may replace a longer result by its start and a file path: Claude Code does that above 30,000 characters.
 # The default leaves room for another command in the same step.
 MAX_CHARS = 24_000
@@ -370,8 +418,11 @@ OVER_CHARS = 29_000
 # shortcut: a common name gets no place then; search it in parts if that is missed.
 ELSEWHERE_BYTES = 800_000
 # The searches outside the given paths are only hints, and read the whole working folder or repository: a file above
-# ELSEWHERE_BYTES is skipped, and ripgrep is stopped after this many seconds, which leaves the hint out.
+# ELSEWHERE_BYTES is not parsed, and ripgrep is stopped after this many seconds. Either leaves a line that says so.
 OUTSIDE_SECONDS = 2
+# shortcut: ripgrep reads no file above this in those searches and says nothing of it, so that a large data file does
+# not use up OUTSIDE_SECONDS; list such files if code that large turns up.
+UNREAD_BYTES = 10 * ELSEWHERE_BYTES
 # Below this many bytes of files searched, the -error rules ride along in the search itself: matching them costs
 # less than re-parsing the files in a second run (measured: about 0.03 s per MB of Python searched, against about
 # 0.06 s per MB re-parsed plus a run). Above it they stay out — matching them costs every node of every file
@@ -788,26 +839,43 @@ def only_where(relation: str) -> str:
     return f"not: {{not: {{{relation}}}}}"
 
 
+# The names a definition can have, by language, for a search of every one of them; ast-grep's regex syntax. Quotes are
+# doubled for the YAML they land in.
+WORD = r"[\p{L}_$][\p{L}\p{M}\p{N}_$]*"
+JS_NAME = WORD + r"""|#""" + WORD + r"""|"(?:\\.|[^"\\])*"|''(?:\\.|[^''\\])*''|\[.+\]|[0-9][0-9A-Za-z_.]*"""
+EVERY_NAME = {
+    "kotlin": WORD + "|`[^`]+`",
+    "javascript": JS_NAME,
+    "typescript": JS_NAME,
+    "tsx": JS_NAME,
+    "bash": r"""[^\s()<>;&|$"''`=]+""",
+    "cpp": WORD + r"|operator(?:\s*(?:new|delete)(?:\s*\[\])?|\(\)|\[\]|[^\w\s(][^\s(]*)",
+}
+
+
 def rules(
     names: list[str],
     *,
     variables: bool = True,
     languages: set[str] | None = None,
 ) -> str:
-    """The rules that find `names`: of `languages`, or of all; without `variables`, none for constants and variables.
-    The -error rules are not emitted here: they cost every node of every file searched, so error_spans() runs them
-    alone, over the few files that need them."""
-    # Each name is checked against IDENT or PATTERN before it lands in the YAML; "$" is the only regex metacharacter
-    # they allow, so it is escaped, and a pattern's `*` and `?` are translated.
-    rx = "^(?:r#)?(" + "|".join(name_rx(name) for name in names) + ")$"
-    # `nm` is a wanted name. $N, the node that holds it, says which name and which definition a match is for.
-    nm = f"nm: {{regex: '{rx}', pattern: $N}}"
+    """The rules that find `names`, [""] for every name: of `languages`, or of all; without `variables`, none for
+    constants and variables. The -error rules are not emitted here: they cost every node of every file searched, so
+    error_spans() runs them alone, over the few files that need them."""
+    # Each name is checked against NAME or PATTERN before it lands in the YAML; name_rx() escapes it.
+    wanted = "" if names == [""] else "|".join(name_rx(name) for name in names).replace("'", "''")
+
+    def name_regex(lang: str) -> str:
+        return f"^(?:r#)?({wanted or EVERY_NAME.get(lang, WORD)})$"
+
     named = "{field: name, matches: nm}"
 
     docs: list[str] = []
 
     def doc(lang: str, alts: list[str], *utils: str, ident: str = "") -> None:
         if (languages is None or lang in languages) and (variables or not ident.endswith("-var")):
+            # `nm` is a wanted name. $N, the node that holds it, says which name and which definition a match is for.
+            nm = f"nm: {{regex: '{name_regex(lang)}', pattern: $N}}"
             head = f"id: {ident or lang}, language: {lang}, utils: {{{', '.join((nm, *utils))}}}"
             docs.append(f"{{{head}, rule: {{any: [{', '.join(alts)}]}}}}")
 
@@ -940,7 +1008,12 @@ def rules(
         imported = "{has: {field: value, regex: '^(await\\s+)?(require|import)\\s*[(]'}}"
         declaration = of(("lexical_declaration", "variable_declaration"))
         in_scope = only_where(f"inside: {{any: [{declaration}], inside: {{matches: scope}}}}")
-        variable = f"{{kind: variable_declarator, has: {named}, all: [{{not: {imported}}}, {{{in_scope}}}]}}"
+        # `const [a, b] =` has no name of its own.
+        unnamed = "{has: {field: name, kind: array_pattern}}"
+        variable = (
+            f"{{kind: variable_declarator, has: {named}, "
+            f"all: [{{not: {imported}}}, {{not: {unnamed}}}, {{{in_scope}}}]}}"
+        )
         doc(lang, [variable], *utils, ident=f"{lang}-var")
         # A function or class set to a member, also through a chain `a.x = a.y = ...`. $F is the statement, whose
         # lines are printed: the expression statement around the chain, else the assignment.
@@ -1174,9 +1247,8 @@ def call_rules(names: list[str], languages: set[str] | None = None) -> str:
     call expression whose function or constructor ends in a name, in the style of rules(). `languages` limits the
     rules, as there. The match is the call expression, and $N is the callee's name node.
     """
-    # Each name is checked against IDENT before it lands in the YAML; "$" is the only regex metacharacter IDENT
-    # allows, so it is escaped.
-    rx = "^(?:r#)?(?:" + "|".join(names).replace("$", r"\$") + ")$"
+    # Each name is checked against NAME before it lands in the YAML, and is escaped.
+    rx = "^(?:r#)?(?:" + "|".join(re.escape(name) for name in names).replace("'", "''") + ")$"
     nm = f"nm: {{regex: '{rx}', pattern: $N}}"
     # A Java constructor's type is one node, also when qualified (`new Outer.Thing()`): its text ends in the name.
     last = f"last: {{regex: '(^|[.]){rx[1:]}', pattern: $N}}"
@@ -1261,9 +1333,12 @@ def call_rules(names: list[str], languages: set[str] | None = None) -> str:
     return "\n---\n".join(docs)
 
 
-def ripgrep(args: list[str], cwd: str | None = None, until: float | None = None) -> list[str] | None:
+def ripgrep(
+    args: list[str], cwd: str | None = None, until: float | None = None, unreadable: set[str] | None = None
+) -> list[str] | None:
     """The files that `rg --hidden ARGS` lists, without what is in .git; None when it cannot tell, or has not ended
-    at the time.monotonic() `until`.
+    at the time.monotonic() `until`. With `unreadable`, a run whose only errors are refused permissions is complete
+    without what it was refused, and the paths of that are added to the set.
     """
     command = ["rg", "--no-config", "--null", "--hidden", "-g", "!.git", *args]
     timeout = None if until is None else max(until - time.monotonic(), 0.001)
@@ -1276,9 +1351,18 @@ def ripgrep(args: list[str], cwd: str | None = None, until: float | None = None)
         r.stdout.decode()
     except (OSError, UnicodeDecodeError, MemoryError, subprocess.TimeoutExpired):
         return None
-    if r.returncode not in (0, 1):
+    if r.returncode == 2 and unreadable is not None:
+        # With or without `rg: ` before it. EPERM and EACCES; on Windows ERROR_ACCESS_DENIED.
+        code = rb"5" if os.name == "nt" else rb"(?:1|13)"
+        denied = [
+            re.fullmatch(rb"(?:rg: )?(.+): [^:]*\(os error " + code + rb"\)", line) for line in r.stderr.splitlines()
+        ]
+        if not denied or not all(denied):
+            return None
+        unreadable.update(os.path.realpath(os.path.join(cwd or ".", os.fsdecode(m[1]))) for m in denied if m)
+    elif r.returncode not in (0, 1):
         return None
-    return [os.fsdecode(file) for file in r.stdout.split(b"\0") if file]
+    return [slashed(os.fsdecode(file)) for file in r.stdout.split(b"\0") if file]
 
 
 def has_any(folder: os.PathLike, files: tuple[str, ...]) -> bool:
@@ -1372,7 +1456,7 @@ def git_blob(ref: str, path: str) -> tuple[bytes | None, str]:
 
             full = pathlib.Path(os.path.realpath(os.path.join(os.getcwd(), path)))
             try:
-                git_path = str(full.relative_to(root))
+                git_path = full.relative_to(root).as_posix()
             except ValueError:
                 error = f"readdef: {path} is outside the repository"
         if not error:
@@ -1432,6 +1516,36 @@ def in_working_tree(path: str) -> bool:
     return os.path.exists(path) or os.path.exists(os.path.join(repository(os.getcwd()) or ".", path))
 
 
+def is_file_of(other: str, file: str) -> bool:
+    """Whether FILE:OTHER names two files: FILE, and OTHER as written, from the root of the repository, or beside
+    FILE, where its includes find it.
+    """
+    return os.path.isfile(file) and any(
+        os.path.isfile(os.path.join(base, other))
+        for base in (".", repository(os.getcwd()) or ".", os.path.dirname(file))
+    )
+
+
+def only_files(file: str, text: str) -> str | None:
+    """The lines for FILE:OTHER or FILE:OTHER,OTHER where FILE and each OTHER is a file, else None."""
+    words = [word for word in re.split(r"[,\s]+", text) if word]
+    if words and all(is_file_of(word, file) for word in words):
+        return "\n".join(not_a_name(file, word) for word in words)
+    return None
+
+
+def not_a_name(file: str, other: str) -> str:
+    """The line for FILE:OTHER where OTHER is a file, as in a search for an include of it: OTHER itself is not read,
+    and the call that prints the lines of FILE that mention it is named.
+    """
+    pattern = re.escape(other)
+    both = f'{json.dumps(pattern)}, "paths": [{json.dumps(file)}]'
+    return (
+        f"readdef: {shown(file)}:{shown(other)}: {shown(other)} is a file, not a name; for the lines of {shown(file)}"
+        f' that mention it: readdef -e {quoted(pattern)} {quoted(as_argument(file))} (MCP: "pattern": {both})'
+    )
+
+
 def resolve_rev_args(argv: list[str]) -> list[str]:
     """`argv` with each REF:path[:LINE] argument replaced by the temporary file holding the blob at that revision.
 
@@ -1455,12 +1569,19 @@ def resolve_rev_args(argv: list[str]) -> list[str]:
         if arg.startswith("-") or os.path.exists(arg):
             out.append(arg)
             continue
+        if several_file_names(arg) or ((found := scoped_in(arg)) and os.path.exists(found[0])):
+            out.append(arg)
+            continue
         m = LOCATION.fullmatch(arg)
         if m and os.path.exists(m[1]):
             out.append(arg)
             continue
         split = split_rev_path(arg)
         if split is None:
+            # FILE:OTHER whose FILE no revision can be: one with a space, or a Windows path with its drive.
+            file, _, other = arg.rpartition(":")
+            if lines := only_files(file, other):
+                REV_ERRORS[arg] = lines
             out.append(arg)
             continue
         ref, path, spots = split
@@ -1470,9 +1591,11 @@ def resolve_rev_args(argv: list[str]) -> list[str]:
             # the rest of the call is answered.
             unread = ("unknown revision", "not a git repository", "git is not found", "the working folder is gone")
             if error.startswith(tuple(f"readdef: {reason}" for reason in unread)):
+                if lines := only_files(ref, path):
+                    REV_ERRORS[arg] = REV_ERRORS[f"{ref}:{path}"] = lines
                 # A URL or a name such as std:a/b is spelled like a ref and a path: the ref or the repository is
                 # what is wrong only when the path is one that is here.
-                if looks_like_path(path) and (
+                elif looks_like_path(path) and (
                     error.startswith(("readdef: git ", "readdef: the working")) or in_working_tree(path)
                 ):
                     REV_ERRORS[arg] = REV_ERRORS[f"{ref}:{path}"] = error
@@ -1488,7 +1611,7 @@ def resolve_rev_args(argv: list[str]) -> list[str]:
                     os.path.join(os.path.realpath(tempfile.gettempdir()), f"readdef-rev-{os.urandom(8).hex()}")
                 )
                 os.mkdir(REV_FOLDER[0], 0o700)
-            target = os.path.join(REV_FOLDER[0], f"blob{len(REV_SPELLINGS)}{os.path.splitext(path)[1]}")
+            target = slashed(os.path.join(REV_FOLDER[0], f"blob{len(REV_SPELLINGS)}{os.path.splitext(path)[1]}"))
             with open(target, "wb") as f:
                 f.write(blob)
         except OSError as e:
@@ -1510,7 +1633,9 @@ def clear_rev_files() -> None:
     REV_WORKING.clear()
 
 
-def in_repository(search: list[str], folder: str, until: float | None = None) -> list[str] | None:
+def in_repository(
+    search: list[str], folder: str, until: float | None = None, unreadable: set[str] | None = None
+) -> list[str] | None:
     """matching() for a folder of a git repository; None when ripgrep might not list what ast-grep reads there.
 
     ripgrep 14 reads some patterns of an ignore file above the folder it searches differently from git and ast-grep,
@@ -1534,15 +1659,15 @@ def in_repository(search: list[str], folder: str, until: float | None = None) ->
         for name in names:
             if name != part:
                 others += ["-g", "!/" + GLOB_SPECIAL.sub(r"\\\g<0>", "/".join((*parts[:depth], name)))]
-    below = os.path.join(".", *parts, "")
-    files = ripgrep([*search, *others, "--", "."], cwd=root, until=until)
+    below = "/".join((".", *parts, ""))
+    files = ripgrep([*search, *others, "--", "."], root, until, unreadable)
     if files is None:
         return None
-    files = [os.path.join(folder, file[len(below) :]) for file in files if file.startswith(below)]
+    files = [slashed(os.path.join(folder, file[len(below) :])) for file in files if file.startswith(below)]
     # None at all can mean that the root's ignore files leave out the folder, which ast-grep searches all the same.
     # ast-grep does not read .rgignore files, so with one of them ripgrep could leave out more.
     ignoring = ["--files", *others, "-g", ".rgignore", "--", "."]
-    if (parts and not files) or ripgrep(ignoring, cwd=root, until=until) != []:
+    if (parts and not files) or ripgrep(ignoring, root, until, unreadable) != []:
         return None
     return files
 
@@ -1560,30 +1685,34 @@ def tree_files(folders: list[str]) -> set[str] | None:
     """The files that ast-grep's walk would read, and others, where with_names() chose below ignore files; else None."""
     if not below_ignore_files(folders):
         return None
-    return {os.path.normpath(file) for folder in folders for file in in_repository(["--files"], folder) or []}
+    return {normalized(file) for folder in folders for file in in_repository(["--files"], folder) or []}
 
 
-def with_names(names: list[str], folders: list[str], until: float | None = None) -> list[str] | None:
+def with_names(
+    names: list[str], folders: list[str], until: float | None = None, unreadable: set[str] | None = None
+) -> list[str] | None:
     """The files under `folders` that hold one of `names` as a word, found with ripgrep; None when it cannot tell.
-    With `until`, a time.monotonic() at which to give up, files above ELSEWHERE_BYTES are not read.
+    With `until`, a time.monotonic() at which to give up, files above UNREAD_BYTES are not read.
     """
     patterns = any(is_pattern(name) for name in names)
     search = ["--files-with-matches", "--text", "--case-sensitive", "--word-regexp"]
     if not patterns:
         search.append("--fixed-strings")
     if until is not None:
-        search += ["--max-filesize", str(ELSEWHERE_BYTES)]
+        search += ["--max-filesize", str(UNREAD_BYTES)]
     search += [arg for name in names for arg in ("-e", name_rx(name) if patterns else name)]
-    return matching(search, folders, until)
+    return matching(search, folders, until, unreadable)
 
 
-def matching(search: list[str], folders: list[str], until: float | None = None) -> list[str] | None:
+def matching(
+    search: list[str], folders: list[str], until: float | None = None, unreadable: set[str] | None = None
+) -> list[str] | None:
     """The files under `folders` that `rg SEARCH` lists, as ast-grep's walk would see them; None when it cannot tell."""
     if not below_ignore_files(folders):
-        return ripgrep([*search, "--", *folders], until=until)
+        return ripgrep([*search, "--", *folders], None, until, unreadable)
     found: list[str] = []
     for folder in folders:
-        files = in_repository(search, folder, until)
+        files = in_repository(search, folder, until, unreadable)
         if files is None:
             return None
         found += files
@@ -1961,7 +2090,7 @@ def markdown_files(folders: list[str], queries: list[str]) -> list[str]:
     except (OSError, MemoryError):
         return []  # no Markdown files found: the heading lookup says not found
     files = [os.fsdecode(file) for file in r.stdout.split(b"\0") if file]  # also after an error elsewhere
-    return sorted(not_stdin(os.path.normpath(file)) for file in files)
+    return sorted(not_stdin(normalized(file)) for file in files)
 
 
 def markdown_sections(
@@ -2027,13 +2156,22 @@ def fitting(spans: list, taken: list) -> set:
     return set(whole)
 
 
+# For a listed place that something holds: the request that asks for it by that, as `Class.name`.
+QUALIFIED: dict[tuple[str, int, int], str] = {}
+
+
 def choose(
     requests: list[str],
     wanted: dict[str, set[tuple[str, int, int]]],
     variables: set[tuple[str, str, int, int]],
     named: set[str],
+    asked: tuple[dict, dict, list[str] | None],
 ) -> dict[tuple[str, int, int], bool]:
-    """The blocks to print, each with whether its source is printed; says which definitions are only listed."""
+    """The blocks to print, each with whether its source is printed; says which definitions are only listed. `asked`
+    is definitions()'s first result, places() and the PATHs of the call. With PATHs, none of them included, a name
+    with more than SHORT_ABOVE definitions, too many to print, can get short_answer(). With None for them, as for the
+    suggestions of --near, and for a Markdown heading, the smallest are printed.
+    """
     blocks: dict[tuple[str, int, int], bool] = {}
     for request in requests:
         name = SEPARATOR.split(request)[-1]
@@ -2046,21 +2184,35 @@ def choose(
         if too_long(walked):
             taken = [] if too_long(others) else others  # one definition is printed however long
             # Variables come second: they never push a function, method, class, type or macro off the page.
-            rest = sorted(set(walked) - set(taken), key=lambda s: ((name, *s) in variables, s[2] - s[1], s))
+            rest = sorted(
+                set(walked) - set(taken),
+                key=lambda s: (set_apart(s[0]), (name, *s) in variables, s[2] - s[1], s),
+            )
             whole = fitting(rest, taken)
-            listed = [span for span in others + held if span not in whole]
+            listed = sorted((span for span in others + held if span not in whole), key=lambda s: set_apart(s[0]))
             # A name asked for is wanted: a next call for the only one left out costs more than printing it.
             if len(listed) == 1 and total_lines(walked) <= 2 * LINES:
                 listed = []
         if listed:
-            source -= set(listed)
-            for span in listed[:LISTED]:
-                blocks.setdefault(span, False)
             alike, what = (held, "variables") if set(listed) <= set(held) else (walked, "definitions")
-            of = f" of {len(alike)}" if len(listed) < len(alike) else ""
-            first = f" (first {LISTED} listed)" if len(listed) > LISTED else ""
-            why = f"{len(listed)}{of} {what}, {total_lines(listed)} lines, source not printed{first}"
-            print(f"readdef: {request}: {why}; name a file to see it")
+            short = None
+            found, at, given = asked
+            if given is not None and what == "definitions" and len(walked) > SHORT_ABOVE:
+                short = short_answer(request, walked, variables, (found, at, given))
+            if short:
+                # No source of this name; a block that something else of the call prints stays printed.
+                source -= set(walked)
+                line, listed = short
+            else:
+                source -= set(listed)
+                of = f" of {len(alike)}" if len(listed) < len(alike) else ""
+                first = f" (first {LISTED} listed)" if len(listed) > LISTED else ""
+                why = f"{len(listed)}{of} {what}, {total_lines(listed)} lines, source not printed{first}"
+                line, listed = f"readdef: {request}: {why}; name a file to see it", listed[:LISTED]
+                qualify(name, listed, found, at)
+            for span in listed:
+                blocks.setdefault(span, False)
+            print(line)
         blocks.update(dict.fromkeys(source, True))
     return blocks
 
@@ -2076,7 +2228,8 @@ def status_lines(stderr: str, paths: list[str]) -> list[tuple[str, str, str]]:
     # looked for, as given but for a leading "./".
     broken = {re.sub(r"^(\./+)+", "", path) for path in paths if "\n" in path}
     names = [".*", *map(re.escape, broken)]
-    return [found for name in names for found in re.findall(STATUS % name, stderr, re.M)]
+    found = (status for name in names for status in re.findall(STATUS % name, stderr, re.M))
+    return [(slashed(path), why, language) for path, why, language in found]
 
 
 def report_unsearched(
@@ -2098,14 +2251,14 @@ def report_unsearched(
     stderr = OS_ERROR.sub("", stderr)
     errors += re.findall(r"^ERROR: (.*)", stderr, re.M)
     # normpath: ast-grep drops a leading "./" from the paths it reports.
-    named = {os.path.normpath(path): path for path in paths if os.path.isfile(path)}
+    named = {normalized(path): path for path in paths if os.path.isfile(path)}
     # One line per file and language; with no rule for the language, or no line at all, nothing was searched.
-    states = [(os.path.normpath(path), why) for path, why, _ in status_lines(stderr, paths)]
+    states = [(normalized(path), why) for path, why, _ in status_lines(stderr, paths)]
     skipped = {path: why for path, why in states if why not in ("", "emptyFile")}
     # ast-grep reads any file given by name, also a ripgrep candidate of a type that a folder walk passes over.
-    for path in {os.path.normpath(path) for path in unwalked} - named.keys():
+    for path in {normalized(path) for path in unwalked} - named.keys():
         skipped.pop(path, None)
-    for path in named.keys() - {path for path, _ in states} - {os.path.normpath(path) for path in found}:
+    for path in named.keys() - {path for path, _ in states} - {normalized(path) for path in found}:
         skipped[path] = "file type not covered"
     folders, groups = [], []
     for group in crashed:
@@ -2113,8 +2266,8 @@ def report_unsearched(
         for path in group:
             if os.path.isdir(path):  # ast-grep walks it itself, so it cannot be split
                 folders.append(path)
-            elif os.path.normpath(path) in named:
-                skipped[os.path.normpath(path)] = CRASHED
+            elif normalized(path) in named:
+                skipped[normalized(path)] = CRASHED
             else:
                 rest.append(path)
         if rest:
@@ -2373,8 +2526,41 @@ def without_lines(chunks: Iterable[bytes]) -> bytes:
     return bytes(out if inside else out + pending)
 
 
+def room_for(config: str, rule_text: str) -> int:
+    """The path characters of one ast-grep run with these rules and the configuration at `config`."""
+    if os.name != "nt":
+        return BATCH
+    return WINDOWS_LINE - len(config) - (len(rule_text) if len(rule_text) <= LONG_RULES else 0)
+
+
+def rules_in_a_file(command: list[str]) -> list[str]:
+    """`command`, on Windows with long --inline-rules in a file instead: its command line has no room for them.
+    As it is when that file cannot be written."""
+    if os.name != "nt" or "--inline-rules" not in command:
+        return command
+    at = command.index("--inline-rules")
+    rule_text = command[at + 1]
+    if len(rule_text) <= LONG_RULES:
+        return command
+    if rule_text not in RULE_FILES:
+        import tempfile  # noqa: PLC0415 - here: only Windows needs a file
+
+        try:
+            # Its name is known before it exists, so that a signal at any moment leaves a file to remove.
+            RULE_FILES[rule_text] = os.path.join(tempfile.gettempdir(), f"readdef-{os.urandom(8).hex()}.yml")
+            with open(RULE_FILES[rule_text], "x", encoding="utf-8") as f:
+                f.write(rule_text)
+        except OSError:
+            if file := RULE_FILES.pop(rule_text, None):  # not written whole: a later run does not read it
+                with contextlib.suppress(OSError):
+                    os.remove(file)
+            return command
+    return [*command[:at], "--rule", RULE_FILES[rule_text], *command[at + 2 :]]
+
+
 def run(command: list[str], cwd: str | None) -> subprocess.CompletedProcess[str]:
     """One run of ast-grep; in its output each "lines" is empty."""
+    command = rules_in_a_file(command)
     # A file the C grammar cannot read can nest its tree so deep that matching overflows the 2 MiB of a thread.
     # glibc reserves 64 MiB of address space for each new malloc arena, up to 8 for each core: with 12 threads, the
     # most ast-grep starts by itself, a normal search then passes MEMORY. What the user has set for either wins.
@@ -2409,7 +2595,7 @@ def run(command: list[str], cwd: str | None) -> subprocess.CompletedProcess[str]
         why = f"cannot run ast-grep (is it installed and on PATH?): {e.strerror}"
         # The rules are one argument and grow with the names; Linux takes at most 128 KiB in one.
         if e.errno == errno.E2BIG:
-            why = "too many names for one search; give fewer"
+            why = "too many or too long names for one search; give fewer or shorter ones"
         raise ScanError(why, f"readdef: {why}\n") from e
     except MemoryError:
         why = "ran out of memory reading ast-grep's answer"
@@ -2423,7 +2609,10 @@ def matches_of(stdout: str) -> tuple[list[dict], list[dict]]:
     matches = json.loads(stdout)
     errors = [m for m in matches if m.get("ruleId", "").endswith("-error")]
     matches = [m for m in matches if not m.get("ruleId", "").endswith("-error")]
+    for m in errors:
+        m["file"] = slashed(m["file"])
     for m in matches:
+        m["file"] = slashed(m["file"])
         if "metaVariables" in m:  # a match of root_rules() has none
             single = m["metaVariables"]["single"]
             # The statement around the name: S of a variable, see is_variable(), F of a function.
@@ -2627,14 +2816,19 @@ def error_spans(files: list[str]) -> None:
     -error rules: the files whose blocks are printed, or that hold a name that is not found. Done here and not in
     the searches, whose rules would cost every node of every file searched. What fails here is not said: a warning
     must not change the rest of the output or the exit code."""
+    files = [file for file in files if has_definitions(file) and os.path.realpath(file) not in CHECKED]
+    if files:
+        scan_files(files, error_rules(present_languages(files)), lambda _, errors: record_syntax(errors, files))
+
+
+def scan_files(files: list[str], rule_text: str, found: Callable[[list[dict], list[dict]], None]) -> None:
+    """One ast-grep run of `rule_text` over `files`, scripts among them; `found` gets the matches and those of the
+    -error rules, their paths as normalized() spells them. Nothing is said, and `found` is not called, when it fails.
+    """
     import tempfile  # noqa: PLC0415 - here: only a printed block or a name not found needs it
 
-    files = [file for file in files if has_definitions(file) and os.path.realpath(file) not in CHECKED]
-    if not files:
-        return
     program = shutil.which("ast-grep") if os.name == "posix" else None
     program = os.path.abspath(program) if program else "ast-grep"
-    rule_text = error_rules(present_languages(files))
     command = [program, "scan", "--inline-rules", rule_text, "--json=compact"]
     command += ["--no-ignore", "hidden"]
     scripts = {path: suffix for path in files if (suffix := script_suffix(path))}
@@ -2647,13 +2841,14 @@ def error_spans(files: list[str]) -> None:
             config = os.path.join(folder, "sgconfig.yml")
             with open(config, "w") as f:
                 f.write(CONFIG)  # as the searches read it: a .h file as C++
-        room = WINDOWS_LINE - len(rule_text) - len(config) if os.name == "nt" else BATCH
+        room = room_for(config, rule_text)
         try:
-            _, _, _, errors = scan([*command, "--config", config, "--"], plain, room)
+            matches, _, _, errors = scan([*command, "--config", config, "--"], plain, room)
             if scripts and folder is not None:
-                _, _, _, bad = scan_scripts([*command, "--config", config], folder, room, scripts)
+                more, _, _, bad = scan_scripts([*command, "--config", config], folder, room, scripts)
+                matches += more
                 errors += bad
-            record_syntax(errors, files)
+            found(matches, errors)
         except (OSError, ScanError, ValueError):
             return
 
@@ -2824,7 +3019,7 @@ def scan_scripts(
                 copy = f"script{n}.{suffix}"
                 with open(os.path.join(folder, copy), "wb") as f:
                     f.write(data)
-                copies[copy] = os.path.normpath(path)  # as ast-grep spells a path
+                copies[copy] = normalized(path)  # as ast-grep spells a path
                 continue
         unread += f"sg: entity|file|{path}: skipped={why}\n"
     matches, stderr, lost, errors = scan(command, list(copies), room, cwd=folder)
@@ -2843,7 +3038,7 @@ def together(
     Returns what scan() returns for `files`, then the matches in the pieces. None when the run does not go through,
     for example when it crashes: then the two are searched apart.
     """
-    pieces = {os.path.join(folder, name): name for name in names}
+    pieces = {slashed(os.path.join(folder, name)): name for name in names}
     paths = files + list(pieces)
     if len(list(batches(paths, room))) != 1:
         return None
@@ -2887,7 +3082,7 @@ def search_both(
             f.write(CONFIG)
     before = [*command, "--config", config]
     command = [*before, "--"]
-    room = WINDOWS_LINE - len(rule_text) - len(config) if os.name == "nt" else BATCH
+    room = room_for(config, rule_text)
     scripts = {path: suffix for path in targets if (suffix := script_suffix(path))}
     files = [path for path in targets if path not in scripts]
     real_path = may_read(targets)
@@ -3076,7 +3271,7 @@ def real_argument(a: str) -> bool:
         return True
     if release_key(plain_title(a)):
         return True
-    names = [part for part in re.split(r"[,\s]+", a) if part]
+    names = NAME_WORDS.findall(a)
     return bool(names) and all(valid_name(name) for name in names)
 
 
@@ -3136,16 +3331,71 @@ RAW_PREFIX = lazy(r"(?<![\w$])r#(?=[A-Za-z_])")
 
 
 def name_rx(name: str) -> str:
-    """The regex source that matches `name`: a plain name with `$` escaped, a pattern with `*` and `?` translated."""
+    """The regex source that matches `name`: a name escaped, a pattern with `*` and `?` translated."""
     if not is_pattern(name):
-        return name.replace("$", r"\$")
+        return re.escape(name)
     return "".join(".*" if c == "*" else "." if c == "?" else re.escape(c) for c in name)
 
 
 def valid_name(name: str) -> bool:
     """Whether `name` is a name or a `Class.method`, its last part possibly a pattern with `*` and `?`."""
     *outer, last = SEPARATOR.split(name)
-    return all(IDENT.fullmatch(part) for part in outer) and bool(IDENT.fullmatch(last) or is_pattern(last))
+    return all(NAME.fullmatch(part) for part in outer) and bool(NAME.fullmatch(last) or is_pattern(last))
+
+
+# FILE:NAME and FILE:a,b: the names are looked up in that file alone. The last single colon splits, so a Windows drive
+# letter and a FILE with a colon stay part of FILE.
+_WORD = r"(?:`[^`\n]*`|[^\s:,`])+"
+_NAME = rf"{_WORD}(?:::{_WORD})*"
+FILE_NAMES = lazy(rf"(.*[^:]):({_NAME}(?:[,\s]+{_NAME})*)[,\s]*")
+
+
+def file_like(file: str) -> bool:
+    """Whether the text before the colon of a FILE:NAME reads as a file: it is there, ends like a source file, or is a
+    glob, which main() refuses. A glob has a `/` or starts with `*` and holds no space: other text with `*`, `?` or
+    `[` is not taken for one.
+    """
+    if os.path.exists(file) or os.path.splitext(file)[1][1:] in PATH_SUFFIXES:
+        return True
+    return has_glob(file) and ("/" in file or os.sep in file or file.startswith("*")) and not re.search(r"\s", file)
+
+
+def several_file_names(arg: str) -> bool:
+    """Whether `arg` holds more than one FILE:NAME or FILE:LINE, which is refused: each is its own argument."""
+    if ":" not in arg or arg.startswith(("-", "#")) or os.path.exists(arg):
+        return False
+    if (m := FILE_NAMES.fullmatch(arg)) and os.path.isfile(m[1]):
+        return False  # a FILE with a space or colon in it
+    parts = [word.rpartition(":") for word in re.split(r"[,\s]+", arg)]
+    found = [f for f, _, n in parts if f and n[:1] not in ("", "/", "\\") and not f.endswith(":") and file_like(f)]
+    return len(found) > 1
+
+
+def scoped_in(arg: str) -> tuple[str, list[str], list[str]] | None:
+    """FILE, its names and the lines for what stands among them and is no name, of a FILE:NAME[,NAME...] argument;
+    else None, also when it holds no name at all: a FILE:LINE, a REF:path, or files alone, see only_files().
+    """
+    m = FILE_NAMES.fullmatch(arg)
+    if not m or arg.startswith(("-", "#")) or os.path.exists(arg) or LOCATION.fullmatch(arg) or several_file_names(arg):
+        return None
+    file, tail = m[1], m[2]
+    # A FILE that is not there and has a space, with words after the colon, is a text such as a heading.
+    if not file_like(file) or (not os.path.exists(file) and re.search(r"\s", file) and re.search(r"\s", tail)):
+        return None
+    names: list[str] = []
+    lines: list[str] = []
+    for word in NAME_WORDS.findall(tail):
+        # A file beside FILE, not spelled as a path: a suffix readdef does not know, as in `x.def`. A name without
+        # a suffix, as `main` beside a binary, stays one.
+        if (os.path.splitext(word)[1] or looks_like_path(word)) and is_file_of(word, file):
+            lines.append(not_a_name(file, word))
+        elif (valid_name(word) or (language_of(file) == "bash" and DASHED.fullmatch(word))) and not looks_like_path(
+            word
+        ):
+            names.append(word)
+        else:
+            lines.append(f"readdef: {shown(file)}:{shown(word)}: {shown(word)} is not a name, and no such file")
+    return (file, list(dict.fromkeys(names)), lines) if names else None
 
 
 def file_ranges(argv: list[str]) -> list[str]:
@@ -3171,7 +3421,7 @@ def file_ranges(argv: list[str]) -> list[str]:
 
 
 def arguments(
-    argv: list[str],
+    argv: list[str], scoped: dict[str, list[str]], others: list[str] | None = None
 ) -> tuple[list[str], list[str], list[str], list[tuple[str, int, int | None]], dict[str, str], dict[str, str]]:
     """The names asked for, the headings, the paths, the file, line and last line of each FILE:LINE (None but for a
     range, 0 for the whole file, -1 for one that runs to the end or starts from it), for each name that is also an
@@ -3179,6 +3429,7 @@ def arguments(
     the folder named first with a name after it stays a path, a bare one prints its files when the name is not
     found. Without a name or heading, a PATH that is a file is among the locations, as lines 1 to 0 (its last), and
     not among the paths. A path may not exist: see missing_path(). Globs are expanded before this reads them.
+    The names of each FILE:NAME are put in `scoped`, by file, and the lines for what is wrong in one in `others`.
     """
     requests: list[str] = []
     headings: list[str] = []
@@ -3186,6 +3437,7 @@ def arguments(
     locations: list[tuple[str, int, int | None]] = []
     files: dict[str, str] = {}
     folders: dict[str, str] = {}
+    others = [] if others is None else others
     if argv[:1] in (["-h"], ["--help"]):
         raise BadUse(USAGE)
     argv = file_ranges(argv)
@@ -3221,7 +3473,13 @@ def arguments(
     markdown = any(arg.lower().endswith(MARKDOWN) and os.path.isfile(arg) for arg in argv)
     for i, arg in enumerate(argv):
         pathlike = looks_like_path(arg) or (i == 0 and folder_first)
-        if os.path.exists(arg) and (i or pathlike):
+        if several_file_names(arg):
+            others.append(f"readdef: {shown(arg)}: give each FILE:NAME as its own argument")
+        elif found := scoped_in(arg):
+            file, names, lines = found
+            scoped[not_stdin(file)] = list(dict.fromkeys([*scoped.get(not_stdin(file), []), *names]))
+            others += lines
+        elif os.path.exists(arg) and (i or pathlike):
             paths.append(not_stdin(arg))
             if os.path.isfile(arg):
                 locations.append((paths[-1], 1, 0))  # here, to keep its place among the FILE:LINE
@@ -3235,9 +3493,15 @@ def arguments(
         # With a newline before the last character of its file, an argument is a location only of a file that is there.
         elif (m := LOCATION.fullmatch(arg)) and ("\n" not in m[1][:-1] or os.path.isfile(m[1])):
             locations += [(not_stdin(m[1]), *spot) for spot in spots_of(m[2])]
+        elif arg in REV_ERRORS:
+            paths.append(arg)  # resolve_rev_args() says why it is not read
         else:
-            names = [RAW_PREFIX.sub("", part) for part in re.split(r"[,\s]+", arg) if part]
+            names = [RAW_PREFIX.sub("", part) for part in NAME_WORDS.findall(arg)]
             valid = bool(names) and all(valid_name(name) for name in names)
+            # Words with spaces between them, as `read-only mode`, are names only when each is an identifier.
+            if valid and len(names) > 1 and len(arg.split()) > 1:
+                parts = [part for name in names for part in SEPARATOR.split(name) if part[:1] != "`"]
+                valid = all(IDENT.fullmatch(part) for part in parts)
             # A quoted argument with a space: names, unless a Markdown file is named or it is no list of names.
             if arg[:1] != "-" and len(arg.split()) > 1 and (markdown or not (valid or pathlike)):
                 headings.append(arg)
@@ -3263,10 +3527,12 @@ def arguments(
             else:
                 raise BadUse(unknown_option(arg, argv) if arg[:1] == "-" else USAGE)
     # The folder of the first name, given again as a PATH, is one: it limits the search as any other does.
-    if not folder_first and argv and os.path.normpath(argv[0]) in {os.path.normpath(path) for path in paths}:
+    if not folder_first and argv and normalized(argv[0]) in {normalized(path) for path in paths}:
         folders.pop(argv[0], None)
     if requests or headings:  # a file is then only a place to search
         locations = [location for location in locations if location[2] != 0]
+    elif scoped or others:  # a folder is where plain names are looked up, and there are none
+        paths = [path for path in paths if not os.path.isdir(path)]
     else:
         paths = [path for path in paths if not os.path.isfile(path)]
         if not paths and not locations:
@@ -3288,7 +3554,7 @@ def file_list(folders: list[str], errors: list[str] | None = None) -> list[str]:
         errors.extend(
             line.removeprefix("rg: ") for line in r.stderr.decode(errors="replace").splitlines() if line.strip()
         )
-    return [os.path.normpath(os.fsdecode(file)) for file in r.stdout.split(b"\0") if file]  # as ast-grep
+    return [normalized(os.fsdecode(file)) for file in r.stdout.split(b"\0") if file]  # as ast-grep
 
 
 def glob_rx(pattern: str) -> re.Pattern[str]:
@@ -3348,6 +3614,7 @@ def expand_glob(pattern: str, *, with_folders: bool = False) -> list[str]:
     folders_only = pattern.endswith("/")  # a trailing slash matches folders, never files
     if folders_only:
         pattern = pattern.rstrip("/")
+    pattern = slashed(pattern)
     head = re.split(r"[*?[]", pattern, maxsplit=1)[0]
     root = os.path.dirname(head) if "/" in head else ""
     listed = set(file_list([root or "."]))
@@ -3359,7 +3626,7 @@ def expand_glob(pattern: str, *, with_folders: bool = False) -> list[str]:
                 folders.add(folder)
                 folder = os.path.dirname(folder)
     try:
-        rx = glob_rx(os.path.normpath(pattern))
+        rx = glob_rx(normalized(pattern))
     except re.error:
         return []
     out = [] if folders_only else sorted(file for file in listed if rx.fullmatch(file))
@@ -3415,6 +3682,70 @@ def scripts_under(folders: list[str], names: list[str]) -> list[str]:
     return found
 
 
+# Files above this many bytes are searched all the same: ast-grep says that it skips one that is too large.
+NARROW_BYTES = 1_000_000
+
+
+def python_text(path: str) -> str | None:
+    """The text of `path`; None when ast-grep would skip it with a reason, or it cannot tell."""
+    try:
+        with open(path, "rb") as f:
+            data = f.read(NARROW_BYTES + 1)
+        return None if len(data) > NARROW_BYTES else data.decode("utf-8-sig")
+    except (OSError, UnicodeError, MemoryError):
+        return None
+
+
+def may_define(path: str, names: list[str]) -> bool:
+    """False only when the Python file `path` can have no definition of the plain `names`; True when it cannot tell.
+
+    Looser than the rules of rules(): `def`, `class` or `type` before the name, `=` or `:` after it, or a place in a
+    list of assignment targets. A file that ast-grep would skip with a reason stays.
+    """
+    text = python_text(path) if language_of(path) == "python" else None
+    if text is None:
+        return True
+    for name in names:
+        if name not in text:
+            continue
+        rx = re.escape(name)
+        # a space, a line break, a `\\` or a comment
+        gap = r"(?:[\s\\]|#[^\n]*\n)"
+        if re.search(rf"\b(?:def|class|type){gap}+{rx}\b", text):
+            return True
+        word = rf"{rx}(?<![\w.$]{rx})(?![\w$])"
+        # `-> Name:` ends a signature.
+        if re.search(rf"{word}(?<!-> {rx})(?:[ \t\r\f]|\\\r?\n)*(?:=(?!=)|:)", text):
+            return True
+        if any(in_targets(text, m.start(), m.end()) for m in re.finditer(rf"{word}{gap}*[,)\]]", text)):
+            return True
+    return False
+
+
+def in_targets(text: str, start: int, end: int) -> bool:
+    """Whether the name at `start`, with a `,` or a closing bracket just before `end`, may be one of a list of
+    assignment targets: it starts a line or follows a separator, and a `=` comes before the statement ends.
+    """
+    before = text[text.rfind("\n", 0, start) + 1 : start].rstrip()
+    if before and before[-1] not in ",([;:=*":
+        return False
+    at = end - 1
+    while True:
+        stop = text.find("\n", at)
+        line = text[at : len(text) if stop < 0 else stop]
+        if "=" in line:
+            return True
+        if stop < 0:
+            return False
+        at = stop + 1
+        # A statement goes on to the next line inside brackets and after a `\\`.
+        ends = (line.rstrip(), line.partition("#")[0].rstrip())
+        if all(code and code[-1] not in ",([\\" for code in ends):
+            rest = text[at : at + 200].lstrip()
+            if not rest.startswith((",", ")", "]", "#")):
+                return False
+
+
 def find(
     names: list[str], paths: list[str]
 ) -> tuple[list[dict], str, list[list[str]], list[dict], bool, list[str] | None] | None:
@@ -3426,10 +3757,34 @@ def find(
     if candidates is None:
         targets = paths + scripts_under(folders, names)
     else:
-        targets = [path for path in paths if os.path.isfile(path)] + candidates
+        named = [path for path in paths if os.path.isfile(path)]
+        targets = named + candidates
+        if folders and not any(map(is_pattern, names)):
+            found = find_narrowed(names, named, candidates)
+            if found is not None:
+                return (*found, candidates)
     languages = None if folders else languages_of(targets)
     searched = search(targets, rules(names, languages=languages), names)
     return None if searched is None else (*searched, candidates)
+
+
+def find_narrowed(
+    names: list[str], named: list[str], candidates: list[str]
+) -> tuple[list[dict], str, list[list[str]], list[dict], bool] | None:
+    """search() of `named` and the `candidates` that may_define() keeps, when that finds every one of `names`; else
+    None with nothing printed, as the lines on a name that is not found need the search of all of them.
+    """
+    kept = [path for path in candidates if may_define(path, names)]
+    if len(kept) == len(candidates) or not (named or kept):
+        return None
+    printed, errors = io.StringIO(), len(SCAN_ERRORS)
+    with contextlib.redirect_stdout(printed):
+        searched = search(named + kept, rules(names), names)
+    if searched is None or not set(names) <= {name_of(m)[3] for m in searched[0] + searched[3]}:
+        del SCAN_ERRORS[errors:]  # the search of all of them says it
+        return None
+    sys.stdout.write(printed.getvalue())
+    return searched
 
 
 # line and column: where the name is.
@@ -3438,7 +3793,7 @@ Def = namedtuple("Def", "path first last name line column")
 
 def not_read(lost: list[list[str]]) -> set[str]:
     """The paths that ast-grep crashed on, from scan()'s groups."""
-    return {os.path.normpath(path) for group in lost for path in group}
+    return {normalized(path) for group in lost for path in group}
 
 
 def places(matches: list[dict]) -> dict[tuple[str, str], list[tuple[int, int]]]:
@@ -3464,7 +3819,7 @@ def outline(
     --outline lists. None when ast-grep fails.
     `what` starts the line that says why a file is not searched.
     """
-    every = rules([IDENT.pattern], variables=variables, languages=languages_of(paths))
+    every = rules([""], variables=variables, languages=languages_of(paths))
     searched = search(paths, every, [""])
     if searched is None:
         return None
@@ -3527,7 +3882,7 @@ def statements_in(paths: list[str]) -> dict[str, list[tuple[int, int]]] | None:
             command = [program, "scan", "--inline-rules", rules_text, "--json=compact"]
             command += ["--no-ignore", "hidden", "--inspect=entity", "--"]
             try:
-                matches, _, _, _ = scan(command, c_like, BATCH)
+                matches, _, _, _ = scan(command, c_like, room_for("", rules_text))
             except ScanError:
                 return None
             collect(matches)
@@ -3794,18 +4149,21 @@ def per_folder(paths: list[str]) -> Counter:
     return Counter(os.path.dirname(path) or "." for path in paths)
 
 
-def folder_counts(counts: Counter, room: int) -> str:
+def folder_counts(counts: Counter, room: int, *, apart: bool = False) -> str:
     """The folders of `counts` with their number each, the deepest folders counted in their parents until that takes
-    at most `room` characters or one folder is left; "" when `counts` holds one folder to begin with.
+    at most `room` characters or one folder is left; "" when `counts` holds one folder to begin with. With `apart`,
+    where the parents would be one folder, which says nothing, the folders with the most that fit are named and the
+    others counted together.
     """
     if len(counts) < 2:
         return ""
 
     def depth(folder: str) -> int:
-        return 0 if folder == "." else os.path.normpath(folder).count(os.sep) + 1
+        return 0 if folder == "." else normalized(folder).count("/") + 1
 
     while True:
-        said = ", ".join(f"{quoted(folder)} ({count})" for folder, count in sorted(counts.items()))
+        order = sorted(counts.items(), key=lambda item: (set_apart(os.path.join(item[0], "_")), item[0]))
+        said = ", ".join(f"{quoted(folder)} ({count})" for folder, count in order)
         if len(said) <= room or len(counts) == 1:
             return said
         deepest = max(map(depth, counts))
@@ -3814,7 +4172,25 @@ def folder_counts(counts: Counter, room: int) -> str:
             merged[os.path.dirname(folder) or "." if depth(folder) == deepest else folder] += count
         if merged == counts:
             return said
+        if apart and len(merged) == 1:
+            return most_counted(counts, room)
         counts = merged
+
+
+def most_counted(counts: Counter, room: int) -> str:
+    """The folders of `counts` with the most, source folders first, within `room` characters, and in one figure what
+    the others hold.
+    """
+    order = sorted(counts, key=lambda folder: (set_apart(os.path.join(folder, "_")), -counts[folder], folder))
+    said: list[str] = []
+    for folder in order:
+        part = f"{quoted(folder)} ({counts[folder]})"
+        if said and len(", ".join([*said, part])) > room:
+            break
+        said.append(part)
+    if others := order[len(said) :]:
+        said.append(f"{sum(counts[folder] for folder in others)} in {len(others)} other folders")
+    return ", ".join(said)
 
 
 def left_out_line(cap: int, left: list[tuple[str, str]], names: bool) -> str:
@@ -3851,7 +4227,7 @@ def names_by_folder(paths: list[str], room: int) -> str:
     for path in paths:
         folder, name = os.path.split(as_argument(rev_display(path)))
         groups.setdefault(folder or ".", []).append(name)
-    order = sorted(groups, key=lambda folder: (is_test_file(folder + "/"), folder))
+    order = sorted(groups, key=lambda folder: (set_apart(os.path.join(folder, "_")), folder))
     lines = {folder: f"{quoted(folder)}/: {' '.join(map(quoted, groups[folder]))}\n" for folder in order}
     if sum(map(len, lines.values())) <= room:
         return "".join(lines.values())
@@ -3868,7 +4244,7 @@ def names_by_folder(paths: list[str], room: int) -> str:
             taken += 1
         if taken:
             out += line + "\n"
-        left += [os.path.join(folder, name) for name in groups[folder][taken:]]
+        left += [slashed(os.path.join(folder, name)) for name in groups[folder][taken:]]
     counted = folder_counts(per_folder(left), kept)
     if not counted:  # all in one folder
         counted = f"{quoted(os.path.dirname(left[0]))} ({len(left)})"
@@ -3889,8 +4265,77 @@ TEST_FILE = lazy(r"(?i)(?:^|[/\\])(?:tests?|testing)(?:[/\\]|$)|(?:^|[._-])tests
 
 
 def is_test_file(path: str) -> bool:
-    """Whether `path` reads as a test file; a folder outline that names its files names those of tests last."""
+    """Whether `path` reads as a test file."""
     return bool(TEST_FILE.search(path))
+
+
+# Folders of examples, of test data, of benchmarks and of code from elsewhere. Their files, test files and minified
+# files come after the others, see set_apart().
+SUPPORT_FOLDERS = frozenset(
+    "example examples fixture fixtures __fixtures__ __mocks__ testdata benchmark benchmarks deps vendor".split()  # noqa: SIM905
+)
+# The files and folders that the running command was given to search or print, see name_paths(): set_apart() judges
+# only what is below. A folder has the start of the paths below it, and whether it reads_as_support() itself.
+NAMED_FILES: set[str] = set()
+NAMED_FOLDERS: dict[str, tuple[str, bool]] = {}
+SET_APART: dict[str, bool] = {}  # what set_apart() answered since the last name_paths()
+
+
+def name_paths(paths: Iterable[str], *, anew: bool = True) -> None:
+    """Note `paths` as the files and folders given by name, `anew` instead of those noted before."""
+    if anew:
+        NAMED_FILES.clear()
+        NAMED_FOLDERS.clear()
+    SET_APART.clear()
+    cwd = slashed(os.getcwd()).rstrip("/") + "/"
+    for named in map(normalized, paths):
+        if not os.path.isdir(named):
+            NAMED_FILES.add(named)
+            continue
+        # Of an absolute folder outside the current one, only its own name says what it holds.
+        if named.startswith(cwd):
+            root = named.removeprefix(cwd)
+        else:
+            root = os.path.basename(named) if os.path.isabs(named) else named
+        prefix = "" if named == "." else named.rstrip("/") + "/"
+        NAMED_FOLDERS[named] = prefix, reads_as_support(root + "/")
+
+
+def reads_as_support(path: str) -> bool:
+    """Whether `path`, a file or a folder with a final slash, reads as a test or minified file or as in one of
+    SUPPORT_FOLDERS.
+    """
+    *folders, name = path.lower().split("/")
+    # The file name by itself too: TEST_FILE sees the start of a name only at the start of the text.
+    test = is_test_file(path) or is_test_file(name)
+    return test or name.endswith(".min.js") or not SUPPORT_FOLDERS.isdisjoint(folders)
+
+
+def set_apart(path: str) -> bool:
+    """Whether the file `path` comes after the others in a result over folders: below a searched folder, it
+    reads_as_support(). Never a file given by its name, nor one below a given folder that reads so itself.
+    """
+    if (answer := SET_APART.get(path)) is None:
+        answer = SET_APART[path] = below_named(normalized(path))
+    return answer
+
+
+def below_named(path: str) -> bool:
+    """set_apart() of the normalized() `path`, not yet cached."""
+    if path in NAMED_FILES or path in NAMED_FOLDERS:
+        return False
+    below = path
+    for prefix, support in NAMED_FOLDERS.values():
+        if path.startswith(prefix):
+            if support:
+                return False
+            below = path.removeprefix(prefix)
+    return reads_as_support(below)
+
+
+def source_first(files: Iterable[str]) -> list[str]:
+    """`files` in order, those that are set_apart() after the others."""
+    return sorted(files, key=lambda file: (set_apart(file), file))
 
 
 def outlined(argv: list[str], typed: list[str] | None = None) -> int:
@@ -4005,6 +4450,7 @@ def outlined(argv: list[str], typed: list[str] | None = None) -> int:
         print(f"readdef: not outlined beside an argument that is not there: {' '.join(left_out)}")
     for arg in lost:
         print(said[arg])
+    name_paths(path for path, _ in items)
     # A folder outlines the files a folder search reads, minus what is already outlined: named files win wherever
     # they are given, and earlier folders win over later ones. A folder with no files says so.
     named = {os.path.realpath(path) for path, is_folder in items if not is_folder}
@@ -4020,7 +4466,7 @@ def outlined(argv: list[str], typed: list[str] | None = None) -> int:
         # one by one, so they cannot push the definitions out or fail the call. A folder a glob matched that holds
         # no covered files is skipped silently too; a named folder says so, as before.
         errors: list[str] = []
-        files = sorted(f for f in file_list([path], errors) if language_of(f) or f.lower().endswith(MARKDOWN))
+        files = source_first(f for f in file_list([path], errors) if language_of(f) or f.lower().endswith(MARKDOWN))
         for error in errors:
             failed = True
             print(f"readdef: not searched: {error}")
@@ -4044,7 +4490,7 @@ def outlined(argv: list[str], typed: list[str] | None = None) -> int:
         if result is None:
             return 2
         defs, cut, unsearched, crashed, _ = result
-        code_paths = {os.path.normpath(path) for path, _ in code_items}
+        code_paths = {normalized(path) for path, _ in code_items}
         failed |= bool(cut) or bool(unsearched) or bool(crashed & code_paths)
         defs_of = {path: defs[path] for path, _ in code_items}
     ranged = {real: asked for real, asked in ranged.items() if real not in whole}
@@ -4252,7 +4698,7 @@ def braces_around(code: list[str], line: int, column: int) -> list[str]:
     heads: list[str] = []  # for each open brace, what stands before it
     head = ""
     for text in [*code[: line - 1], code[line - 1][:column]]:
-        for part in re.split(r"([{};])", text):
+        for part in re.split(r"([{};])", text.removesuffix("\r")):
             if part == "{":
                 heads.append(head)
             elif part == "}" and heads:
@@ -4312,6 +4758,268 @@ def is_in(wanted: list[str], chain: list[str]) -> bool:
     return all(name in rest for name in wanted[:-1])
 
 
+def chains(definition: Def, defs: list[Def], lines: list[str], code: list[str]) -> tuple[list[str], ...]:
+    """The containers() of `definition` in the three ways a request can name them: as they are, without `prototype`
+    and `this`, so that `Foo.x` also names `Foo.prototype.x`, and also without the constructor of a `this.x`.
+    """
+    chain = containers(definition, defs, lines, code)
+    bare = [part for part in chain if part not in ("prototype", "this")]
+    short = [
+        part
+        for part, inner in zip(chain, [*chain, definition.name][1:], strict=True)
+        if part not in ("prototype", "this") and (part, inner) != ("constructor", "this")
+    ]
+    return chain, bare, short
+
+
+def chains_of(
+    name: str, spans: set[tuple[str, int, int]], at: dict[tuple[str, str], list[tuple[int, int]]]
+) -> dict[tuple[str, int, int], tuple[list[str], ...]]:
+    """chains() of each of `spans`, definitions of `name`; {} when ast-grep fails."""
+    outlined = outline(sorted({span[0] for span in spans}))
+    if outlined is None:
+        return {}
+    by_path, _, _, unread, _ = outlined
+    files: dict[str, tuple[list[str], list[str]]] = {}
+    held: dict[tuple[str, int, int], tuple[list[str], ...]] = {}
+    for span in spans:
+        path = span[0]
+        if normalized(path) in unread:
+            continue
+        if path not in files:
+            try:
+                files[path] = blanked(path)
+            except (OSError, MemoryError):
+                continue
+        held[span] = chains(define(at, name, span), by_path[path], *files[path])
+    return held
+
+
+def innermost(ways: tuple[list[str], ...]) -> set[str]:
+    """The containers by which `Class.name` asks for the definition that has the chains() `ways`."""
+    return {chain[-1] for chain in ways if chain}
+
+
+def as_request(owner: str, name: str) -> str:
+    """The request for the `name` that `owner` holds, as an argument."""
+    request = f"{owner}.{name}"
+    # As an argument, `a.sh` or an existing `a.b` is read as a path.
+    if os.path.exists(request) or os.path.splitext(request)[1][1:] in PATH_SUFFIXES:
+        return f"{owner}#{name}"
+    return request
+
+
+def set_qualified(
+    name: str,
+    held: dict[tuple[str, int, int], tuple[list[str], ...]],
+    cooked: dict[tuple[str, int, int], tuple[str, int, int]],
+) -> None:
+    """Note in QUALIFIED what each definition of `name` in `held`, of chains_of(), is in. `cooked` has for each the
+    span that is printed.
+    """
+    for span, (_, _, short) in held.items():
+        # `constructor.name` is what a constructor's own locals would give: no class. A C macro that makes definitions,
+        # as TEST_F, is in a namespace at most, which tells them not apart.
+        macro = MACRO.fullmatch(name) and os.path.splitext(span[0])[1][1:] in C_SUFFIXES
+        if short and short[-1] != "constructor" and not macro and IDENT.fullmatch(short[-1]) and IDENT.fullmatch(name):
+            QUALIFIED[cooked[span]] = as_request(short[-1], name)
+
+
+def qualify(
+    name: str,
+    listed: list[tuple[str, int, int]],
+    found: dict[str, set[tuple[str, int, int]]],
+    at: dict[tuple[str, str], list[tuple[int, int]]],
+) -> None:
+    """set_qualified() for the places `listed`, which are printed spans of definitions of `name`, if it has code."""
+    files = {path for path, _, _ in listed}
+    cooked = {span: with_comment(span) for span in found.get(name, ()) if span[0] in files}
+    places_listed = set(listed)
+    set_qualified(name, chains_of(name, {span for span in cooked if cooked[span] in places_listed}, at), cooked)
+
+
+def in_turns(
+    name: str, walked: list[tuple[str, int, int]], variables: set[tuple[str, str, int, int]]
+) -> list[tuple[str, int, int]]:
+    """`walked` with one definition of each folder in turn, so that the first of them are not all of one folder:
+    those of source files first, and of those, variables last.
+    """
+    ranked: dict[tuple[tuple[bool, bool], str], list[tuple[str, int, int]]] = {}
+    for span in sorted(walked):
+        rank = set_apart(span[0]), (name, *span) in variables
+        ranked.setdefault((rank, os.path.dirname(span[0])), []).append(span)
+    turns = [(rank, turn, folder, span) for (rank, folder), held in ranked.items() for turn, span in enumerate(held)]
+    return [span for *_, span in sorted(turns)]
+
+
+def side_by_side(spans: list[tuple[str, int, int]], shown: dict[str, str]) -> tuple[str, int, int, str] | None:
+    """Where more than half of `spans` are in SIBLINGS or more folders with the same parent, and more than half of
+    those in folders whose definitions can all be printed: that parent, the number of those folders, how many of
+    `spans` they hold, and the first of the folders, by `spans`, that can be printed. `shown` has each file's path as
+    it is written.
+    """
+    held: dict[str, list[tuple[str, int, int]]] = {}  # folder -> those in it or below
+    for span in spans:
+        folder = os.path.dirname(shown[span[0]])
+        while folder and folder != os.path.dirname(folder):
+            held.setdefault(folder, []).append(span)
+            folder = os.path.dirname(folder)
+    beside: dict[str, list[str]] = {}
+    for folder in held:
+        beside.setdefault(os.path.dirname(folder), []).append(folder)
+    for parent, folders in sorted(beside.items(), key=lambda item: -len(item[1])):
+        count = sum(len(held[folder]) for folder in folders)
+        if len(folders) >= SIBLINGS and 2 * count > len(spans):
+            fit = [folder for folder in folders if not too_long(held[folder])]
+            if 2 * sum(len(held[folder]) for folder in fit) > count:
+                return parent or ".", len(folders), count, fit[0]
+    return None
+
+
+def may_hold(path: str, owner: str) -> bool:
+    """Whether the file `path` can have something in a container named `owner`. In Python such a container is a class
+    or a def, so the file has that line. shortcut: in other languages a container has too many forms, so the word is
+    enough and a name in thousands of files costs an outline of each; narrow a language when that is measured slow.
+    """
+    word = owner.encode("utf-8", "surrogateescape")
+    try:
+        with open(path, "rb") as f:
+            text = f.read()
+    except (OSError, MemoryError):
+        return False
+    if word not in text:
+        return False
+    if language_of(path) != "python":
+        return True
+    return re.search(rb"\b(?:class|def)[ \t]+" + re.escape(word) + rb"\b", text) is not None
+
+
+def class_request(
+    name: str,
+    sample: list[tuple[str, int, int]],
+    held: dict[tuple[str, int, int], tuple[list[str], ...]],
+    *,
+    found: set[tuple[str, int, int]],
+    cooked: dict[tuple[str, int, int], tuple[str, int, int]],
+    at: dict[tuple[str, str], list[tuple[int, int]]],
+) -> str:
+    """`Class.name` for a Class of the definitions `sample` that has few enough definitions of `name` to have them all
+    printed, else "". `held` is chains_of() `sample` or more, `found` are the definitions of `name` and `cooked` has
+    for each the span that is printed.
+    """
+    owners = dict.fromkeys(owner for span in sample if span in held for owner in sorted(innermost(held[span])))
+    fit = [
+        owner
+        for owner in owners
+        if owner not in ("prototype", "this", "constructor") and IDENT.fullmatch(owner) and IDENT.fullmatch(name)
+    ]
+    files = {path for path, _, _ in found}
+    for owner in fit[:OWNERS_TRIED]:
+        # Only the files that can hold it need an outline.
+        holding = {path for path in files if may_hold(path, owner)}
+        of_file = chains_of(name, {span for span in found if span[0] in holding}, at)
+        its = outermost({cooked[span] for span, ways in of_file.items() if owner in innermost(ways)})
+        if its and not too_long(its):
+            return as_request(owner, name)
+    return ""
+
+
+def short_answer(
+    request: str,
+    walked: list[tuple[str, int, int]],
+    variables: set[tuple[str, str, int, int]],
+    asked: tuple[dict, dict, list[str]],
+) -> tuple[str, list[tuple[str, int, int]]] | None:
+    """For a name with more definitions in searched folders than are printed: the line that counts them by folder and
+    says how to get one, and as many of their places as SHORT_CHARS holds, or SIBLING_PLACES where the line asks for
+    a folder. None when nothing tells them apart, so that none can be asked for alone. `walked` are the definitions,
+    `asked` is as in choose().
+    """
+    found, at, given = asked
+    parts = SEPARATOR.split(request)
+    name = parts[-1]
+    if not found.get(name):  # a heading
+        return None
+    files = {path for path, _, _ in walked}
+    cooked = {span: with_comment(span) for span in found[name]}
+    # A request that already names a container can only be narrowed by folder or file. So can a C macro that makes
+    # definitions, as TEST_F: what it is in is not what tells them apart.
+    macro = MACRO.fullmatch(name) and all(os.path.splitext(path)[1][1:] in C_SUFFIXES for path in files)
+    classed = len(parts) == 1 and not macro
+    if len(files) == 1:
+        searched = set(walked)
+        inside = [span for span in cooked if cooked[span] in searched]
+        ways = chains_of(name, set(inside), at) if classed else {}
+        if len({frozenset(innermost(ways[span])) if span in ways else frozenset() for span in inside}) < 2:
+            return None
+    spans = in_turns(name, walked, variables)
+    by_printed = {printed: span for span, printed in cooked.items()}
+    shown = {path: as_argument(rev_display(path)) for path in files}
+
+    def count_line(listed: int) -> str:
+        cut = f" (first {listed} listed)" if listed < len(spans) else ""
+        return f"readdef: {request}: {len(spans)} definitions, {total_lines(spans)} lines, source not printed{cut}"
+
+    if apart := side_by_side(spans, shown):
+        parent, folders, count, example = apart
+        listed = spans[:SIBLING_PLACES]
+        set_qualified(name, chains_of(name, {by_printed[span] for span in listed}, at), cooked)
+        where = f"{count} of them in {folders} folders side by side in {quoted(parent + '/')}"
+        how = f"readdef {quoted(request)} {quoted(example)}"
+        form = f'"names": {json.dumps([request])}, "paths": {json.dumps([example])}'
+        line = f"{count_line(len(listed))}; {where}; pass the folder you mean, for example with {how} (MCP: {form})"
+        return line, listed
+    first_ones = [by_printed[span] for span in spans[:PLACE_BATCH]]
+    held = chains_of(name, set(first_ones), at)
+    set_qualified(name, held, cooked)
+    first = spans[0]
+    if len(files) == 1:
+        where = f"all in {quoted(shown[first[0]])}"
+    else:
+        folders = per_folder(list(shown[path] for path, _, _ in walked))
+        counted = folder_counts(folders, SHORT_CHARS // 4, apart=True)
+        where = f"by folder: {counted}" if counted else f"all in {quoted(next(iter(folders)) + '/')}"
+    hints, forms = [], []
+    paths = [as_argument(rev_display(path)) for path in given]
+    # With very many paths the command would not be worth its length.
+    if (
+        classed
+        and len(" ".join(paths)) <= SHORT_CHARS // 8
+        and (one := class_request(name, first_ones[:SHORT_ABOVE], held, found=found[name], cooked=cooked, at=at))
+    ):
+        owner = SEPARATOR.split(one)[0]
+        hints.append(f"those in {owner} with readdef " + " ".join(map(quoted, [one, *paths])))
+        forms.append(f'"names": {json.dumps([one])}' + (f', "paths": {json.dumps(paths)}' if paths else ""))
+    if len(files) > 1:
+        of_file: dict[str, list[tuple[str, int, int]]] = {}
+        for span in walked:
+            of_file.setdefault(span[0], []).append(span)
+        # A file whose definitions all fit is printed whole, without a cut at the size limit.
+        file = shown[next((span[0] for span in spans if total_lines(of_file[span[0]]) <= LINES), first[0])]
+        hints.append(f"those of one file with readdef {quoted(request)} {quoted(file)}")
+        forms.append(f'"names": {json.dumps([request])}, "paths": {json.dumps([file])}')
+    elif not hints:
+        location = f"{shown[first[0]]}:{first[1]}-{first[2]}"
+        hints.append(f"one definition with readdef {quoted(location)}")
+        forms.append(f'"locations": {json.dumps([location])}')
+
+    def line(listed: int) -> str:
+        return f"{count_line(listed)}; {where}; read {', or '.join(hints)} (MCP: {'; or '.join(forms)})"
+
+    room = SHORT_CHARS - len(line(len(spans) - 1)) - 1
+    listed: list[tuple[str, int, int]] = []
+    for place, (path, a, b) in enumerate(spans):
+        if place and not place % PLACE_BATCH:
+            batch = {by_printed[span] for span in spans[place : place + PLACE_BATCH]}
+            set_qualified(name, chains_of(name, batch, at), cooked)
+        said = f" ({QUALIFIED[path, a, b]})" if (path, a, b) in QUALIFIED else ""
+        room -= len(f"== {shown[path]}:{a}-{b}{said}\n")
+        if room < 0 and listed:
+            break
+        listed.append((path, a, b))
+    return line(len(listed)), listed
+
+
 def in_containers(
     requests: list[str], found: dict[str, set[tuple[str, int, int]]], at: dict[tuple[str, str], list[tuple[int, int]]]
 ) -> tuple[dict[str, set[tuple[str, int, int]]], dict[str, str], bool, set[str]] | None:
@@ -4344,8 +5052,8 @@ def in_containers(
             continue
         wanted[request] = set()
         others = []
-        for path, first, last in sorted(spans):
-            if os.path.normpath(path) in unread:  # what it is in is not known
+        for path, first, last in sorted(spans, key=lambda span: (set_apart(span[0]), span)):
+            if normalized(path) in unread:  # what it is in is not known
                 continue
             if path not in files:
                 try:
@@ -4353,14 +5061,7 @@ def in_containers(
                 except (OSError, MemoryError):
                     continue  # like a file outline() marked unread: this span is left out
             lines, code = files[path]
-            chain = containers(define(at, name, (path, first, last)), by_path[path], lines, code)
-            # `Foo.x` also names `Foo.prototype.x`, and `this.x` in Foo or in its constructor.
-            bare = [part for part in chain if part not in ("prototype", "this")]
-            short = [
-                part
-                for part, inner in zip(chain, [*chain, name][1:], strict=True)
-                if part not in ("prototype", "this") and (part, inner) != ("constructor", "this")
-            ]
+            chain, bare, short = chains(define(at, name, (path, first, last)), by_path[path], lines, code)
             if is_in(outer, chain) or is_in(outer, bare) or is_in(outer, short):
                 wanted[request].add((path, first, last))
             else:
@@ -4476,6 +5177,9 @@ def words_of(name: str) -> set[str]:
 def near_pattern(name: str) -> str:
     """A ripgrep pattern, for whole words, for `name` and those that difflib may find close to it; in any case."""
     key = bare(name)
+    # The forms below grow with the square of the length: for a longer name, only the name itself.
+    if len(key) > NEAR_KEY:
+        return re.escape(name)
     chars = [re.escape(c) for c in key]
     # Two neighbours swapped: difflib keeps them close, and the forms below miss some of these.
     swapped = ["_?".join([*chars[:i], chars[i + 1], chars[i], *chars[i + 2 :]]) for i in range(len(chars) - 1)]
@@ -4507,7 +5211,7 @@ def rg_words(names: list[str], paths: list[str]) -> dict[str, set[tuple[str, int
         r = subprocess.run([*command, "--", *paths], stdin=subprocess.DEVNULL, capture_output=True, check=False)
     except (OSError, MemoryError):
         return {}
-    named = {os.path.normpath(path): path for path in paths if os.path.isfile(path)}
+    named = {normalized(path): path for path in paths if os.path.isfile(path)}
     seen: dict[str, set[tuple[str, int]]] = {}
     spelling: dict[bytes, str] = {}
     # shortcut: what is behind HINT_BYTES of output is left out, in no fixed order; narrow the pattern if that happens.
@@ -4517,7 +5221,7 @@ def rg_words(names: list[str], paths: list[str]) -> dict[str, set[tuple[str, int
         if not line.isdigit():  # a note about a binary file
             continue
         if raw not in spelling:
-            file = os.path.normpath(os.fsdecode(raw))
+            file = normalized(os.fsdecode(raw))
             spelling[raw] = named.get(file, file)
         seen.setdefault(word.decode(errors="replace"), set()).add((spelling[raw], int(line)))
     return seen
@@ -4536,7 +5240,7 @@ def search_words(names: list[str], paths: list[str]) -> dict[str, set[str]] | No
     command += ["--ignore-case", "--word-regexp", "--no-unicode", "--hidden", "-g", "!.git"]
     command += ["--type-add", f"code:*.{{{','.join(sorted(WALKED))}}}", "--type", "code"]
     command += ["-e", rf"[\w$]*(?:{'|'.join(parts)})[\w$]*", "--", *paths]
-    named = {os.path.normpath(path): path for path in paths}
+    named = {normalized(path): path for path in paths}
     seen: dict[str, set[str]] = {}
     size = 0
     try:
@@ -4554,7 +5258,7 @@ def search_words(names: list[str], paths: list[str]) -> dict[str, set[str]] | No
                         return None
                     raw, null, word = found.rstrip(b"\n").partition(b"\0")
                     if null:  # else a note about a binary file
-                        file = os.path.normpath(os.fsdecode(raw))
+                        file = normalized(os.fsdecode(raw))
                         seen.setdefault(word.decode(errors="replace"), set()).add(named.get(file, file))
             except BaseException:  # leaving would wait for its end
                 rg.kill()
@@ -4639,7 +5343,7 @@ def unparsed_lines(
     @functools.cache
     def quotable(file: str) -> bool:
         """Whether lines of `file` may be printed."""
-        unread = os.path.normpath(file) in refused and language_of(file)
+        unread = normalized(file) in refused and language_of(file)
         if not (unread or holds_unread_code(file)):
             return False
         try:
@@ -4682,11 +5386,8 @@ def unparsed_lines(
                 text = texts[file, number].rstrip("\r")
                 if shown(text) != text:
                     replaced.setdefault(not_stdin(file), []).append(number)
-                if len(text) > CUT:
-                    m = word.search(text)
-                    start = max(m.start() - CUT // 2, 0) if m and m.end() > CUT else 0
-                    end = start + CUT
-                    text = f"{'[cut] ' if start else ''}{text[start:end]}{' [cut]' if end < len(text) else ''}"
+                m = word.search(text)
+                text = cut_around(text, *(m.span() if m else (0, 0)))
                 found.append(f"{not_stdin(file)}:{number}:{shown(text)}")
         if found:
             notes = [note_of(path, line_spans(numbers)).rstrip() for path, numbers in replaced.items()]
@@ -4721,7 +5422,7 @@ def hints(
     named = dict.fromkeys(path for path in paths if os.path.isfile(path))  # in order, and quick to search
     # ast-grep walked the folders, and has a status line for every file that it read.
     status = re.findall(r"^sg: entity\|file\|(.*): language=", OS_ERROR.sub("", stderr), re.M)
-    walked = {os.path.normpath(file) for file in status} if candidates is None else None
+    walked = {normalized(file) for file in status} if candidates is None else None
     # ripgrep reads some ignore files above a folder wrongly, here too.
     listed = None if candidates is None else tree_files(folders)
 
@@ -4779,7 +5480,7 @@ def hints(
 
     # What ast-grep has crashed on is reported already.
     def holding(words: list[str]) -> list[str]:
-        return sorted({file for word in words for _, file, _ in held[word] if os.path.normpath(file) not in broke})
+        return sorted({file for word in words for _, file, _ in held[word] if normalized(file) not in broke})
 
     if files := holding(asked):
         result = search(files, rules(asked), asked)
@@ -4818,45 +5519,45 @@ def hints(
     for name, note in unread.items():
         said[name] = f"{said[name]}; {note}" if name in said else note
     states = status_lines(OS_ERROR.sub("", stderr), paths)
-    refused = {os.path.normpath(path) for path, why, _ in states if why not in ("", "emptyFile")} | broke
+    refused = {normalized(path) for path, why, _ in states if why not in ("", "emptyFile")} | broke
     checked = candidates is not None
     for name, lines in unparsed_lines(names, seen, paths, listed, checked=checked, refused=refused).items():
         said[name] = "\n".join([said.get(name, ""), *lines])
     return said
 
 
-def defined_elsewhere(names: list[str], paths: list[str]) -> dict[str, str]:
+def defined_elsewhere(names: list[str], paths: list[str]) -> tuple[dict[str, str], str]:
     """Where the projects of `paths` (search_area()) define each of `names`, which are not defined under `paths`,
-    outside them: at most three places. Nothing when the files outside `paths` that hold one of the names are too
-    large together.
+    outside them: at most three places. With it, why that search was skipped or stopped (within_bytes()), else "".
 
     Names that are no valid name (a pattern's captured names can hold parentheses) are left out: in rules() they
     would make an invalid regex and fail the search.
     """
     names = [name for name in names if valid_name(name)]
-    areas = sorted({os.path.relpath(area) for path in paths if (area := search_area(path))})
-    files = [file for file in (files_outside(names, areas, paths) if names and areas else []) if has_definitions(file)]
-    if not files or sum(map(os.path.getsize, files)) > ELSEWHERE_BYTES:
-        return {}
+    areas = sorted({slashed(os.path.relpath(area)) for path in paths if (area := search_area(path))})
+    if not names or not areas:
+        return {}, ""
+    files, unlisted, unread = files_outside(names, areas, paths)
+    files, left = within_bytes(files, lambda file: has_definitions(file) and may_define(file, names))
+    why = "; ".join(filter(None, (unlisted or left, unread)))
+    if not files:
+        return {}, why
     # One run of ast-grep, without the second read of C and C++, which takes longer: a .h file is read as C here.
-    command = [
-        "ast-grep",
-        "scan",
-        "--inline-rules",
-        rules(names, languages=languages_of(files)),
-        "--json=compact",
-    ]
+    rule_text = rules(names, languages=languages_of(files))
+    command = ["ast-grep", "scan", "--inline-rules", rule_text, "--json=compact"]
     try:
-        matches = scan([*command, "--no-ignore", "hidden", "--config", no_config(), "--"], files, BATCH)[0]
+        config = no_config()
+        room = room_for(config, rule_text)
+        matches = scan([*command, "--no-ignore", "hidden", "--config", config, "--"], files, room)[0]
     except (ScanError, ValueError):
-        return {}
+        return {}, "; ".join(filter(None, ("the search failed", unread)))
     one_spelling(matches, [])
     found, variables, _ = definitions(matches, [])
     said = {}
     for name, spans in found.items():
         first = sorted(spans, key=lambda span: ((name, *span) in variables, span))[:3]
         said[name] = f"defined at {', '.join(f'{path}:{line}' for path, line, _ in first)} (outside the given paths)"
-    return said
+    return said, why
 
 
 def plain_names(pattern: str) -> list[str]:
@@ -4867,6 +5568,12 @@ def plain_names(pattern: str) -> list[str]:
     text = re.sub(r"\(\?P<[^>]*>|\(\?P=[^)]*\)|\(\?#[^)]*\)|\(\?<[=!]|\(\?[:=!]|\(\?[aiLmsux-]+", " ", text)
     text = re.sub(r"\[[^\]]*\]", " ", text)
     return list(dict.fromkeys(IDENT.findall(text)))
+
+
+def say_unsearched(why: str, names: list[str], away: dict[str, str]) -> None:
+    """The line for a search for definitions outside the given paths that left one of `names` without a place."""
+    if why and any(name not in away for name in names):
+        print(f"readdef: not searched outside the paths: {why}")
 
 
 def not_found_hints(names: list[str], paths: list[str]) -> dict[str, str]:
@@ -4886,7 +5593,8 @@ def not_found_hints(names: list[str], paths: list[str]) -> dict[str, str]:
     seen = rg_words(missed, paths)
     firsts: dict[str, str | tuple] = {}
     reads: list[list[dict]] = []
-    away = defined_elsewhere(missed, paths)
+    away, why = defined_elsewhere(missed, paths)
+    say_unsearched(why, missed, away)
     broke = not_read(lost)
     said = hints(
         missed, paths, stderr, candidates, seen, broke=broke, titles={}, firsts=firsts, reads=reads, known=away
@@ -4934,7 +5642,8 @@ def first_suggestions(
         label = "; ".join(f"not found: {request}; showing {word}" for request in askers[word])
         labels.update(dict.fromkeys(spans, label))
     # A word that was asked for itself has its blocks, and what is said of them, already.
-    blocks = choose([word for word in wanted if word not in requests], wanted, variables, named)
+    words = [word for word in wanted if word not in requests]
+    blocks = choose(words, wanted, variables, named, (found, places(matches + cleaned), None))
     notes = {with_comment(span): tail for span, tail in notes.items()}
     return blocks, notes, labels, {with_comment(span) for span in doubt}
 
@@ -5037,7 +5746,7 @@ def lookup(
     if inherited is None:
         return None
     # A named file that ast-grep crashed on counts also when only the second of the two reads of it did.
-    failed |= cut or bool(crashed_inside & {os.path.normpath(path) for path in code if os.path.isfile(path)})
+    failed |= cut or bool(crashed_inside & {normalized(path) for path in code if os.path.isfile(path)})
     broke = not_read(lost) | crashed_inside  # what ast-grep crashed on
     note = ""
     if broke:
@@ -5109,7 +5818,7 @@ def lookup(
         missed = list(dict.fromkeys(SEPARATOR.split(r)[-1] for r in nowhere))
         titles = {SEPARATOR.split(r)[-1]: other_case[r] for r in nowhere if r in other_case}
         # With `broke`, the place can be in what was not searched under the paths.
-        away = {} if broke else defined_elsewhere(missed, given)
+        away, why = ({}, "") if broke else defined_elsewhere(missed, given)
         said = hints(
             missed, paths, stderr, candidates, seen,
             broke=broke, titles=titles, firsts=firsts, reads=reads, known=away,
@@ -5119,9 +5828,9 @@ def lookup(
         # A name not found may be hidden by a syntax error in a searched file that holds it as a word; their error
         # nodes are collected here alone, in one run over those files, not by the searches above.
         status = re.findall(r"^sg: entity\|file\|(.*): language=", OS_ERROR.sub("", stderr), re.M)
-        walked = {os.path.normpath(file) for file in status} if candidates is None else None
-        chosen = {os.path.normpath(file) for file in candidates or []} | {
-            os.path.normpath(path) for path in paths if os.path.isfile(path)
+        walked = {normalized(file) for file in status} if candidates is None else None
+        chosen = {normalized(file) for file in candidates or []} | {
+            normalized(path) for path in paths if os.path.isfile(path)
         }
         holding = {
             file
@@ -5130,8 +5839,8 @@ def lookup(
             if word.casefold() == name.casefold()
             for file, _ in at
             if has_definitions(file)
-            and os.path.normpath(file) not in broke
-            and (os.path.normpath(file) in chosen or (walked is not None and os.path.normpath(file) in walked))
+            and normalized(file) not in broke
+            and (normalized(file) in chosen or (walked is not None and normalized(file) in walked))
         }
         if holding:
             error_spans(sorted(holding))
@@ -5154,8 +5863,10 @@ def lookup(
                 hint = f"{hint}; {hidden}" if hint else hidden
             said_of = f"readdef: not found: {request}{note}" + (f"; {hint}" if hint else "")
             missing.append(f"{said_of}\n{lines}" if lines else said_of)
+        if why and any(name not in away for name in missed):
+            missing.append(f"readdef: not searched outside the paths: {why}")
     missing += [f"readdef: not found: {heading}" for heading in headings if heading not in sections]
-    blocks = choose(queries, wanted, variables, named)
+    blocks = choose(queries, wanted, variables, named, (found, places(matches + cleaned), given))
     labels: dict[tuple[str, int, int], tuple[str, bool]] = {}
     if near:
         asked = {r: SEPARATOR.split(r)[-1] for r in nowhere}
@@ -5382,7 +6093,8 @@ def heredoc_end(text: str, m: re.Match[str], ends: dict[str, dict[str, list[int]
     if not ends:
         at = 0
         for line in text.split("\n"):
-            for dash, word in (("", line), ("-", line.lstrip("\t"))):
+            bare = line.removesuffix("\r")
+            for dash, word in (("", bare), ("-", bare.lstrip("\t"))):
                 ends.setdefault(dash, {}).setdefault(word, []).append(at + len(line))
             at += len(line) + 1
     word = next(w for w in m.group("single", "double", "bare") if w is not None)
@@ -5535,6 +6247,87 @@ def comment_map(path: str) -> tuple[list[str], list[int | None]]:
     return lines, held
 
 
+# The kinds of a comment in the grammars that do not call it `comment`.
+COMMENT_KINDS = {
+    "rust": ("line_comment", "block_comment"),
+    "java": ("line_comment", "block_comment"),
+    "kotlin": ("line_comment", "multiline_comment"),
+}
+# A string with an f, t or b prefix runs code or holds bytes: no docstring, and nothing that --code leaves out.
+NOT_PLAIN = "{kind: string, regex: '^[rR]?[fFtTbB]'}"
+# A plain Python string that is the first statement of a module, class or function, and all of that statement: in
+# `"doc", launch()` the statement runs code.
+DOCSTRING = (
+    f"{{kind: expression_statement, has: {{any: [{{kind: string, not: {NOT_PLAIN}}}, "
+    f"{{kind: concatenated_string, not: {{has: {NOT_PLAIN}}}}}]}}, all: [{{not: {{has: {{not: {{any: ["
+    "{kind: string}, {kind: concatenated_string}, {kind: comment}]}}}}], inside: {any: ["
+    "{kind: module}, {kind: block, inside: {any: [{kind: function_definition}, {kind: class_definition}]}}]}, "
+    "not: {follows: {not: {kind: comment}, stopBy: end}}}"
+)
+# Holds True for a call with --code, which prints source without the comments on lines of their own.
+CODE_ONLY: list[bool] = []
+# A file -> the numbers of the lines of those comments, for a call with --code.
+LEFT_OUT: dict[str, set[int]] = {}
+
+
+def comment_rules(languages: set[str]) -> str:
+    """The rules for the comments of `languages`, and for the docstrings of Python."""
+    docs = []
+    for lang in sorted(languages):
+        alts = [f"{{kind: {kind}}}" for kind in COMMENT_KINDS.get(lang, ("comment",))]
+        alts += [DOCSTRING] if lang == "python" else []
+        docs.append(f"{{id: {lang}-comment, language: {lang}, rule: {{any: [{', '.join(alts)}]}}}}")
+    return "\n---\n".join(docs)
+
+
+def standalone_lines(data: bytes, spans: list[tuple[int, int]]) -> set[int]:
+    """The numbers of the lines of `data` that the comments at the byte `spans` have to themselves: nothing but
+    comments stands before one on its first line, nor after it on its last. A `#!` line is no comment.
+    """
+    code = bytearray(data.removeprefix(b"\xef\xbb\xbf"))
+    shift = len(data) - len(code)
+    trimmed = []
+    for first, end in spans:
+        a, b = first - shift, end - shift
+        while b > a and data[b + shift - 1] in b"\r\n":  # a Rust doc comment takes its line break along
+            b -= 1
+        if a >= 0 and not (a == 0 and code.startswith(b"#!")):
+            trimmed.append((a, b))
+            code[a:b] = re.sub(rb"[^\n]", b" ", code[a:b])
+    lines: set[int] = set()
+    number, at = 1, 0
+    for a, b in sorted(trimmed):
+        number += code.count(b"\n", at, a)
+        at = a
+        end = code.find(b"\n", b)
+        if not code[code.rfind(b"\n", 0, a) + 1 : a].strip() and not code[b : end if end >= 0 else None].strip():
+            lines.update(range(number, number + code.count(b"\n", a, b) + 1))
+    return lines
+
+
+def leave_out_comments(paths: Iterable[str]) -> None:
+    """Note in LEFT_OUT, for each of the files `paths` that is not there yet, the lines of its comments. A file that
+    ast-grep cannot be asked about keeps its comments.
+    """
+    files = [path for path in dict.fromkeys(paths) if path not in LEFT_OUT and has_definitions(path)]
+    if not files:
+        return
+    LEFT_OUT.update((path, set()) for path in files)
+
+    def note(matches: list[dict], _: list[dict]) -> None:
+        spans: dict[str, list[tuple[int, int]]] = {}
+        for m in matches:
+            place = m["range"]["byteOffset"]
+            spans.setdefault(m["file"], []).append((place["start"], place["end"]))
+        for path in files:
+            if (held := spans.get(normalized(path))) is None:
+                continue
+            with contextlib.suppress(OSError, MemoryError), open(path, "rb") as f:
+                LEFT_OUT[path] = standalone_lines(f.read(), held)
+
+    scan_files(files, comment_rules(present_languages(files)), note)
+
+
 def indent(line: str) -> int:
     return len(line) - len(line.lstrip())
 
@@ -5658,24 +6451,69 @@ def around(line: int, defs: list[Def], lines: list[str]) -> tuple[tuple[int, int
             near.append(f"after: {d.name} {d.path}:{d.first}")
         return "is in no definition" + (f"; {', '.join(near)}" if near else "")
     inner = min(holding, key=lambda d: (d.last - d.first, -d.first, -d.line, -d.column))
-    text = lines[inner.line - 1]
-    head, after = CLASS_HEAD.search(text[: inner.column]), text[inner.column + len(inner.name) :]
+    first = with_comment((inner.path, inner.first, inner.last))[1]
+    if not (long := long_class(inner, defs, lines)):
+        return (first, inner.last), []
+    end, members = long
+    said = f"readdef: {inner.name} runs to line {inner.last}, too long to print around a line; its members:"
+    return (first, end), [said, *members]
+
+
+def long_class(definition: Def, defs: list[Def], lines: list[str]) -> tuple[int, list[str]] | None:
+    """For a class of more than CLASS_LINES lines that has members: the last line of its header, and a line for each
+    member. None for any other definition. `defs` and `lines` are its file's.
+    """
+    text = lines[definition.line - 1]
+    head = CLASS_HEAD.search(text[: definition.column])
+    after = text[definition.column + len(definition.name) :]
     # `struct name make(void)` is a function.
     is_class = CLASS_VALUE.match(after) or (head and not (head[1] in ("struct", "union") and after.startswith("(")))
-    first = with_comment((inner.path, inner.first, inner.last))[1]
-    if not is_class or inner.last - inner.first < CLASS_LINES:
-        return (first, inner.last), []
+    if not is_class or definition.last - definition.first < CLASS_LINES:
+        return None
     members: list[Def] = []
     for d in defs:  # sorted: what holds another comes first
-        inside = (d.line, d.column) > (inner.line, inner.column) and inner.first <= d.first and d.last <= inner.last
-        if inside and not any(m.first <= d.first and d.last <= m.last for m in members):
+        inside = (d.line, d.column) > (definition.line, definition.column) and d.last <= definition.last
+        if inside and d.first >= definition.first and not any(m.first <= d.first and d.last <= m.last for m in members):
             members.append(d)
     if not members:
-        return (first, inner.last), []
-    header = range(inner.line, min(inner.line + 10, inner.last) + 1)
-    end = next((n for n in header if lines[n - 1].rstrip().endswith(("{", ":"))), inner.line)
-    tail = [f"readdef: {inner.name} runs to line {inner.last}, too long to print around a line; its members:"]
-    return (first, end), tail + [f"{d.path}:{d.first} {d.name}" for d in members]
+        return None
+    header = range(definition.line, min(definition.line + 10, definition.last) + 1)
+    code = blanked(definition.path)[1]  # without comments: one may follow what ends the header
+    end = next((n for n in header if code[n - 1].rstrip().endswith(("{", ":"))), definition.line)
+    return end, [f"{d.path}:{d.first} {d.name}" for d in members]
+
+
+def class_outline(span: tuple[str, int, int], limit: int) -> tuple[str, int, int] | None:
+    """For the block `span` of a class that has more than `limit` characters to print: the block of its header, with
+    the list of its members noted in MEMBERS, as FILE:LINE prints a long class. None for any other block.
+    """
+    path, a, b = span
+    if b - a < CLASS_LINES or not has_definitions(path):
+        return None
+    if CODE_ONLY:
+        leave_out_comments([path])
+    try:
+        lines = read_lines(path)
+    except (OSError, MemoryError):
+        return None  # print_blocks() says so
+    dropped = LEFT_OUT.get(path, set())
+    if sum(len(f"{n}:{lines[n - 1]}\n") for n in range(a, min(b, len(lines)) + 1) if n not in dropped) <= limit:
+        return None
+    with contextlib.redirect_stdout(io.StringIO()):  # the file has been searched: what is said of it is said
+        outlined = outline([path])
+    if outlined is None:
+        return None
+    defs = outlined[0].get(path, [])
+    own = next((d for d in defs if d.last == b and d.first >= a), None)  # sorted: what holds another comes first
+    if own is None or not (long := long_class(own, defs, lines)):
+        return None
+    end, members = long
+    said = (
+        f"readdef: {own.name} runs to line {b}, too long to print whole; read a member as the FILE:LINE before its"
+        f" name, other lines as {as_argument(rev_display(path))}:A-B:"
+    )
+    MEMBERS[os.path.realpath(path), a, end] = [said, *members]
+    return path, a, end
 
 
 def name_command(d: Def, defs: list[Def], lines: list[str]) -> list[str]:
@@ -5914,9 +6752,9 @@ CUT_BLOCKS: set[tuple[str, int, int]] = set()
 # A source in the output: where it starts in it, where its lines start and where it ends, its file and its first and
 # last line, where the list of members after its lines ends, 0 without one, and what is said of it above and below
 # the lines, as it is said without them.
-# `guess`: --near printed it, and it was not asked for.
+# `guess`: --near printed it, and it was not asked for. `dropped`: how many of its lines --code leaves out.
 Source = namedtuple(
-    "Source", "start body end path first last members above below excerpt binary guess", defaults=(False,)
+    "Source", "start body end path first last members above below excerpt binary guess dropped", defaults=(False, 0)
 )
 SOURCES: list[Source] = []
 # Where in the output a line that names a place starts -> its file, first and last line, and a count. A line of -e's
@@ -6035,11 +6873,10 @@ DOCS = (*MARKDOWN, ".rst", ".txt", ".adoc")
 
 
 def code_rank(path: str) -> int:
-    """0 for a source file, 1 for documentation, 2 for a test file: the order in which -e prints its hits, so that
-    the room under the size limit goes to code.
+    """0 for a source file, 1 for documentation, 2 for one that is set_apart(): the order in which -e prints its
+    hits, so that the room under the size limit goes to code.
     """
-    name = rev_display(path)
-    return 2 if is_test_file(name) else 1 if name.lower().endswith(DOCS) else 0
+    return 2 if set_apart(path) else 1 if rev_display(path).lower().endswith(DOCS) else 0
 
 
 def around_blocks(
@@ -6068,8 +6905,8 @@ def print_blocks(
     A block in `ranges` gets no warning about its braces.
     A block in `doubt` gets the warning about its braces already when one of the two counts does not match.
     A block in `excerpts` is printed in part: only those runs of its lines, with `...` where lines are left out.
-    With `given`, the real paths of all blocks, their files come in that order instead of by name. With
-    `code_first`, they come by code_rank() first.
+    With `given`, the real paths of all blocks, their files come in that order instead of by name. Without it,
+    those of files that are set_apart() come last, and with `code_first` they come by code_rank() first.
     A block in `labels` has that text on its header; when True goes with it, the block was not asked for and comes
     after the others, so that a small cap leaves it out first.
     """
@@ -6082,15 +6919,19 @@ def print_blocks(
         return (
             labels.get(block[0], ("", False))[1],
             code_rank(block[0][0]) if code_first else 0,
+            not given and set_apart(block[0][0]),
             given.index(os.path.realpath(block[0][0])) if given else 0,
             block[0],
         )
 
+    if CODE_ONLY:
+        leave_out_comments(path for (path, _, _), source in blocks.items() if source)
     for (path, a, b), source in sorted(blocks.items(), key=place):
         label = f" ({labels[path, a, b][0]})" if (path, a, b) in labels else ""
         if not source:
             HITS[sys.stdout.tell()] = rev_display(path), a, b, 0
-            print(f"== {as_argument(rev_display(path))}:{a}-{b}{label}")
+            said = f" ({QUALIFIED[path, a, b]})" if (path, a, b) in QUALIFIED else ""
+            print(f"== {as_argument(rev_display(path))}:{a}-{b}{said}{label}")
             continue
         try:
             # Split on "\n" only, as ast-grep counts lines: splitlines() also splits on a form feed.
@@ -6107,7 +6948,7 @@ def print_blocks(
         whole = f" excerpt, whole: {next_call([(shown_path, f'{a}-{b}')])}" if runs_shown else ""
         print(f"== {as_argument(shown_path)}:{a}-{b}{whole}{label}")
         above = []
-        if note := NOT_PRINTED.get((path, a)):
+        if not CODE_ONLY and (note := NOT_PRINTED.get((path, a))):
             print(note)
             above.append(note)
         listed = MEMBERS.get((os.path.realpath(path), a, b), [])
@@ -6135,10 +6976,14 @@ def print_blocks(
         body = sys.stdout.tell()
         lines = text.split("\n")
         shown_to = a - 1
+        out_of_code, dropped = LEFT_OUT.get(path, set()), 0
         for first, last in runs_shown or [(a, b)]:
             if a <= shown_to < first - 1:  # not before the first one, which has its number
                 print("...")
             for i, t in enumerate(lines[first - 1 : last], first):
+                if i in out_of_code:
+                    dropped += 1
+                    continue
                 if len(t) > CUT and (path, a, b) in CUT_BLOCKS:
                     t = f"{t[:CUT]} [cut]"
                 seen_line(shown_path, i, t)
@@ -6166,6 +7011,7 @@ def print_blocks(
                 bool(runs_shown),
                 "\0" in text,
                 labels.get((path, a, b), ("", False))[1],
+                dropped,
             )
         )
     return failed
@@ -6180,14 +7026,15 @@ def not_stdin(path: str) -> str:
     """`path` as it is given to other programs and printed: they read `-` as their input, and readdef reads an argument
     that starts with `#` as a heading.
     """
-    return os.path.join(".", path) if path == "-" or path.startswith("#") else path
+    path = slashed(path)
+    return f"./{path}" if path == "-" or path.startswith("#") else path
 
 
 def as_argument(path: str) -> str:
     """`path` as a command argument of readdef's own: a leading `-` reads as an option and a leading `#` as a
     heading, so both get a `./` prefix. ripgrep drops a leading `./` from the paths it prints, so a spelling it
     gave can need one."""
-    return os.path.join(".", path) if path[:1] in ("-", "#") else path
+    return f"./{path}" if path[:1] in ("-", "#") else path
 
 
 _SAME_NAME: dict[tuple[str, str], tuple[str, ...]] = {}
@@ -6198,6 +7045,8 @@ def walkable(folder: str) -> bool:
     and holds no home folder, whether the password entry or $HOME names it.
     """
     homes = {os.path.realpath(os.path.expanduser("~"))}
+    if home := os.environ.get("HOME"):  # which expanduser() does not read on Windows
+        homes.add(os.path.realpath(home))
     try:
         import pwd  # noqa: PLC0415 - POSIX only, and only here
 
@@ -6229,11 +7078,44 @@ def search_area(path: str) -> str | None:
     return area if area and walkable(area) else None
 
 
-def files_outside(names: list[str], areas: list[str], paths: list[str]) -> list[str]:
-    """The files under `areas`, and not under `paths`, that hold one of `names` as a word."""
+def files_outside(names: list[str], areas: list[str], paths: list[str]) -> tuple[list[str], str, str]:
+    """The files under `areas`, and not under `paths`, that hold one of `names` as a word; why they could not be
+    listed, else ""; and how many files there could not be read, else "".
+    """
     bases = [os.path.realpath(path) for path in paths]
-    found = with_names(names, areas, time.monotonic() + OUTSIDE_SECONDS) or []
-    return [file for file in found if not under(file, bases)]
+    if all(under(area, bases) for area in areas):
+        return [], "", ""
+    until = time.monotonic() + OUTSIDE_SECONDS
+    refused: set[str] = set()
+    found = with_names(names, areas, until, refused)
+    if found is None:
+        return [], "the search took too long" if time.monotonic() >= until else "the search failed", ""
+    count = sum(not under(file, bases) for file in refused)
+    unread = f"{count} file{'s' if count != 1 else ''} could not be read" if count else ""
+    return [file for file in found if not under(file, bases)], "", unread
+
+
+def within_bytes(files: list[str], counts: Callable[[str], bool]) -> tuple[list[str], str]:
+    """Those of the `files` of a search outside the given paths to parse, and why that is not all that `counts`,
+    else "": a file above ELSEWHERE_BYTES is left out, and every file when the others are above it together.
+    """
+    read: list[str] = []
+    total, why = 0, ""
+    for file in files:
+        try:
+            size = os.path.getsize(file)
+        except OSError:
+            return [], "the search failed"
+        if not counts(file):
+            continue
+        if size > ELSEWHERE_BYTES:
+            why = "a file holding it is too large"
+            continue
+        total += size
+        if total > ELSEWHERE_BYTES:
+            return [], "too many files hold it"
+        read.append(file)
+    return read, why
 
 
 def same_names(bases: list[str]) -> dict[str, tuple[str, ...]]:
@@ -6266,10 +7148,10 @@ def same_names(bases: list[str]) -> dict[str, tuple[str, ...]]:
             wanted = set(todo)
             for file in r.stdout.split(b"\0"):
                 if file:
-                    full = os.path.normpath(os.path.join(area, os.fsdecode(file)))
+                    full = normalized(os.path.join(area, os.fsdecode(file)))
                     base = os.path.basename(full)
                     if base in wanted:
-                        found[base].append(os.path.relpath(full, here))
+                        found[base].append(slashed(os.path.relpath(full, here)))
         for base in todo:
             _SAME_NAME[(area, base)] = tuple(sorted(found[base]))
     return {base: _SAME_NAME.get((area, base), ()) for base in bases}
@@ -6318,10 +7200,22 @@ def json_bytes(value: dict) -> bytes:
     return value["text"].encode() if "text" in value else binascii.a2b_base64(value["bytes"])
 
 
-def rg_lines(pattern: str, paths: list[str]) -> tuple[list[tuple[str, int, str]], list[str]]:
+def cut_around(text: str, start: int, end: int) -> str:
+    """`text`, or when it is longer than CUT, CUT characters of it around its match from `start` to `end`, with
+    `[cut]` on each side that is cut: the first ones when the match ends among them, else those from CUT // 2 before
+    the match.
+    """
+    if len(text) <= CUT:
+        return text
+    first = max(start - CUT // 2, 0) if end > CUT else 0
+    last = first + CUT
+    return f"{'[cut] ' if first else ''}{text[first:last]}{' [cut]' if last < len(text) else ''}"
+
+
+def rg_lines(pattern: str, paths: list[str], *, whole: bool = False) -> tuple[list[tuple[str, int, str]], list[str]]:
     """The path, number and text of each line under `paths` that ripgrep's regex `pattern` finds, in order, and what rg
     says it could not search. The files are those that a NAME is looked up in, without the binary ones in folders;
-    each real file once, a named one as it is named.
+    each real file once, a named one as it is named. A long line is cut around its first match, unless `whole`.
     """
     search = ["--crlf", "--case-sensitive", "-e", pattern]
     listing = ["--files-with-matches", *search]
@@ -6354,8 +7248,11 @@ def rg_lines(pattern: str, paths: list[str]) -> tuple[list[tuple[str, int, str]]
             text = json_bytes(data["lines"]).decode(errors="surrogateescape").rstrip("\r\n")
             if "\0" in text:
                 text = "[binary line]"
-            elif len(text) > CUT:
-                text = f"{text[:CUT]} [cut]"
+            elif not whole and len(text) > CUT:
+                raw = json_bytes(data["lines"])
+                match = (data["submatches"] or [{"start": 0, "end": 0}])[0]  # its offsets count bytes
+                start, end = (len(raw[: match[at]].decode(errors="surrogateescape")) for at in ("start", "end"))
+                text = cut_around(text, start, end)
             found.append((os.fsdecode(json_bytes(data["path"])), data["line_number"], text))
     return sorted(found), errors
 
@@ -6505,13 +7402,262 @@ def sections_around(
     return inner, names
 
 
+def has_part(*selectors: str) -> str:
+    """The rule part that sets $B, and $A, to the children that `selectors` name."""
+    parts = [f"{{has: {{{child}, pattern: ${name}}}}}" for name, child in zip("BA", selectors, strict=False)]
+    return f"all: [{', '.join(parts)}]"
+
+
+# By language, the statements whose header decides whether a line inside them runs, and `try`, whose `else` needs
+# it; each with how to find its body, "" for one whose header is its first line or ends at a word of HEADER_ENDS.
+_C_BLOCKS = {
+    "if_statement": ("field: consequence", "field: alternative"),
+    "for_statement": ("field: body",),
+    "while_statement": ("field: body",),
+    "do_statement": (),
+    "switch_statement": ("field: body",),
+    "case_statement": (),
+}
+_JS_BLOCKS = {
+    **{kind: _C_BLOCKS[kind] for kind in _C_BLOCKS if kind != "case_statement"},
+    "for_in_statement": ("field: body",),
+    "switch_case": ("field: body",),
+    "switch_default": ("field: body",),
+    "catch_clause": ("field: body",),
+}
+DECIDING = {
+    "python": {
+        "if_statement": ("field: consequence",),
+        "elif_clause": ("field: consequence",),
+        "else_clause": (),
+        "for_statement": ("field: body",),
+        "while_statement": ("field: body",),
+        "try_statement": (),
+        "except_clause": ("kind: block",),
+        "match_statement": ("field: body",),
+        "case_clause": ("field: consequence",),
+    },
+    "bash": dict.fromkeys(
+        (
+            "if_statement",
+            "elif_clause",
+            "else_clause",
+            "for_statement",
+            "c_style_for_statement",
+            "while_statement",
+            "case_statement",
+            "case_item",
+        ),
+        (),
+    ),
+    "javascript": _JS_BLOCKS,
+    "typescript": _JS_BLOCKS,
+    "tsx": _JS_BLOCKS,
+    "c": _C_BLOCKS,
+    "cpp": {**_C_BLOCKS, "for_range_loop": ("field: body",), "catch_clause": ("field: body",)},
+    "java": {
+        **{kind: _C_BLOCKS[kind] for kind in _C_BLOCKS if kind not in ("switch_statement", "case_statement")},
+        "enhanced_for_statement": ("field: body",),
+        "switch_expression": ("field: body",),
+        "switch_block_statement_group": ("not: {kind: switch_label}",),
+        "switch_rule": ("not: {kind: switch_label}",),
+        "catch_clause": ("field: body",),
+    },
+    "kotlin": {
+        "if_expression": ("field: consequence", "field: alternative"),
+        **dict.fromkeys(("for_statement", "while_statement", "when_entry"), ("kind: control_structure_body",)),
+        "do_while_statement": (),
+        "when_expression": ("kind: when_entry",),
+        "catch_block": (),
+    },
+    "go": {
+        "if_statement": ("field: consequence", "field: alternative"),
+        "for_statement": ("field: body",),
+        **dict.fromkeys(
+            ("expression_switch_statement", "type_switch_statement", "select_statement"),
+            ("any: [{kind: expression_case}, {kind: type_case}, {kind: default_case}, {kind: communication_case}]",),
+        ),
+        **dict.fromkeys(
+            ("expression_case", "type_case", "default_case", "communication_case"), ("kind: statement_list",)
+        ),
+    },
+    "rust": {
+        "if_expression": ("field: consequence", "field: alternative"),
+        "for_expression": ("field: body",),
+        "while_expression": ("field: body",),
+        "loop_expression": ("field: body",),
+        "match_expression": ("field: body",),
+        "match_arm": ("field: value",),
+        "let_declaration": ("field: alternative",),  # `let PATTERN = x else {`
+    },
+}
+# The arms that a line with nothing but a label, right before, also leads into.
+ARMS = frozenset(("case_statement", "switch_case", "switch_default"))
+# Where the header of a statement ends that has no body to end it at.
+HEADER_ENDS = {
+    "if_statement": r"\bthen\b",
+    "elif_clause": r"\bthen\b",
+    "for_statement": r"\bdo\b",
+    "c_style_for_statement": r"\bdo\b",
+    "while_statement": r"\bdo\b",
+    "case_statement": r"\bin\b",
+}
+COMMENT_LINE = lazy(r"\s*(?://|#|/\*|\*|$)")
+
+
+def deciding_rules(languages: set[str]) -> str:
+    """The rules that find the statements of DECIDING in `languages`; the id is the language and the kind."""
+    docs = []
+    for language in sorted(languages & DECIDING.keys()):
+        for kind, parts in DECIDING[language].items():
+            alts = [f"{{kind: {kind}, {has_part(*parts[:n])}}}" for n in range(len(parts), 0, -1)]
+            alts.append(f"{{kind: {kind}}}")
+            docs.append(f"{{id: {language}:{kind}, language: {language}, rule: {{any: [{', '.join(alts)}]}}}}")
+    return "\n---\n".join(docs)
+
+
+class Statement:
+    """A match of deciding_rules(): its kind, first and last line (from 1), bytes, and its body and alternative."""
+
+    def __init__(self, match: dict) -> None:
+        self.language, self.kind = match["ruleId"].split(":")
+        span = match["range"]
+        self.first, self.last = span["start"]["line"] + 1, span["end"]["line"] + 1
+        self.column = span["start"]["column"]
+        self.start, self.end = span["byteOffset"]["start"], span["byteOffset"]["end"]
+        self.text = match["text"]
+        parts = match.get("metaVariables", {}).get("single", {})
+        self.body, self.alternative = (parts.get(name, {}).get("range") for name in "BA")
+
+    def holds(self, line: int) -> bool:
+        return self.first <= line <= self.last
+
+    def header(self, lines: list[str]) -> tuple[int, int]:
+        """Its first line up to where its body starts, at most HEADER lines."""
+        last = self.first
+        if self.body:
+            at = self.body["start"]
+            last = at["line"] + 1
+            if not lines[last - 1][: at["column"]].strip():
+                last -= 1
+                while last > self.first and COMMENT_LINE.match(lines[last - 1]):
+                    last -= 1
+        elif (ends := HEADER_ENDS.get(self.kind)) and (self.language == "bash"):
+            last = next((n for n in range(self.first, self.last + 1) if re.search(ends, lines[n - 1])), self.first)
+        return self.first, max(self.first, min(last, self.first + HEADER - 1))
+
+    def else_line(self, lines: list[str]) -> int:
+        """The line of the `else` before the alternative."""
+        first = (self.body or {}).get("end", {}).get("line", self.first - 1) + 1
+        last = self.alternative["start"]["line"] + 1
+        return next((n for n in range(first, last + 1) if re.search(r"\belse\b", lines[n - 1])), last)
+
+
+def chained(statement: Statement, ifs: list[Statement]) -> Statement | None:
+    """The `if` that is the whole alternative of `statement`, as in `else if`."""
+    at = statement.alternative["byteOffset"]
+    return next((s for s in ifs if s.start >= at["start"] and s.end == at["end"]), None)
+
+
+def deciding(statements: list[Statement], line: int, lines: list[str]) -> Iterator[tuple[int, int]]:
+    """The first and last lines of the headers that decide whether `line` runs, among `statements`: the conditions,
+    loops, cases and `catch` around it. Of a chain of `if` and `else if` only the branch that holds the line, and for
+    an `else` also the `if` that opens it.
+    """
+    around = [s for s in statements if s.holds(line)]
+    ifs = [s for s in statements if s.kind in ("if_statement", "if_expression")]
+    inner_ifs = set()
+    if around and around[0].language not in ("python", "bash"):
+        inner_ifs = {chained(s, ifs) for s in ifs if s.alternative} - {None}
+    for s in around:
+        if s.language in ("python", "bash"):
+            if s.kind == "if_statement":
+                clauses = [
+                    c
+                    for c in statements
+                    if c.kind in ("elif_clause", "else_clause")
+                    and s.start < c.start
+                    and c.end <= s.end
+                    and (s.language == "bash" or c.column == s.column)
+                ]
+                if any(line >= c.first for c in clauses):
+                    continue
+            if s.kind == "else_clause":
+                owners = [
+                    o
+                    for o in around
+                    if o.kind != s.kind
+                    and o.start < s.start
+                    and s.end <= o.end
+                    and (o.column == s.column if s.language == "python" else o.kind == "if_statement")
+                ]
+                if owners:
+                    yield min(owners, key=lambda o: o.end - o.start).header(lines)
+            if s.kind != "try_statement":
+                yield s.header(lines)
+        elif s in ifs:
+            if s in inner_ifs:
+                continue
+            branch = s
+            while branch.alternative and line >= branch.else_line(lines):
+                if not (following := chained(branch, ifs)):
+                    yield s.header(lines)
+                    yield branch.else_line(lines), branch.else_line(lines)
+                    break
+                branch = following
+            else:
+                yield branch.header(lines)
+        elif s.kind != "let_declaration" or (s.body and line >= s.body["start"]["line"] + 1):
+            yield s.header(lines)
+            if s.kind in ARMS:
+                first = s.first
+                for arm in sorted(statements, key=lambda a: -a.start):
+                    bare = arm.kind in ARMS and arm.start < s.start and arm.text.rstrip().endswith(":")
+                    if bare and arm.last == first - 1:
+                        first = arm.first
+                        yield arm.header(lines)
+
+
+def deciding_lines(
+    hits: list[tuple[str, int, str]], excerpts: dict[tuple[str, int, int], list[tuple[int, int]]]
+) -> dict[tuple[str, int, int], list[tuple[int, int]]]:
+    """For each block of `excerpts`: the lines of the headers that decide whether its `hits` run, from one ast-grep
+    run over their files; nothing when that fails.
+    """
+    files = sorted({path for path, _, _ in excerpts if has_definitions(path)})
+    rules_text = deciding_rules(present_languages(files))
+    if not rules_text:
+        return {}
+    statements: dict[str, list[Statement]] = {}
+
+    def found(matches: list[dict], _: list[dict]) -> None:
+        for match in matches:
+            statements.setdefault(match["file"], []).append(Statement(match))
+
+    scan_files(files, rules_text, found)
+    more = {}
+    for path, a, b in excerpts:
+        inside = [s for s in statements.get(normalized(path), []) if a <= s.first and s.last <= b]
+        if not inside:
+            continue
+        try:
+            lines = read_lines(path)
+        except OSError:
+            continue  # print_blocks() says so
+        near = [n for other, n, _ in hits if other == path and a <= n <= b]
+        more[path, a, b] = [run for n in near for run in deciding(inside, n, lines)]
+    return more
+
+
 def excerpts_of(
     hits: list[tuple[str, int, str]],
     blocks: set[tuple[str, int, int]],
     heads: dict[tuple[str, int, int], tuple[int, int]],
+    more: dict[tuple[str, int, int], list[tuple[int, int]]] | None = None,
 ) -> dict[tuple[str, int, int], list[tuple[int, int]]]:
     """For each of `blocks` that is long compared with what `hits` need of it: the runs of its lines to print. Every
-    hit in the block is in one, and so are the first lines or the heading of it and of each block of `heads` inside it.
+    hit in the block is in one, and so are the first lines or the heading of it and of each block of `heads` inside it,
+    and the lines that `more` has for it.
     """
     numbers: dict[str, list[int]] = {}
     for path, number, _ in hits:  # sorted
@@ -6523,7 +7669,11 @@ def excerpts_of(
             continue
         in_file = numbers[path]
         near = in_file[bisect_left(in_file, a) : bisect_right(in_file, b)]
-        wanted = [*inside, *((max(n - CONTEXT, a), min(n + CONTEXT, b)) for n in near)]
+        wanted = [
+            *inside,
+            *((max(n - CONTEXT, a), min(n + CONTEXT, b)) for n in near),
+            *(more or {}).get((path, a, b), []),
+        ]
         runs_shown: list[tuple[int, int]] = []
         for first, last in sorted(wanted):
             if runs_shown and first <= runs_shown[-1][1] + 2:  # `...` would take the room of the one line between
@@ -6636,7 +7786,7 @@ def print_listed(
     a file could not be read.
     """
     listed = hits[:LISTED]
-    rank = functools.cache(code_rank) if code_first else lambda _: 0
+    rank = functools.cache(code_rank if code_first else set_apart)
     spans = sorted({inner[hit[:2]] for hit in listed if hit[:2] in inner}, key=lambda s: (rank(s[0]), s))
     lines = [(path, number, number) for path, number, _ in listed]
     size = {span: total_lines(printed_lines(span, excerpts)) for span in spans}
@@ -6793,13 +7943,15 @@ def present(
     bare: str = "",
     statements: bool = True,
     code_first: bool = False,
+    conditions: bool = False,
 ) -> int:
     """Print the innermost function or method around each of `hits`, whole or in part, and each hit in none as
     path:line:text; with `sections`, a hit in no function prints the Markdown section around it instead. With
     `statements`, a hit outside every definition prints the top-level statement around it, where the parser gives
     one. `failed` says whether something went wrong before. The exit code: 2 when something failed, else 0. `bare`
     is a bare name to look up by name instead, tipped when every block printed here has that name. With
-    `code_first`, the blocks come by code_rank() of their file, then by name."""
+    `code_first`, the blocks come by code_rank() of their file, then by name. With `conditions`, a block printed in
+    part also has the headers that decide whether a hit runs."""
     # More hit lines than LINES cannot fit with their source: then only the files of those listed are read.
     read = hits[:LISTED] if len(hits) > LINES else hits
     found = functions_around(read)
@@ -6857,7 +8009,10 @@ def present(
     if bare and not others and blocks and all(names.get(span) == bare for span in blocks):
         files = sorted({as_argument(span[0]) for span in blocks})
         tip(4, "readdef " + " ".join(quoted(c) for c in (bare, *files)))
-    excerpts = excerpts_of(hits, blocks, heads_of(names, at))
+    heads = heads_of(names, at)
+    excerpts = excerpts_of(hits, blocks, heads)
+    if conditions and excerpts:
+        excerpts = excerpts_of(hits, blocks, heads, deciding_lines(hits, excerpts))
     printed = [run for span in blocks for run in printed_lines(span, excerpts)]
     if total_lines([*printed, *((path, n, n) for path, n, _ in others)]) <= LINES:
         sooner, later = around_blocks(others, code_first)
@@ -6886,6 +8041,8 @@ def pattern_search(argv: list[str]) -> int:
             raise BadUse("readdef: --near does not go with -e")
         if at + 1 == len(argv) or "-e" in args:
             raise BadUse(USAGE)
+        if scoped := next((a for a in args if not os.path.exists(a) and scoped_in(a)), None):
+            raise BadUse(f"readdef: FILE:NAME does not go with -e: {scoped}; give the file alone")
         paths, files = asked_lines(args or ["."])
     except BadUse as e:
         print(e)
@@ -6893,6 +8050,7 @@ def pattern_search(argv: list[str]) -> int:
     pattern = argv[at + 1]
     gone = missing_path(paths)
     paths = [path for path in paths if path not in gone]
+    name_paths(paths)
     whole = {os.path.realpath(path) for path in paths if os.path.isfile(path)}
     files = {file: asked for file, asked in files.items() if file not in whole}
     paths += [path for path, _, _ in files.values()]
@@ -6927,7 +8085,7 @@ def pattern_search(argv: list[str]) -> int:
     else:
         # A pattern that is a bare defined name is better asked for by name.
         bare = pattern if IDENT.fullmatch(pattern) else ""
-        code = present(hits, bool(errors or gone), bare=bare, code_first=True)
+        code = present(hits, bool(errors or gone), bare=bare, code_first=True, conditions=True)
     return code
 
 
@@ -6950,20 +8108,25 @@ def hit_lines(hits: list[tuple[str, int, str]], failed: bool) -> int:
 
 
 def call_hits(matches: list[dict]) -> tuple[list[tuple[str, int, str]], set[str]]:
-    """The (path, line, text) of each call in `matches`, sorted, one per line of a file, the text cut as rg_lines()
-    cuts it, and the names that were called. A call of several lines counts on its first line; two calls on one line
-    give one hit, as one line of ripgrep output would.
+    """The (path, line, text) of each call in `matches`, sorted, one per line of a file, a long line cut around the
+    name of its first call, and the names that were called. A call of several lines counts on its first line; two calls
+    on one line give one hit, as one line of ripgrep output would.
     """
-    lines: dict[str, list[str] | None] = {}
-    hits: dict[tuple[str, int], str] = {}
+    spots: dict[tuple[str, int], tuple[int, int]] = {}  # (path, line) -> columns of what a long line is cut around
     called: set[str] = set()
     for m in matches:
         # $N is the callee's name node; a Java constructor's type is one node, also qualified, so its last part counts.
         if node := m.get("metaVariables", {}).get("single", {}).get("N"):
             called.add(node["text"].rsplit(".", 1)[-1].removeprefix("r#"))
         path, number = m["file"], m["range"]["start"]["line"] + 1
-        if (path, number) in hits:
-            continue
+        # The name, or where it is on a later line of the call, the call from its start.
+        at = node["range"] if node and node["range"]["start"]["line"] == number - 1 else m["range"]
+        start = at["start"]["column"]
+        spot = start, at["end"]["column"] if at["end"]["line"] == number - 1 else start + CUT
+        spots[path, number] = min(spot, spots.get((path, number), spot))
+    lines: dict[str, list[str] | None] = {}
+    hits: list[tuple[str, int, str]] = []
+    for (path, number), spot in sorted(spots.items()):
         if path not in lines:
             try:
                 lines[path] = read_lines(path)
@@ -6971,12 +8134,8 @@ def call_hits(matches: list[dict]) -> tuple[list[tuple[str, int, str]], set[str]
                 lines[path] = None
         source = lines[path]
         text = source[number - 1].removesuffix("\r") if source and number <= len(source) else ""
-        if "\0" in text:
-            text = "[binary line]"
-        elif len(text) > CUT:
-            text = f"{text[:CUT]} [cut]"
-        hits[path, number] = text
-    return [(path, number, text) for (path, number), text in sorted(hits.items())], called
+        hits.append((path, number, "[binary line]" if "\0" in text else cut_around(text, *spot)))
+    return hits, called
 
 
 def call_args(argv: list[str], mode: str) -> tuple[list[str], list[str]]:
@@ -6990,17 +8149,18 @@ def call_args(argv: list[str], mode: str) -> tuple[list[str], list[str]]:
         if arg[:1] == "-":
             # A known option used here is bad use; an unknown one gets the one line with the command without it.
             raise BadUse(USAGE if arg in MODES or arg == "--agents" else unknown_option(arg, [mode, *argv]))
-        parts = [RAW_PREFIX.sub("", part) for part in re.split(r"[,\s]+", arg) if part]
+        parts = [RAW_PREFIX.sub("", part) for part in NAME_WORDS.findall(arg)]
         pathlike = arg in (".", "..") or "/" in arg or os.sep in arg or os.path.splitext(arg)[1][1:] in PATH_SUFFIXES
         # After the first name, a word that exists is a path: `--callers parse src`.
         pathlike = pathlike or (bool(names) and os.path.lexists(arg))
-        if not rest and parts and not pathlike and all(IDENT.fullmatch(part) for part in parts):
+        dashed = not names and len(parts) == 1 and not os.path.lexists(arg) and DASHED.fullmatch(parts[0])
+        if not rest and parts and not pathlike and (dashed or all(NAME.fullmatch(part) for part in parts)):
             names += parts
         elif (
             not rest
             and not pathlike
             and not os.path.lexists(arg)
-            and all(IDENT.fullmatch(part) for part in SEPARATOR.split(RAW_PREFIX.sub("", arg)))
+            and all(NAME.fullmatch(part) for part in SEPARATOR.split(RAW_PREFIX.sub("", arg)))
         ):
             names.append(SEPARATOR.split(RAW_PREFIX.sub("", arg))[-1])
         else:
@@ -7028,8 +8188,9 @@ def why_no_call(names: list[str], paths: list[str], files: dict) -> dict[str, st
     defined: dict[str, str] = {}  # name -> where its first definition is
     for (path, name), spots in sorted(places(matches).items()):
         name_at.update((os.path.realpath(path), line, column) for line, column in spots)
-        defined.setdefault(name, f"{rev_display(not_stdin(os.path.normpath(path)))}:{spots[0][0]}")
-    hits, _ = rg_lines(rf"(?:^|[^\w$])(?:{'|'.join(map(re.escape, names))})(?:[^\w$]|$)", paths)
+        defined.setdefault(name, f"{rev_display(not_stdin(normalized(path)))}:{spots[0][0]}")
+    # Whole lines: each name's note cuts them around its own reference.
+    hits, _ = rg_lines(rf"(?:^|[^\w$])(?:{'|'.join(map(re.escape, names))})(?:[^\w$]|$)", paths, whole=True)
     if files:
         hits, _ = hits_in_lines(hits, files)
     scanned: dict[str, list[str]] = {}  # file -> its lines without comments and literals, see blanked()
@@ -7049,11 +8210,13 @@ def why_no_call(names: list[str], paths: list[str], files: dict) -> dict[str, st
         for path, number, text in hits:
             code = code_of(path)
             real = os.path.realpath(path)
-            if number > len(code) or all((real, number, m.start()) in name_at for m in word.finditer(code[number - 1])):
+            found_in = word.finditer(code[number - 1]) if number <= len(code) else ()
+            ref = next((m for m in found_in if (real, number, m.start()) not in name_at), None)
+            if ref is None:
                 continue
             imports = IMPORT.match(text) is not None
             if not first or not imports:
-                first = f"{rev_display(path)}:{number}: {text.strip()}"
+                first = f"{rev_display(path)}:{number}: {cut_around(text, *ref.span()).strip()}"
             if not imports:
                 break
         if first:
@@ -7090,6 +8253,7 @@ def callers(argv: list[str], *, lines: bool = False) -> int:
     whole = {os.path.realpath(path) for path in paths if os.path.isfile(path)}
     files = {file: asked for file, asked in files.items() if file not in whole}
     paths += [path for path, _, _ in files.values()]
+    name_paths(paths)
     for line in list(gone.values())[: None if paths else 1]:
         print(line)
     if not paths:
@@ -7114,6 +8278,7 @@ def callers(argv: list[str], *, lines: bool = False) -> int:
     ]
     failed = cut or bool(report_unsearched(stderr, paths, found, unwalked, lost))
     hits, called = call_hits(matches)
+    hits.sort(key=lambda hit: set_apart(hit[0]))  # stable: by file and line within each
     hits, elsewhere = hits_in_lines(hits, files) if files else (hits, [])
     for line in elsewhere:
         print(line)
@@ -7152,23 +8317,18 @@ def outside_calls(names: list[str], paths: list[str]) -> None:
     except OSError:
         return
     area = os.path.realpath(repository(here) or here)
-    outside = files_outside(names, [area], [*paths, *REV_WORKING]) if walkable(area) else []
-    if not outside:
+    if not walkable(area):
         return
-    size = 0
-    for path in outside:
-        try:
-            size += os.path.getsize(path)
-        except OSError:
-            return
-    if size > ELSEWHERE_BYTES:
-        return
-    with contextlib.redirect_stdout(io.StringIO()):
-        found = search(outside, call_rules(names), names, noun="call")
-    if found is None:
-        return
-    matches, _, _, cleaned, _ = found
+    outside, unlisted, unread = files_outside(names, [area], [*paths, *REV_WORKING])
+    outside, left = within_bytes(outside, has_definitions)
+    why = unlisted or left
+    found = None
     per_name: dict[str, set[str]] = {}
+    if outside:
+        with contextlib.redirect_stdout(io.StringIO()):
+            found = search(outside, call_rules(names), names, noun="call")
+        why = why if found is not None else "the search failed"
+    matches, _, _, cleaned, _ = found or ([], "", set(), [], False)
     for m in matches + cleaned:
         if not m.get("ruleId", "").endswith("-call"):
             continue
@@ -7181,8 +8341,11 @@ def outside_calls(names: list[str], paths: list[str]) -> None:
             print(
                 f"readdef: {name} has calls outside the given paths, in {len(files)}"
                 f" file{'s' if len(files) != 1 else ''}, such as"
-                f" {os.path.relpath(sorted(files)[0], here)} (not printed)"
+                f" {slashed(os.path.relpath(sorted(files)[0], here))} (not printed)"
             )
+    why = "; ".join(filter(None, (why, unread)))
+    if why and any(name not in per_name for name in names):
+        print(f"readdef: calls outside the paths not searched: {why}")
 
 
 def quoted(arg: str) -> str:
@@ -7254,7 +8417,7 @@ def ref(source: Source) -> tuple[str, str]:
 def binary_lines(path: str, first: int, last: int) -> str:
     """What is said of lines that are not printed of a file with a NUL byte, which FILE:A-B takes as binary."""
     path = rev_display(path)
-    file = quoted(os.path.join(".", path) if path.startswith("-") else path)  # sed reads a leading "-" as an option
+    file = quoted(f"./{path}" if path.startswith("-") else path)  # sed reads a leading "-" as an option
     return f"not printed, and the file has a NUL byte: read them with sed -n '{first},{last}p' {file}"
 
 
@@ -7407,7 +8570,7 @@ def cut_source(text: str, source: Source, others: list[Source], cap: int, room: 
     shortened().
     """
     head = text[source.start : source.body]
-    count = source.last - source.first + 1  # the lines of the file; a list of members may follow them
+    count = source.last - source.first + 1 - source.dropped  # the lines of the file; a list of members may follow
     lines = text[source.body : source.members or source.end].split("\n")[:-1]
     if source.excerpt:  # lines of the file and `...`; nothing follows them
         count = len(lines)
@@ -7422,7 +8585,8 @@ def cut_source(text: str, source: Source, others: list[Source], cap: int, room: 
         room -= len(source.path) + 60  # the words that name the whole class
     n, at = 0, source.body
     # The number of the file's line in the printed line `i`, and of the last one before it.
-    number = (lambda i: line_of(lines[: i + 1])) if source.excerpt else (lambda i: source.first + i)
+    numbered = source.excerpt or source.dropped  # their numbers are not one after the other
+    number = (lambda i: line_of(lines[: i + 1])) if numbered else (lambda i: source.first + i)
     while n < len(lines):
         cost, added = note_growth(noted, (at,))
         if len(lines[n]) + cost >= room:
@@ -7432,7 +8596,7 @@ def cut_source(text: str, source: Source, others: list[Source], cap: int, room: 
         at += len(lines[n]) + 1
         n += 1
     what = []
-    if not n:
+    if not n and lines:  # none of a range that is all comments, with --code
         room -= note_growth(noted, (at,))[0]  # the first line is printed all the same, with its note
         limit = max(room, cap // 2, 80)  # so that a very small cap leaves its number and short lines
         if len(lines[0]) >= limit:
@@ -7440,7 +8604,7 @@ def cut_source(text: str, source: Source, others: list[Source], cap: int, room: 
             lines[0] = f"{lines[0][: max(limit - 7, 0)]} [cut]"
         n = 1
     unprinted(source.body + sum(len(line) + 1 for line in lines[:n]), source.end)  # only a cut first line is longer
-    if shown(lines[0]) == lines[0]:  # the cut can take the replaced characters
+    if lines and shown(lines[0]) == lines[0]:  # the cut can take the replaced characters
         REPLACED.pop(source.body, None)
     refs = [ref(s) for s in others if not s.binary]
     unread = [binary_lines(s.path, s.first, s.last) for s in others if s.binary]
@@ -7449,6 +8613,8 @@ def cut_source(text: str, source: Source, others: list[Source], cap: int, room: 
         # A plain range prints every line, so it starts at the first one that is not printed here.
         shown_lines = [line.partition(":")[0] for line in lines[:n]]
         missed = next((i for i, at in enumerate(shown_lines) if at != str(source.first + i)), n)
+        if source.dropped and not source.excerpt:  # a comment left out is not a line to read next
+            missed = number(n - 1) + 1 - source.first
         if source.binary:
             unread.insert(0, binary_lines(source.path, source.first + missed, source.last))
         else:
@@ -7563,11 +8729,49 @@ def reads_whole(path: str) -> bool:
         return False
 
 
+def look_in_files(
+    scoped: dict[str, list[str]],
+    *,
+    near: bool,
+    blocks: dict[tuple[str, int, int], bool],
+    tails: dict[tuple[str, int, int], list[str]],
+    missing: list[str],
+    spelled: dict[tuple[str, int, int], tuple[str, int, int]],
+    doubt: set[tuple[str, int, int]],
+    labels: dict[tuple[str, int, int], tuple[str, bool]],
+    unfound: set[str],
+) -> bool | None:
+    """lookup() of the names of each FILE:NAME in its file alone, added to what the other arguments gave; `spelled`
+    has the block that stands for a real file's lines, and `unfound` gets the real path of each file in which a name
+    was not found. Whether a search failed, None when ast-grep does.
+    """
+    failed = False
+    for file, names in scoped.items():
+        looked_up = lookup(names, [], [file], [file], near=near)
+        if looked_up is None:
+            return None
+        more, more_tails, more_missing, more_failed, more_doubt, more_labels, *_ = looked_up
+        for (path, a, b), source in more.items():
+            key = spelled.setdefault((os.path.realpath(path), a, b), (path, a, b))
+            blocks[key] = blocks.get(key, False) or source
+            if tail := more_tails.get((path, a, b)):
+                tails[key] = list(dict.fromkeys(tails.get(key, []) + tail))
+        missing += [line.replace("not found: ", f"not found: {said_path(file)}:", 1) for line in more_missing]
+        failed |= more_failed
+        if more_missing or not more:
+            unfound.add(os.path.realpath(file))
+        doubt |= more_doubt
+        labels |= more_labels
+    return failed
+
+
 def main(argv: list[str]) -> int:
     near = "--near" in argv
     argv = [arg for arg in argv if arg != "--near"]  # before the rest is read, which depends on an argument's place
+    of_file: dict[str, list[str]] = {}  # file -> the names of its FILE:NAMEs
+    others: list[str] = []  # the lines for files among the names of a FILE:NAME
     try:
-        requests, headings, paths, locations, files, folders = arguments(argv)
+        requests, headings, paths, locations, files, folders = arguments(argv, of_file, others)
         if os.environ.get("READDEF_RANGES") == "0" and any(b not in (None, 0) for _, _, b in locations):
             raise BadUse(refused_range(locations))  # test-only switch: a range is not printed
     except BadUse as e:
@@ -7585,7 +8789,8 @@ def main(argv: list[str]) -> int:
             paths = [path for path in paths if path not in here]
             here = []
         for path in here:
-            found = sorted(file_list([path]))
+            name_paths([path])
+            found = source_first(file_list([path]))
             if found:
                 locations += [(file, 1, 0) for file in found]
             else:
@@ -7597,16 +8802,30 @@ def main(argv: list[str]) -> int:
             unread[location[0]] = (
                 f"readdef: {location[0]} is a folder: give a NAME to search it, or FILE:LINE of a file in it"
             )
-    said = [*gone.values(), *unread.values()]
+    unread |= missing_path(list(of_file), file=True)
+    for file, names in of_file.items():
+        if has_glob(file) and not os.path.exists(file):
+            both = f'"names": {json.dumps(names)}, "paths": [{json.dumps(file)}]'
+            command = " ".join(quoted(word) for word in (*names, file))
+            unread[file] = (
+                f"readdef: a glob cannot stand before :NAME: {file}:{','.join(names)}; give one file, or the glob"
+                f" apart: readdef {command} (MCP: {both})"
+            )
+    had_of_file = bool(of_file)
+    of_file = {file: names for file, names in of_file.items() if file not in unread}
+    said = [*others, *gone.values(), *unread.values()]
     left = [path for path in paths if path not in gone]
     locations = [location for location in locations if location[0] not in unread]
     # Nothing is left to do, or every PATH for the names is wrong: they are not looked up in the current folder instead.
-    if said and not left and (not locations or (paths and (requests or headings))):
-        print(said[0])
+    nothing = said and not left and not of_file and (not locations or (paths and (requests or headings)))
+    # A refused or missing FILE:NAME is no PATH: the plain names beside it are still looked up.
+    if nothing and not (not paths and (requests or headings) and (others or had_of_file)):
+        print("\n".join(said if others or had_of_file else said[:1]))
         return 2
     for line in said:
         print(line)
     paths = left or ["."]
+    name_paths(paths)
     blocks: dict[tuple[str, int, int], bool] = {}
     tails: dict[tuple[str, int, int], list[str]] = {}
     missing: list[str] = []
@@ -7643,7 +8862,7 @@ def main(argv: list[str]) -> int:
                 if said:  # as without a name: beside an argument that is not there a folder is not printed whole
                     print(f"readdef: not printed whole beside an argument that is not there: {folders[request]}")
                     continue
-                found = sorted(file_list([folders[request]]))
+                found = source_first(file_list([folders[request]]))
                 if found:
                     print(f"readdef: {said_path(request)} is a folder, not a definition: its files are printed whole")
                     locations += [(file, 1, 0) for file in found]
@@ -7659,14 +8878,39 @@ def main(argv: list[str]) -> int:
             # reading it whole would succeed, or the tip suggests a command that fails.
             if reads_whole(files[request]):
                 tip(2, f"readdef {quoted('./' + files[request])}")
+    # One block once, also when two lookups, or a line and a name, reach its file under two spellings.
+    spelled = {(os.path.realpath(path), a, b): (path, a, b) for path, a, b in blocks}
+    unfound: set[str] = set()
+    in_files = look_in_files(
+        of_file,
+        near=near,
+        blocks=blocks,
+        tails=tails,
+        missing=missing,
+        spelled=spelled,
+        doubt=doubt,
+        labels=labels,
+        unfound=unfound,
+    )
+    if of_file and any(last == 0 for _, _, last in locations):
+        # A path that only repeats the FILE of a FILE:NAME does not print that file whole, once all its names are
+        # found. A file that a glob matches is printed as the glob asks.
+        repeated = {os.path.realpath(file) for file in of_file} - unfound
+        repeated -= {
+            os.path.realpath(match)
+            for arg in argv
+            if has_glob(arg) and not os.path.exists(arg)
+            for match in expand_glob(arg)
+        }
+        locations = [spot for spot in locations if spot[2] != 0 or os.path.realpath(spot[0]) not in repeated]
+    name_paths([*(file for file, _, _ in locations), *of_file], anew=False)
     located = locate(locations)
-    if located is None:
+    if located is None or in_files is None:
         return 2
+    failed |= in_files
     # Only when the corrected command finds all that was asked: each line that says what is missing is of a fixed name.
     if fixes and len(fixes) == len(missing) and not located[1]:
         tip(1, corrected_command(argv, headings, fixes))
-    # One block once, also when the line and the name reach its file under two spellings.
-    spelled = {(os.path.realpath(path), a, b): (path, a, b) for path, a, b in blocks}
     for (path, a, b), tail in located[0].items():
         key = spelled.setdefault((os.path.realpath(path), a, b), (path, a, b))
         blocks[key] = True
@@ -7676,7 +8920,7 @@ def main(argv: list[str]) -> int:
         print(line)
     # The files printed whole come in the order given, unless a name or heading is asked too: then the blocks come
     # in their own order and `given` stays empty, or a block of a file not in it would fail given.index().
-    whole = any(last == 0 for _, _, last in locations) and not (requests or headings)
+    whole = any(last == 0 for _, _, last in locations) and not (requests or headings or of_file)
     given = tuple(os.path.realpath(path) for path, _, _ in locations) if whole else ()
     # The warning about code that does not parse, for the blocks printed here alone: one extra run over their files.
     error_spans(
@@ -7692,6 +8936,18 @@ def main(argv: list[str]) -> int:
         [span for span, source in blocks.items() if source and span not in located[4]],
         [(path, line) for path, line, last in locations if last is None],
     )
+    # What a FILE:LINE or a range asks for is printed as those do, also when a name asks for it too.
+    wanted = {spelled[os.path.realpath(path), a, b] for path, a, b in located[0]}
+    # A class that a name asks for and that no call can print whole: its header and members, not its first lines.
+    for key in [span for span, source in blocks.items() if source]:
+        if key in wanted or key in located[4] or key in excerpts:
+            continue
+        if header := class_outline(key, over_chars(max_chars() or MAX_CHARS)):
+            blocks[header] = blocks.pop(key)
+            if key in tails:
+                tails[header] = tails.pop(key)
+            if key in labels:
+                labels[header] = labels.pop(key)
     failed |= bool(said) | located[2]
     failed |= print_blocks(blocks, tails, doubt | located[3], located[4], given, excerpts=excerpts, labels=labels)
     if failed:
@@ -7804,15 +9060,20 @@ def answer(argv: list[str]) -> int:
         while NO_CONFIG:
             with contextlib.suppress(OSError):
                 os.remove(NO_CONFIG.pop())
+        while RULE_FILES:
+            with contextlib.suppress(OSError):
+                os.remove(RULE_FILES.popitem()[1])
 
 
 def calls(before: list[str], after: list[str], rest: list[str], *, lines: bool) -> int:
     """--callers with arguments `before` the flag: the names among them are looked up as definitions, the files and
     folders limit the calls too. `after` follows the flag, and `rest` is its paths.
     """
-    given = [a for a in before if os.path.exists(a) or (has_glob(a) and looks_like_path(a))]
+    given = [a for a in before if os.path.exists(a) or (has_glob(a) and looks_like_path(a) and not scoped_in(a))]
     # A path that is not there is not looked up as a name.
-    lost = missing_path([a for a in before if a not in given and looks_like_path(a) and not LOCATION.fullmatch(a)])
+    lost = missing_path(
+        [a for a in before if a not in given and looks_like_path(a) and not (LOCATION.fullmatch(a) or scoped_in(a))]
+    )
     for line in lost.values():
         print(line)
     if lost and not given and not rest:  # every path is wrong: the current folder is not searched instead
@@ -7823,20 +9084,22 @@ def calls(before: list[str], after: list[str], rest: list[str], *, lines: bool) 
     code = 2 if lost else 0
     asked = [a for a in before if a not in given and a not in lost]
     if asked:
-        # FILE:LINE and FILE:A-B alone go without the paths, which would be printed whole beside them.
-        only_lines = all(LOCATION.fullmatch(a) for a in asked)
+        # FILE:LINE, FILE:A-B and FILE:NAME alone go without the paths, which would be printed whole beside them.
+        only_lines = all(LOCATION.fullmatch(a) or scoped_in(a) for a in asked)
         code = max(code, main(asked if only_lines else [*(a for a in before if a not in lost), *rest]))
     return max(code, callers([*after, *given], lines=lines))
 
 
 def held(argv: list[str], cap: int) -> int:
     """answer() for a `cap` that holds; the temporary files of revisions are removed by the caller."""
-    # What readdef-mcp asks to have outlined after the definitions of the same call: a JSON list of the arguments
-    # of --outline. Not set by users.
+    # What readdef-mcp asks to have outlined, or to have the calls of listed, after the definitions of the same call:
+    # a JSON list of the arguments of --outline or of --call-lines. Not set by users.
     outline_too = os.environ.pop("READDEF_OUTLINE", None)
+    calls_too = os.environ.pop("READDEF_CALLS", None)
     try:
         argv = resolve_rev_args(argv)
         outline_also = None if outline_too is None else resolve_rev_args(json.loads(outline_too))
+        calls_also = None if calls_too is None else resolve_rev_args(json.loads(calls_too))
     except BadUse as e:
         print(e)
         return 2
@@ -7848,6 +9111,13 @@ def held(argv: list[str], cap: int) -> int:
     BAD_USE.clear()
     SCAN_ERRORS.clear()
     OUTLINE_LIMIT.clear()
+    CODE_ONLY.clear()
+    LEFT_OUT.clear()
+    # Taken out here, for every form of call; right after -e it is the text to search for.
+    previous = ["", *argv]
+    if any(arg == "--code" and before != "-e" for before, arg in zip(previous, argv, strict=False)):
+        argv = [arg for before, arg in zip(previous, argv, strict=False) if arg != "--code" or before == "-e"]
+        CODE_ONLY.append(True)
     over = over_chars(cap)
     out = Printed()
     code = 2
@@ -7856,6 +9126,12 @@ def held(argv: list[str], cap: int) -> int:
             # Right after -e it is the text to search for. With -e elsewhere, outlined() reports the bad use.
             # A style flag without --outline is a bad use too; --signatures always brings --outline with it.
             asked = [arg for before, arg in zip(["", *argv], argv, strict=False) if before != "-e"]
+            if CODE_ONLY and {"--outline", "--names", "--signatures"}.intersection(asked):
+                print(
+                    "readdef: --code leaves comments out of source; it does not go with --outline, --names or"
+                    ' --signatures, which print none (MCP: "style" takes one value)'
+                )
+                return 2
             if "--names" in asked and "--outline" not in asked and "-e" not in argv:
                 print(
                     "readdef: --names goes with --outline or -e, e.g. readdef --outline --names a.py or"
@@ -7889,6 +9165,8 @@ def held(argv: list[str], cap: int) -> int:
                 if outline_also is not None:
                     print("--- outline ---")
                     code = max(code, outlined(outline_also))
+                if calls_also is not None:
+                    code = max(code, callers(calls_also, lines=True))
             # No tip follows a failed call: next to a line that says what went wrong, a second command
             # would only confuse, and the tip was noted before the failure was known.
             # The command a quiet spelling means (7) exits as this call did, so it is offered only after exit 0.

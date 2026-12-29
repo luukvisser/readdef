@@ -182,7 +182,7 @@ def test_an_ignore_file_above_the_searched_folder_counts_as_git_reads_it(tmp_pat
     assert len(kept) == 1
     for path, cwd, prefix in (
         ("sub", tmp_path, ""),
-        (tmp_path / "sub", tmp_path, "%s/" % tmp_path),
+        (tmp_path / "sub", tmp_path, "%s/" % tmp_path.as_posix()),
         (".", tmp_path / "sub", "sub/"),
     ):
         heads = [line[3:] for line in readdef("plain", path, cwd=cwd).stdout.splitlines() if line[:2] == "=="]
@@ -270,16 +270,26 @@ def test_a_glob_that_matches_no_file_says_so(tmp_path):
     assert answer("plain", "nope.py", cwd=tmp_path) == (2, "readdef: no such file or directory: nope.py\n")
 
 
-def test_an_existing_file_whose_name_holds_glob_characters_wins(tmp_path):
+@pytest.mark.parametrize(
+    "name",
+    [
+        "we[i]rd.py",
+        pytest.param(
+            "we*ird.py",
+            marks=pytest.mark.skipif(sys.platform == "win32", reason="Windows file names cannot hold *"),
+        ),
+    ],
+)
+def test_an_existing_file_whose_name_holds_glob_characters_wins(tmp_path, name):
     source = "def weird():\n    pass\n"
-    (tmp_path / "we*ird.py").write_text(source)
+    (tmp_path / name).write_text(source)
     (tmp_path / "weird.py").write_text("def weird():\n    return 1\n")
     # Named as it is written, the file is read literally, not expanded as a glob.
-    assert answer("weird", "we*ird.py", cwd=tmp_path) == (0, block("we*ird.py", source, 1, 2))
+    assert answer("weird", name, cwd=tmp_path) == (0, block(name, source, 1, 2))
     # A glob that matches it reads it too.
-    assert answer("weird", "we*ird*.py", cwd=tmp_path) == (
+    assert answer("weird", "we*rd.py", cwd=tmp_path) == (
         0,
-        block("we*ird.py", source, 1, 2) + block("weird.py", "def weird():\n    return 1\n", 1, 2),
+        block(name, source, 1, 2) + block("weird.py", "def weird():\n    return 1\n", 1, 2),
     )
 
 

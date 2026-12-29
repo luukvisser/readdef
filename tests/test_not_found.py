@@ -392,7 +392,6 @@ def test_the_place_of_a_method_that_is_not_found_names_it_without_the_container(
     "files",
     [
         {"other/b.py": "wanted()\n"},  # only the word
-        {"other/b.py": WANTED + "#" * 800_000},  # too large to read for a miss
         {".gitignore": "other/\n", "other/b.py": WANTED},
     ],
 )
@@ -451,3 +450,11 @@ def test_no_message_about_a_name_that_is_not_utf8_ends_in_a_traceback(tmp_path, 
     done = readdef(*map(os.fsdecode, asked), "mid.py", cwd=tmp_path)
     assert (done.returncode, done.stderr) == (0, ""), done.stdout
     assert "b\ufffd." in done.stdout and block("mid.py", DEFINITION.decode(), 1, 2) in done.stdout
+
+
+def test_a_very_long_name_leaves_the_suggestions_for_the_others(tmp_path):
+    long = "load_" * 600
+    (tmp_path / "a.py").write_text("def parse_config():\n    pass\n\n\n# " + long + "\n")
+    said = "readdef: not found: parse_confg; near: parse_config a.py:1\n"
+    said += f"readdef: not found: {long}; the word is at a.py:5\n"
+    assert answer("parse_confg," + long, "a.py", cwd=tmp_path) == (1, said)

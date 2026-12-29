@@ -3,6 +3,9 @@
 Run by run.py inside the tools container, after size.py. For 8 of its functions every tool runs 3 times, in turns
 in a random order; a first round warms the file cache and is not counted. A function's time is its fastest run.
 
+octocode, pitlane and cona (tools/adapters.py) take the same turns. The indexes of pitlane and cona are built
+before, with the files in the cache, and the seconds that takes are reported on their own.
+
 Serena is a server: it is timed after the others, so that its indexing does not slow them, in the same way. What it
 costs once, its start up to the first answer and its first lookup in a whole project, is reported on its own.
 
@@ -22,10 +25,10 @@ import subprocess
 import sys
 import time
 
-from tools import serena_mcp
+from tools import adapters, serena_mcp
 
 READDEF = ["python3", "-I", "/tmp/readdef/readdef"]
-TOOLS = ("readdef", "readdef-mcp", "readdef-mcp-stay", "ast-outline", "probe", "tilth", "rg")
+TOOLS = ("readdef", "readdef-mcp", "readdef-mcp-stay", "ast-outline", "probe", "tilth", "rg", *adapters.TOOLS)
 READDEF_TOOLS = ("readdef", "readdef-mcp", "readdef-mcp-stay")
 NAMES, ROUNDS = 8, 3
 PROBE_FOLDER = 'rg -l -w -F -e "$1" "$2" | sed "s|\\$|#$1|" | xargs -r probe extract --allow-tests -o plain'
@@ -53,7 +56,7 @@ def command(tool, place, file, name, folder):
     return ["rg", "-n", "-w", *(["-A", "20"] if place == "file" else []), "-e", name, where]
 
 
-class Mcp:
+class Mcp(adapters.Client):
     """The readdef MCP server over stdio, up and warm: one tools/call round trip per lookup, startup not counted."""
 
     def __init__(self, stay_alive):
@@ -65,44 +68,32 @@ class Mcp:
         starter = pathlib.Path("/tmp/readdef-mcp")
         starter.write_text(MCP_STARTER)
         starter.chmod(0o755)
-        self.proc = subprocess.Popen(
-            [str(starter)], stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, text=True, env=env
-        )
-        assert self.proc.stdin and self.proc.stdout
-        self.stdin, self.stdout = self.proc.stdin, self.proc.stdout
-        self.ident = 0
-        client = {"name": "bench", "version": "1"}
-        self.request("initialize", {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": client})
-        self.send({"method": "notifications/initialized"})
-
-    def send(self, message):
-        self.stdin.write(json.dumps({"jsonrpc": "2.0", **message}) + "\n")
-        self.stdin.flush()
-
-    def request(self, method, params):
-        self.ident += 1
-        self.send({"id": self.ident, "method": method, "params": params})
-        for line in self.stdout:
-            answer = json.loads(line)
-            if answer.get("id") == self.ident and "method" not in answer:
-                if "error" in answer:
-                    raise RuntimeError(f"readdef-mcp {method}: {answer['error']}")
-                return answer["result"]
-        raise RuntimeError(f"readdef-mcp ended during {method}")
+        super().__init__([str(starter)], env)
 
     def read(self, name, where):
         """One tools/call of the read tool for one lookup, as an agent would make it."""
-        arguments = {"names": [name], "paths": [where]}
-        self.request("tools/call", {"name": "read", "arguments": arguments})
-
-    def close(self):
-        self.stdin.close()
-        self.proc.wait(timeout=30)
+        self.call("read", {"names": [name], "paths": [where]})
 
 
 def searched(language, file):
     """The folder of a whole-project lookup: the project or the part of it that was sampled."""
     return file.split("/")[0] if language in ("c", "cpp", "javascript") else "."
+
+
+def index(rivals, items):
+    """Build the indexes of the sampled projects; per tool with an index, the median seconds one took."""
+    taken = {}
+    for tool, rival in rivals.items():
+        for file, _ in items:
+            project = rival.split(file)[0]
+            if project in rival.indexed:
+                continue
+            for path in project.rglob("*"):  # the files in the cache, as for the lookups
+                if path.is_file() and not path.is_symlink():
+                    path.read_bytes()
+            if (seconds := rival.index(file)) is not None:
+                taken.setdefault(tool, []).append(seconds)
+    return {tool: round(statistics.median(seconds), 3) for tool, seconds in taken.items()}
 
 
 def time_serena(language, items, seconds):
@@ -147,26 +138,36 @@ def main():
     # A copy Python can write its bytecode beside, as beside an installed one; /readdef is read-only.
     shutil.copytree("/readdef", "/tmp/readdef", ignore=shutil.ignore_patterns("__pycache__"))
     # The MCP servers start before the timing and stay up; round 0 warms them, uncounted, like the file cache.
-    servers = {tool: Mcp(tool.endswith("stay")) for tool in tools if tool.startswith("readdef-mcp")}
+    measuring = [tool for tool in tools if tool == "rg" or adapters.selected(tool)]
+    servers = {tool: Mcp(tool.endswith("stay")) for tool in measuring if tool.startswith("readdef-mcp")}
+    rivals = adapters.load(language) if tools is TOOLS else {}
+    turns = [tool for tool in measuring if tool not in adapters.TOOLS or tool in rivals]
+    indexed = index(rivals, items)
     seconds = {}
     for place in ("file", "folder"):
         for file, name in items:
             folder = searched(language, file)
             where = file if place == "file" else folder
             for round_ in range(ROUNDS + 1):
-                for tool in random.Random(round_).sample(tools, len(tools)):
-                    start = time.perf_counter()
-                    if tool in servers:
-                        servers[tool].read(name, where)
+                for tool in random.Random(round_).sample(turns, len(turns)):
+                    if tool in rivals:
+                        taken = rivals[tool].find([(where, [name])]).seconds
                     else:
-                        subprocess.run(command(tool, place, file, name, folder), capture_output=True, check=False)
-                    taken = time.perf_counter() - start
+                        start = time.perf_counter()
+                        if tool in servers:
+                            servers[tool].read(name, where)
+                        else:
+                            subprocess.run(command(tool, place, file, name, folder), capture_output=True, check=False)
+                        taken = time.perf_counter() - start
                     if round_:
                         seconds.setdefault((place, tool), {}).setdefault((file, name), []).append(taken)
-    for server in servers.values():
+    for server in (*servers.values(), *rivals.values()):
         server.close()
-    once = time_serena(language, items, seconds) if tools is TOOLS and language in serena_mcp.SERVERS else None
+    serves = tools is TOOLS and language in serena_mcp.SERVERS and adapters.selected("serena")
+    once = time_serena(language, items, seconds) if serves else None
     result = {"serena_once": once} if once else {}
+    if indexed:
+        result["index"] = indexed
     for (place, tool), per_item in seconds.items():
         fastest = [min(times) for times in per_item.values()]
         result.setdefault(place, {})[tool] = {

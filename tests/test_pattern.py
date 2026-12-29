@@ -6,7 +6,7 @@ import shutil
 import sys
 
 import pytest
-from helpers import DEFINITION, USAGE, answer, block, dense, function, needs_scripts, readdef, stand_in
+from helpers import DEFINITION, USAGE, answer, block, dense, function, needs_scripts, readdef, real_rg, stand_in
 
 
 def lines_of(path, source, *numbers):
@@ -162,8 +162,7 @@ def test_a_hit_in_a_file_without_definitions_needs_no_ast_grep(tmp_path):
     (tmp_path / "a.yml").write_text("key: KEY\n")
     bare = tmp_path / "bin"
     bare.mkdir()
-    (bare / "rg").symlink_to(shutil.which("rg"))
-    done = readdef("-e", "KEY", "a.yml", cwd=tmp_path, path=bare)
+    done = readdef("-e", "KEY", "a.yml", cwd=tmp_path, path=real_rg(bare))
     assert (done.returncode, done.stdout, done.stderr) == (0, "a.yml:1:key: KEY\n", "")
 
 
@@ -574,3 +573,21 @@ def test_a_file_ast_grep_crashed_on_is_not_given_to_it_again_for_its_statements(
     said = "readdef: not searched for definitions: big.js (ast-grep crashed or ran out of memory)\n"
     assert (done.returncode, done.stdout) == (0, said + "big.js:1:var x = 'KEY';\n")
     assert log.read_text() == "run\n"
+
+
+def test_a_hit_far_along_a_long_line_is_in_the_piece_that_is_printed(tmp_path):
+    lines = [
+        "é" * 300 + "KEY" + "y" * 300,
+        "x" * 300 + "KEY",
+        "x" * 150 + "K" * 300,  # a match longer than the cut
+    ]
+    # The bytes before this match are not UTF-8; the cut takes them, so nothing is said of them.
+    (tmp_path / "a.txt").write_bytes("\n".join(lines).encode() + b"\n\xff" + "é".encode() * 300 + b"KEY\n")
+    said = [
+        "[cut] " + "é" * 100 + "KEY" + "y" * 97 + " [cut]",
+        "[cut] " + "x" * 100 + "KEY",
+        "[cut] " + "x" * 100 + "K" * 100 + " [cut]",
+        "[cut] " + "é" * 100 + "KEY",
+    ]
+    expected = "".join(f"a.txt:{number}:{text}\n" for number, text in enumerate(said, 1))
+    assert answer("-e", "KEY|K{50,}", "a.txt", cwd=tmp_path) == (0, expected)

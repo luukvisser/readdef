@@ -154,7 +154,7 @@ def test_tools_list(client):
     assert tool["inputSchema"]["additionalProperties"] is False
     assert tool["annotations"]["readOnlyHint"] is True
     # The answer is sent in every session: it must stay small.
-    assert len(json.dumps(reply)) < 2200
+    assert len(json.dumps(reply)) < 2400
 
 
 def test_protocol_errors(client):
@@ -215,7 +215,7 @@ def test_the_string_form_keeps_the_value_checks(client):
     assert failed and "NUL" in text
     text, failed = client.call({"names": "-x"})
     assert failed and "starts with '-'" in text
-    text, failed = client.call({"calls": "greet", "locations": ["sample.py:1"]})
+    text, failed = client.call({"calls": "greet", "pattern": "x"})
     assert failed and "does not go with" in text
 
 
@@ -487,7 +487,6 @@ def test_bad_input(client):
         {"names": [""]},
         {"bogus": 1},
         {"calls": ["greet"], "pattern": "x"},
-        {"calls": ["greet"], "locations": ["sample.py:1"]},
         {"calls": [""]},
     ):
         text, failed = client.call(arguments)
@@ -496,11 +495,11 @@ def test_bad_input(client):
 
 
 def test_calls_errors_show_one_valid_example(client):
-    text, failed = client.call({"calls": ["greet"], "locations": ["sample.py:1"]})
+    text, failed = client.call({"calls": ["greet"], "outline": ["sample.py"]})
     assert failed and 'e.g. {"calls": ["async_load"]}' in text
     text, failed = client.call({"calls": ["greet"], "pattern": "x"})
     assert failed and 'e.g. {"calls": ["async_load"]}' in text
-    for value in ("sample.py:1", "no/such.py"):
+    for value in ("sample.py:1", "no/such.py", 'sample.py:8:    return f"hello {name}"'):
         text, failed = client.call({"calls": [value]})
         assert failed, value
         assert "calls takes names" in text and 'e.g. "calls": ["async_load"]' in text
@@ -772,6 +771,73 @@ def test_calls_takes_a_dotted_name(client):
     assert text == "sample.py:13: greet:         return greet(name)\n"
 
 
+CALLERS_PY = """def build():
+    return 1
+
+
+def load():
+    return build()
+
+
+def main():
+    load()
+"""
+
+
+def test_calls_with_locations_answers_both(client, tree):
+    (tree / "app.py").write_text(CALLERS_PY)
+    text, failed = client.call({"locations": ["app.py:1-2", "sample.py:6"], "calls": ["load"]})
+    assert not failed, text
+    assert "== app.py:1-2\n" in text and "== sample.py:6-8\n" in text
+    assert text.index("== sample.py:6-8") < text.index("app.py:10: main:     load()\n")
+    # A file alone in `locations` is printed whole; it does not say where the calls are looked for.
+    text, failed = client.call({"locations": ["notes.md"], "calls": ["load"]})
+    assert not failed, text
+    assert "Usage body." in text and "app.py:10: main:     load()\n" in text
+    # With names too, all three are answered.
+    text, failed = client.call({"names": ["build"], "locations": ["sample.py:6"], "calls": ["load"]})
+    assert not failed, text
+    assert "return 1" in text and "== sample.py:6-8\n" in text and "app.py:10: main:     load()\n" in text
+    # A name that nothing calls is said, beside what is printed.
+    text, failed = client.call({"locations": ["sample.py:6"], "calls": ["main"]})
+    assert not failed, text
+    assert "== sample.py:6-8\n" in text and "readdef: no call found: main" in text
+
+
+def test_calls_with_locations_looks_for_calls_in_paths(client, tree):
+    (tree / "app.py").write_text(CALLERS_PY)
+    (tree / "other.py").write_text("def again():\n    load()\n")
+    text, failed = client.call({"locations": ["sample.py:6"], "calls": ["load"], "paths": ["other.py"]})
+    assert not failed, text
+    assert "== sample.py:6-8\n" in text and "other.py:2: again:     load()\n" in text
+    assert "app.py:10" not in text
+    assert "def again():" not in text  # the path is searched, not printed
+
+
+def test_calls_with_locations_has_one_output_limit(command, tree):
+    (tree / "app.py").write_text(CALLERS_PY)
+    (tree / "many.py").write_text("def many():\n" + "    load()\n" * 200)
+    capped = Client(command, tree, env={"READDEF_MAX_CHARS": "600"})
+    try:
+        text, failed = capped.call({"locations": ["big.py:1-60"], "calls": ["load"]})
+    finally:
+        capped.close()
+    assert not failed, text
+    assert "def f000():" in text and len(text) < 1200, text
+
+
+def test_calls_takes_the_name_of_a_result_line(client, tree):
+    (tree / "app.py").write_text(CALLERS_PY)
+    listed, failed = client.call({"calls": ["build"]})
+    assert not failed and listed == "app.py:6: load:     return build()\n"
+    # The line given back asks for the calls of the function it names, around the call: one level up.
+    up = client.call({"calls": [listed.rstrip("\n")]})
+    assert up == ("app.py:10: main:     load()\n", False)
+    assert client.call({"calls": ["HEAD:src/app.py:6: load: ..."]}) == up
+    with_location = client.call({"calls": [listed.rstrip("\n")], "locations": ["app.py:1-2"]})
+    assert not with_location[1] and up[0] in with_location[0] and "== app.py:1-2\n" in with_location[0]
+
+
 def test_the_tool_description_and_agents_text_name_patterns(client, command, tree):
     reply = client.request("tools/list")
     names = reply["result"]["tools"][0]["inputSchema"]["properties"]["names"]["description"]
@@ -795,3 +861,20 @@ def test_a_file_at_a_revision_in_every_argument(client, tree):
         assert not failed, (arguments, text)
         assert f"== {at}" in text, (arguments, text)
         assert "no such file" not in text and "readdef-rev-" not in text, (arguments, text)
+
+
+def test_a_name_with_a_file_is_looked_up_in_that_file(client, tree):
+    (tree / "other.py").write_text("def greet(who):\n    return who\n")
+    text, failed = client.call({"names": ["sample.py:greet"]})
+    assert not failed and "== sample.py:" in text and "other.py" not in text
+
+
+def test_style_code_leaves_comment_lines_out_of_the_source(client, tree):
+    (tree / "c.py").write_text("def g():\n    # why\n    f(1)\n")
+    for arguments in ({"names": ["g"]}, {"locations": ["c.py:3"]}, {"pattern": "why", "paths": ["c.py"]}):
+        text, failed = client.call({**arguments, "style": "code"})
+        assert not failed and "3:    f(1)" in text and "# why" not in text, text
+    text, failed = client.call({"names": ["g"], "outline": ["c.py"], "style": "code"})
+    assert not failed and "# why" not in text and "--- outline ---\n== c.py\n1-3 def g():" in text, text
+    text, failed = client.call({"outline": ["c.py"], "style": "code"})
+    assert failed and "outline prints none" in text

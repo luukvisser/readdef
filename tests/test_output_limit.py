@@ -22,6 +22,7 @@ from helpers import (
     capped,
     of_lines,
     readdef,
+    real_rg,
     repository_of,
 )
 
@@ -142,6 +143,8 @@ def test_the_default_cap_is_24000_characters(tmp_path):
 
 @pytest.mark.parametrize("value", ["", "0", "-1", "1.5", "1_000", "many", " 5"])
 def test_a_cap_that_is_no_positive_integer_exits_2(tmp_path, value, monkeypatch):
+    if not value and sys.platform == "win32":
+        pytest.skip("Windows does not pass an empty environment variable to a program")
     (tmp_path / "a.py").write_bytes(DEFINITION)
     monkeypatch.setenv("READDEF_MAX_CHARS", value)
     said = "readdef: READDEF_MAX_CHARS is not a positive integer: %r\n" % value
@@ -388,9 +391,9 @@ def test_a_warning_of_ripgrep_about_an_ignore_file_is_not_a_failed_search(tmp_pa
     (tmp_path / "sub" / "a.py").write_bytes(DEFINITION)
     (tmp_path / "sub" / ".ignore").write_text("{a\n")
     (tmp_path / "bin").mkdir()
-    for tool in ("ast-grep", "rg"):
-        (tmp_path / "bin" / tool).symlink_to(shutil.which(tool))
-    done = readdef("-e", "NOMATCH", "sub", cwd=tmp_path, path=tmp_path / "bin")
+    if os.name == "posix":  # Windows starts the ast-grep beside python.exe
+        (tmp_path / "bin" / "ast-grep").symlink_to(shutil.which("ast-grep"))
+    done = readdef("-e", "NOMATCH", "sub", cwd=tmp_path, path=real_rg(tmp_path / "bin"))
     assert (done.returncode, done.stdout, done.stderr) == (1, "readdef: no hit: NOMATCH\n", "")
 
 
@@ -456,7 +459,7 @@ def test_a_cut_block_with_replaced_characters_stays_in_the_cap(tmp_path, monkeyp
     assert len(printed) > 50 and f"replaced characters in lines 1-{printed[-1]}\n" in out, out
 
 
-@pytest.mark.parametrize("cap", [2000, 800])
+@pytest.mark.parametrize("cap", [1200, 800])
 def test_definitions_listed_without_source_that_the_cap_leaves_out_are_named(tmp_path, monkeypatch, cap):
     files = ["a_file_with_a_long_name_%02d.py" % n for n in range(40)]
     for file in files:
@@ -464,7 +467,7 @@ def test_definitions_listed_without_source_that_the_cap_leaves_out_are_named(tmp
     code, out = capped("same", cwd=tmp_path, cap=cap, monkeypatch=monkeypatch)
     assert code == 0 and "lines of messages left out" not in out and "hit" not in out, out
     assert f"readdef: over {cap} characters; definitions not printed; " in out
-    if cap == 2000:  # some are named as places, some are too long for that and are counted
+    if cap == 1200:  # some are named as places, some are too long for that and are counted
         assert "; definitions not printed; read next: a_file" in out, out
     assert "number of definitions in: a_file_with_a_long_name_" in out, out
     assert named_or_counted(out, files) == len(files) and len(out) <= cap, out  # none is left unsaid

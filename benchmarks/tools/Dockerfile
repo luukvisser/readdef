@@ -1,4 +1,6 @@
 # The tools that size.py, speed.py and multi.py compare. run.py gives their versions, from ../versions.toml.
+ARG NODE
+FROM node:${NODE}-trixie-slim AS node
 FROM python:3.14-slim-trixie
 RUN apt-get update -qq \
  && apt-get install -y -qq --no-install-recommends ripgrep curl ca-certificates nodejs npm >/dev/null \
@@ -55,5 +57,21 @@ RUN HOME=/opt/serena-home /opt/serena/bin/serena init >/dev/null \
  && chmod -R a+rwX /opt/serena-home \
  && cd /opt/serena-home/.serena/language_servers/static \
  && chown "$RUN_UID" EclipseJDTLS/*/extension/jre/*/bin/java ClangdLanguageServer/clangd/*/bin/clangd
+# octocode, pitlane and cona. octocode needs a newer Node than Debian's: it gets its own, which tilth does not see.
+ARG OCTOCODE PITLANE PITLANE_SHA256 PITLANE_GUIDE_SHA256 CONA CONA_SHA256
+COPY --from=node /usr/local/bin/node /opt/octocode/bin/node
+RUN npm install -g -q --prefix /opt/octocode "@octocodeai/octocode-mcp@$OCTOCODE" && npm cache clean --force \
+ && printf '%s\n' '#!/bin/sh' 'PATH="/opt/octocode/bin:$PATH" exec /opt/octocode/bin/octocode-mcp "$@"' \
+    > /usr/local/bin/octocode-mcp \
+ && chmod +x /usr/local/bin/octocode-mcp
+RUN curl -fsSL -o /tmp/pitlane.tar.gz "https://github.com/eresende/pitlane-mcp/releases/download/v$PITLANE/pitlane-mcp-linux-x86_64.tar.gz" \
+ && echo "$PITLANE_SHA256  /tmp/pitlane.tar.gz" | sha256sum -c - \
+ && tar -xzf /tmp/pitlane.tar.gz -C /usr/local/bin --no-same-owner pitlane pitlane-mcp \
+ && curl -fsSL -o /opt/pitlane-agent-guidance.md "https://raw.githubusercontent.com/eresende/pitlane-mcp/v$PITLANE/docs/agent-guidance.md" \
+ && echo "$PITLANE_GUIDE_SHA256  /opt/pitlane-agent-guidance.md" | sha256sum -c - \
+ && curl -fsSL -o /tmp/cona.tar.gz "https://github.com/ph1p/cona/releases/download/v$CONA/cona-v$CONA-x86_64-unknown-linux-gnu.tar.gz" \
+ && echo "$CONA_SHA256  /tmp/cona.tar.gz" | sha256sum -c - \
+ && tar -xzf /tmp/cona.tar.gz -C /usr/local/bin --no-same-owner ./cona ./cona-resolve-helper \
+ && rm /tmp/pitlane.tar.gz /tmp/cona.tar.gz
 RUN useradd -m u
 USER u

@@ -60,6 +60,7 @@ def test_a_bad_range_in_a_list_is_bad_use(tmp_path, spots):
     assert answer("a.py:" + spots, cwd=tmp_path) == (2, USAGE)
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows file names cannot hold ':'")
 def test_a_file_named_like_a_list_of_lines_is_a_path(tmp_path):
     (tmp_path / "a.py:1,2").write_text("def one():\n    pass\n")
     (tmp_path / "a.py").write_text(LINES_OF)
@@ -84,7 +85,7 @@ def gone(*paths):
         (("one", "no/x", "a.py"), ["no/x"]),
         (("one", "a.py", "b.py", "sub/"), ["b.py", "sub/"]),
         (("one", "a.py", "no-such"), ["no-such"]),
-        (("one", "a.py", "a.py:x"), ["a.py:x"]),
+        (("one", "a.py", "a.py:1x"), ["a.py:1x"]),
         (("one", "a.py", "b.py:3"), ["b.py"]),
         (("a.py:1", "b.py:1"), ["b.py"]),
         (("a.py:1", "no/x"), ["no/x"]),

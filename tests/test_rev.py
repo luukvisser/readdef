@@ -1,13 +1,12 @@
 """readdef: REF:path reads a file as it is at a git revision."""
 
 import os
-import shutil
 import signal
 import subprocess
 import sys
 
 import pytest
-from helpers import DEFINITION, ROOT, answer, block, capped, readdef
+from helpers import DEFINITION, ROOT, answer, block, capped, readdef, real_rg
 
 READDEF = ROOT / "src" / "readdef"
 
@@ -102,9 +101,7 @@ def test_git_missing_exits_2(repo, tmp_path, monkeypatch):
     # A PATH with rg but without git
     bindir = tmp_path / "bin"
     bindir.mkdir()
-    rg = shutil.which("rg")
-    if rg:
-        os.symlink(rg, bindir / "rg")
+    bindir = real_rg(bindir)
     monkeypatch.setenv("PATH", str(bindir))
     done = readdef("HEAD:src/a.py", cwd=repo, path=bindir)
     assert (done.returncode, done.stdout) == (2, "readdef: git is not found on PATH\n")
@@ -296,6 +293,7 @@ def test_the_limit_counts_the_ref_path_that_is_printed(repo, args, cap, monkeypa
     folder = repo / "src" / ("some_folder_with_a_long_name_" * 3) / ("another_folder_with_a_long_name_" * 3)
     folder.mkdir(parents=True)
     (folder / "b.py").write_text("".join("def f%d():\n    return %d\n\n\n" % (n, n) for n in range(150)))
+    git(repo, "config", "core.longpaths", "true")  # git on Windows stops at 260 characters without it
     git(repo, "add", "-A")
     git(repo, "commit", "-q", "-m", "long path")
     spec = "HEAD:" + (folder / "b.py").relative_to(repo).as_posix()

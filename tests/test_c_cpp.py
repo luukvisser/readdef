@@ -328,11 +328,8 @@ def test_a_listed_define_with_a_comment_has_its_whole_span(tmp_path):
     for file in files:
         (tmp_path / file).write_text(DEFINES)
     done = readdef("A", "many", cwd=tmp_path)
-    message = (
-        "readdef: A: 51 of 101 definitions, 255 lines, source not printed (first 50 listed); name a file to see it\n"
-    )
-    assert done.stdout.startswith(message)
-    assert done.stdout.endswith("".join("== %s:1-5\n" % file for file in files[50:100]))
+    assert done.stdout.startswith("readdef: A: 101 definitions, 505 lines, source not printed; all in many/; ")
+    assert done.stdout.endswith("".join("== %s:1-5\n" % file for file in files))
 
 
 @pytest.mark.parametrize("case", CHOSEN)

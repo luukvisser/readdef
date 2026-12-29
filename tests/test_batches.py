@@ -15,6 +15,7 @@ from helpers import (
     TWO,
     block,
     listing,
+    needs_scripts,
     put_same,
     readdef,
     stand_in,
@@ -28,7 +29,7 @@ def test_more_names_than_one_argument_holds_says_so(tmp_path):
     # The file holds a wanted name, so that ripgrep leaves ast-grep something to search.
     (tmp_path / "a.py").write_text("def name0000():\n    pass\n")
     done = readdef(",".join("name%04d" % n for n in range(2000)), ".", cwd=tmp_path)
-    message = "readdef: too many names for one search; give fewer\n"
+    message = "readdef: too many or too long names for one search; give fewer or shorter ones\n"
     assert (done.returncode, done.stdout, done.stderr) == (2, message, "")
 
 
@@ -110,7 +111,7 @@ def test_a_block_that_is_listed_for_one_name_and_printed_for_another_is_printed(
     assert done.stdout.endswith(block("many/z.js", source, 1, 251))
 
 
-@pytest.mark.skipif(shutil.which("true") is None, reason="needs a POSIX system")
+@needs_scripts
 def test_the_listing_does_not_read_the_files(tmp_path):
     def match(n):
         name = {"text": "plain", "range": {"start": {"line": 1, "column": 4}}}

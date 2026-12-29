@@ -82,7 +82,10 @@ TOOL = {
     "description": (
         "Print whole definitions (functions, classes, constants) and Markdown sections, with line numbers: by "
         "name, by FILE:LINE or FILE:A-B range, or around each regex hit. Replaces Read with line ranges and sed -n. "
-        "For where a word occurs, a plain search tool (rg) is better."
+        "For where a word occurs, use rg. "
+        "To see what a big file or folder holds, give `outline` first, then print only the parts you need as "
+        "FILE:A-B. To find where a name is called, give `calls`. For a name every component or plugin repeats, "
+        "pass its folder in `paths` first."
     ),
     "inputSchema": {
         "type": "object",
@@ -92,7 +95,8 @@ TOOL = {
                 "items": {"type": "string"},
                 "description": (
                     "Definition names, Class.method, '# Heading' or a release like '1.2.3' or 'Unreleased'. "
-                    "`*` and `?` patterns find a family, as in '*Backchannel' or 'test_*'."
+                    "FILE:NAME looks in that file only. "
+                    "`*`/`?` match a family, as in '*Backchannel' or 'test_*'."
                 ),
             },
             "locations": {
@@ -100,7 +104,7 @@ TOOL = {
                 "items": {"type": "string"},
                 "description": (
                     "FILE:LINE, FILE:A-B,C-D or FILE: the definition around the line, those lines, or the whole file."
-                    " A range prints on to the end of a function starting in it (up to 250 lines). FILE may be a glob,"
+                    " A range runs on to the end of a function starting in it (to 250 lines). FILE may be a glob,"
                     " a folder (files printed whole), or REF:path at a git revision."
                 ),
             },
@@ -116,8 +120,8 @@ TOOL = {
                 "items": {"type": "string"},
                 "description": (
                     'Names to list the calls of, e.g. ["async_load"] (Class.method matches the last name), one'
-                    " path:line: name: text line per call, with the function around it named. With names; not with"
-                    " locations or pattern."
+                    " path:line: name: text line per call, with the function around it named. With names and"
+                    " locations; not with pattern."
                 ),
             },
             "outline": {
@@ -130,17 +134,17 @@ TOOL = {
             },
             "style": {
                 "type": "string",
-                "enum": ["names", "signatures"],
+                "enum": ["names", "signatures", "code"],
                 "description": (
                     'With outline: "names" or "signatures" forces that style; with pattern, "names" gives one line'
-                    " per hit."
+                    ' per hit. "code" drops comment lines.'
                 ),
             },
             "paths": {
                 "type": "array",
                 "items": {"type": "string"},
                 "description": (
-                    "Files, folders or globs (*, ?, [...], **) to look in; default: the current folder. Hidden files"
+                    "Files, folders or globs to look in; default: the current folder. Hidden files"
                     " too, gitignored ones not."
                 ),
             },
@@ -155,8 +159,15 @@ UNSENDABLE = re.compile(r"[\x00\ud800-\udfff]")
 # which is what the command matches.
 IDENT = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*")
 SEPARATOR = re.compile(r"::|\.|#")  # between a container's name and a name, as in readdef_core
-# Between the arguments for definitions and those of the outline that follows them: no value holds a NUL.
-OUTLINE = "\0"
+DOTTED = rf"{IDENT.pattern}(?:(?:{SEPARATOR.pattern}){IDENT.pattern})*"
+# The start of a result line of `calls`, "path:line: name: text", given back as a value of `calls`: the name in it, of
+# the function around that call, is the one asked. A path holds one colon at most, as REF:path does.
+RESULT_LINE = re.compile(rf"(?:[^:]+:)?[^:]+:\d+: ({DOTTED}): ")
+# Between the arguments for definitions and those of what follows them, the outline or the calls: no value holds a NUL.
+OUTLINE = "\0outline"
+CALLS = "\0calls"
+# The variable that gives readdef the arguments after each of the two.
+FOLLOWING = {OUTLINE: "READDEF_OUTLINE", CALLS: "READDEF_CALLS"}
 OUTLINE_LINES = re.compile(r":-?\d[-\d,:]*$")  # the lines of a FILE:A-B
 
 
@@ -175,10 +186,12 @@ def check(args: object) -> list[str]:
     No name, location or path may start with "-": readdef reads a leading dash as its own option ("-e" switches
     the whole call to pattern search, "--near" is stripped, "-h" prints its usage and exits 0), never as a name.
     A file whose name starts with "-" is named "./name". A pattern is safe: it stands directly after "-e",
-    which takes it as its argument. A `calls` value must be a bare name, not a path or a FILE:LINE. An `outline`
-    value is a file, a FILE:A-B or a folder; `style` forces the outline style. `outline` goes with `names` and
-    `locations`, not with `calls` or `pattern`; then OUTLINE and the arguments of --outline follow the others.
-    `paths` says where names are looked up; without names it may only repeat files of `outline`.
+    which takes it as its argument. A `calls` value must be a bare name, not a path or a FILE:LINE; of a result line
+    of `calls` the name is taken. `calls` goes with `names` and `locations`, not with `outline` or `pattern`; with
+    `locations`, CALLS and the names and paths for --call-lines follow the others. An `outline` value is a file, a
+    FILE:A-B or a folder; `style` forces the outline style. `outline` goes with `names` and `locations`, not with
+    `calls` or `pattern`; then OUTLINE and the arguments of --outline follow the others. `paths` says where names are
+    looked up; without names it may only repeat files of `outline`, or say where `calls` looks.
     One non-empty string given for `names`, `locations`, `paths`, `calls` or `outline` is read as a list of
     that one string, not split; every check below applies to it as to a list element.
     """
@@ -188,8 +201,8 @@ def check(args: object) -> list[str]:
         raise ValueError(f"unknown argument: {', '.join(unknown)}")
     if "style" in args:
         style = args["style"]
-        if style not in ("names", "signatures"):  # null, a list, a number: refused, as a null list is
-            raise ValueError(f'style must be "names" or "signatures", not {style!r}')
+        if style not in ("names", "signatures", "code"):  # null, a list, a number: refused, as a null list is
+            raise ValueError(f'style must be "names", "signatures" or "code", not {style!r}')
     else:
         style = None
     lists = {}
@@ -215,7 +228,11 @@ def check(args: object) -> list[str]:
         lists["calls"],
         lists["outline"],
     )
-    if style is not None and not outline and pattern is None:
+    if style == "code" and not (names or locations or calls or pattern is not None):
+        raise ValueError(
+            'style "code" leaves comments out of source, and outline prints none; give names, locations or pattern'
+        )
+    if style not in (None, "code") and not outline and pattern is None:
         raise ValueError(
             'style goes with outline or pattern; give one too, e.g. {"outline": ["src/a.py"], "style": "names"}'
         )
@@ -223,8 +240,8 @@ def check(args: object) -> list[str]:
         raise ValueError('style "signatures" goes with outline only; with pattern give "names" or no style')
     if not names and not locations and not calls and not outline and pattern is None:
         raise ValueError("give at least one of names, locations, calls, outline or pattern")
-    if calls and (locations or outline or pattern is not None):
-        raise ValueError('calls does not go with locations, outline or pattern; e.g. {"calls": ["async_load"]}')
+    if calls and (outline or pattern is not None):
+        raise ValueError('calls does not go with outline or pattern; e.g. {"calls": ["async_load"]}')
     if outline and (calls or pattern is not None):
         raise ValueError(
             "outline does not go with calls or pattern; give those in a call of their own,"
@@ -238,6 +255,7 @@ def check(args: object) -> list[str]:
                 ' {"outline": ["src/a.py"]}'
             )
         paths = []  # they only repeat what is outlined, and as a path alone would be printed whole
+    calls = [line[1] if (line := RESULT_LINE.match(value)) else value for value in calls]
     for value in calls:
         if not all(IDENT.fullmatch(part) for part in SEPARATOR.split(value)):
             raise ValueError(f'calls takes names, not {value!r}; e.g. "calls": ["async_load"]')
@@ -245,26 +263,32 @@ def check(args: object) -> list[str]:
         raise ValueError("names and pattern do not go together")
     if any(UNSENDABLE.search(v) for v in [*names, *locations, *paths, *calls, *outline, pattern or ""]):
         raise ValueError("a name, location, pattern, path or outline file holds a NUL or a lone surrogate")
+    code = ["--code"] if style == "code" else []  # for what prints source; an outline keeps its own style
     if pattern is not None:
-        return ["-e", pattern, *(["--names"] if style == "names" else []), *locations, *paths]
+        return ["-e", pattern, *(["--names"] if style == "names" else []), *code, *locations, *paths]
     if calls:
-        return [*names, "--call-lines", *calls, *paths]
+        if locations:
+            # Not as `--call-lines` on the command line, which takes a file before it as a limit and does not print it.
+            return [*code, *names, *locations, *(paths if names else []), CALLS, *calls, *paths]
+        return [*code, *names, "--call-lines", *calls, *paths]
     if outline:
-        files = [*([f"--{style}"] if style else []), *outline]
+        files = [*([f"--{style}"] if style in ("names", "signatures") else []), *outline]
         if names or locations:
-            return [*names, *locations, *paths, OUTLINE, *files]
+            return [*code, *names, *locations, *paths, OUTLINE, *files]
         return ["--outline", *files]
-    return [*names, *locations, *paths]
+    return [*code, *names, *locations, *paths]
 
 
 def command_line(argv: list[str]) -> tuple[list[str], dict[str, str]]:
-    """The arguments and environment of the readdef run for check()'s `argv`: what follows OUTLINE is outlined after
-    the definitions in the same run, which readdef takes from READDEF_OUTLINE.
+    """The arguments and environment of the readdef run for check()'s `argv`: what follows OUTLINE is outlined, and
+    what follows CALLS has its calls listed, after the definitions in the same run. readdef takes it from the
+    variable of FOLLOWING.
     """
-    env = {key: value for key, value in os.environ.items() if key != "READDEF_OUTLINE"}
-    if OUTLINE in argv:
-        at = argv.index(OUTLINE)
-        argv, env["READDEF_OUTLINE"] = argv[:at], json.dumps(argv[at + 1 :])
+    env = {key: value for key, value in os.environ.items() if key not in FOLLOWING.values()}
+    for marker, variable in FOLLOWING.items():
+        if marker in argv:
+            at = argv.index(marker)
+            argv, env[variable] = argv[:at], json.dumps(argv[at + 1 :])
     return argv, env
 
 
@@ -389,7 +413,8 @@ def _work(core: ModuleType, argv: list[str], parent: int, pipes: tuple[int, int,
         # fail to change its encoding.
         sys.stdout = open(1, "w", closefd=False)  # noqa: SIM115 - for as long as the worker lives
         argv, env = command_line(argv)
-        os.environ.pop("READDEF_OUTLINE", None)
+        for variable in FOLLOWING.values():
+            os.environ.pop(variable, None)
         os.environ.update(env)
         sys.argv = ["readdef", *argv]
         try:
@@ -482,6 +507,9 @@ def _result(ident: object, text: str, failed: bool) -> dict:
 LOCATION = re.compile(r".+:-?\d+(?::\d+|-\d*)?(?:,-?\d+(?::\d+|-\d*)?)*:?")
 
 
+FILE_NAME = re.compile(r"(.*[^:]):[^\s:,/\\]+(?:::[^\s:,/\\]+)*")  # as in readdef_core
+
+
 def _tip_arguments(command: str) -> str:
     """The MCP arguments for a tip's readdef command line, as one JSON object, so that a hint in a reply tells the
     tool's caller what to give the tool, not a command line it cannot run. The command as a `names` list when it
@@ -507,7 +535,7 @@ def _tip_arguments(command: str) -> str:
             continue
         if a == "--outline":
             mode = "outline"
-        elif a in ("--names", "--signatures"):
+        elif a in ("--names", "--signatures", "--code"):
             style = a[2:]
         elif a in ("--callers", "--call-lines"):
             mode = "calls"
@@ -521,6 +549,8 @@ def _tip_arguments(command: str) -> str:
             (locations if LOCATION.fullmatch(a) or os.path.isfile(a) else paths).append(a)
         elif LOCATION.fullmatch(a) or os.path.isfile(a):
             locations.append(a)
+        elif (scoped := FILE_NAME.fullmatch(a)) and os.path.isfile(scoped[1]):
+            names.append(a)
         elif os.path.lexists(a) or "/" in a:
             paths.append(a)
         else:

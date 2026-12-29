@@ -62,7 +62,7 @@ def printed(folder, file, source, rules):
 
 @pytest.mark.parametrize("file", CONSTANTS)
 def test_many_constants_give_output_in_proportion_to_their_number(tmp_path, file):
-    out = printed(tmp_path, file, CONSTANTS[file], lambda found: core.rules([core.IDENT.pattern], languages=found))
+    out = printed(tmp_path, file, CONSTANTS[file], lambda found: core.rules([""], languages=found))
     assert len(json.loads(out)) >= MANY
     # A match that held the file, about 30,000 bytes, would pass this many times over.
     assert len(out) < 4000 * len(json.loads(out)), len(out)

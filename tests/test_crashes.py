@@ -103,7 +103,7 @@ def test_a_file_that_crashes_the_second_search_keeps_the_result_of_the_first(tmp
 
 
 # The search for what a name is in, and for the definitions around a line, has a rule for every name.
-CRASH_ON_ALL_NAMES = "'0-9_' in ' '.join(sys.argv) and " + KILLED
+CRASH_ON_ALL_NAMES = "'p{L}' in ' '.join(sys.argv) and " + KILLED
 
 
 @needs_scripts

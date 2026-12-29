@@ -7,7 +7,19 @@ import sys
 from pathlib import Path
 
 import pytest
-from helpers import DEFINITION, SOURCES, USAGE, answer, block, patched, readdef, repository, stand_in, walking_rg
+from helpers import (
+    DEFINITION,
+    SOURCES,
+    USAGE,
+    answer,
+    block,
+    needs_scripts,
+    patched,
+    readdef,
+    repository,
+    stand_in,
+    walking_rg,
+)
 
 
 @pytest.mark.parametrize(
@@ -137,6 +149,7 @@ def test_a_missing_path_suggestion_never_follows_a_link_out_of_the_area(tmp_path
     )
 
 
+@needs_scripts
 def test_a_missing_path_never_walks_from_the_filesystem_root(tmp_path, monkeypatch):
     home = tmp_path / "home"
     home.mkdir()
@@ -161,6 +174,7 @@ def test_a_missing_path_never_walks_from_the_filesystem_root(tmp_path, monkeypat
     assert not log.exists()  # the guard refused before rg was asked to list the root
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows starts the ast-grep beside python.exe whatever PATH says")
 def test_without_ast_grep_one_line_and_exit_2(tmp_path):
     done = readdef("plain", cwd=tmp_path, path=walking_rg(tmp_path))
     assert (done.returncode, done.stderr) == (2, "")
@@ -168,7 +182,7 @@ def test_without_ast_grep_one_line_and_exit_2(tmp_path):
     assert done.stdout.count("\n") == 1
 
 
-@pytest.mark.skipif(shutil.which("true") is None, reason="needs a POSIX system")
+@needs_scripts
 def test_a_file_that_vanished_after_the_search_gives_one_line(tmp_path):
     name = {"text": "plain", "range": {"start": {"line": 1, "column": 4}}}
     where = {"start": {"line": 0}, "end": {"line": 1, "column": 1}}
@@ -209,12 +223,14 @@ def test_a_file_too_large_for_memory_gives_one_line_and_the_other_files_answer(t
         ("", "readdef: ast-grep exited 0\n"),
     ],
 )
+@needs_scripts
 def test_a_failing_ast_grep_exits_2_with_its_message(tmp_path, script, message):
     stand_in(tmp_path, script)
     done = readdef("plain", cwd=tmp_path, path=walking_rg(tmp_path))
     assert (done.returncode, done.stdout, done.stderr) == (2, message, "")
 
 
+@needs_scripts
 @pytest.mark.parametrize("cut", range(5))
 def test_an_error_line_inside_a_status_line_is_still_reported(tmp_path, cut):
     # ast-grep writes the status line in these pieces; its other threads print errors between them.

@@ -9,11 +9,20 @@
 - `readdef 1.2.3 CHANGELOG.md`: a release of a Markdown changelog by its version (`1.2.3`, `v1.2.3`, `[1.2.3]`,
   `Unreleased`, `[Unreleased]`, with or without a date or link after it), its whole section with its `### Added`-style
   subsections inside it; `--outline` lists a release heading with its whole section's range.
+- Names that are no identifiers: Kotlin names in backticks, JavaScript `#private` names, C++ operators, and
+  bash names with `-` (as `FILE:my-func`); `-e` and `--outline` also see string and computed method names.
 - `readdef FILE:LINE` and `FILE:A-B`: the definition around a line, or a range of lines. A line outside every
   definition prints the top-level statement around it — a multi-line import, a constant, a config table, `__all__`
   and so on — in Python, JavaScript, TypeScript, TSX, Go, Rust, Java, Kotlin, C, C++ and bash.
+- `readdef FILE:NAME` (also `FILE:Class.name`, `FILE:Class::name` and `FILE:a,b`): the name is looked up in that file
+  alone, so that names of different files are not all searched in each of them; also as a `names` entry of the MCP
+  tool. One argument holds one `FILE`. A path that only repeats such a `FILE` does not print it whole
+  when the names are found there.
+- `FILE:OTHER` where `OTHER` is a file too, as `src/a.c:x.h`, reads neither: one line names the `-e` call that prints
+  the lines of `FILE` that mention it.
 - `readdef -e PATTERN`: the functions around the hits. A hit outside every definition prints the top-level
-  statement around it, as `FILE:LINE` does; several hits in one statement print it once.
+  statement around it, as `FILE:LINE` does; several hits in one statement print it once. A function printed in
+  part has the headers that decide whether a hit runs: the conditions, loops, cases and `catch` around it.
 - `readdef --outline FILE...` (experimental), and `outline` in the MCP tool: the definitions of each file with
   their line ranges, one line each, without the bodies, in one of two styles — signatures (the header: the name
   with its parameters, a header over several lines joined, without the body, docstring, comments or decorators
@@ -34,7 +43,8 @@
 - `readdef --call-lines NAME...` (experimental), and `calls` in the MCP tool: one line per call of NAME, not the
   code around each, as `path:line: name: text` with the name of the innermost function or method around the call
   (a call in no function keeps the bare `path:line:text`); a NAME with no call, and a `-e` pattern with no hit,
-  get the near defined names a name lookup suggests for it.
+  get the near defined names a name lookup suggests for it. In the MCP tool `calls` goes with `names` and
+  `locations` in one request, and takes the name from a `path:line: name: text` result line given back to it.
 - `readdef --agents`: the lines that tell an agent when to use it.
 - `readdef-mcp`, optional and registered nowhere by itself: an MCP server with one tool, `read`, that runs
   readdef. `readdef-mcp --agents` prints the lines for an agent that has the tool.
@@ -126,11 +136,26 @@
 - A name not found in the given paths says where it is defined outside them, also in a working folder that is no
   git repository.
 - `-e` prints the hits in source files before those in docs and tests.
+- In a result over folders, source files come first: test files, examples, fixtures, benchmarks, `deps` and
+  `vendor` folders and `*.min.js` files come after them, in blocks, listed places, folder outlines and callers.
+  A path you name, also as `FILE:NAME`, keeps its place.
+- A name with more than 20 definitions in folders, too many to print, gets a short answer of under 4,000
+  characters instead of source: counts by folder, two commands that print some (`Class.name`, or one file), and
+  places from each folder in turn.
+- Where each of many folders side by side holds such a name, as one per component or plugin, that short answer asks
+  for the folder you mean instead, with one example, and lists 5 places.
+- A listed place that a class or other container holds names it, as in `(Class.name)`, a request that asks for it.
 - `--callers`/`--call-lines` (MCP: `calls`) take a qualified name such as `Class.method`, matched by its last
   name, and names given before the flag are looked up as definitions in the same call (MCP: `names` with `calls`);
   a scoped search says when a called name has calls outside the given paths.
+- A class asked by name that is too long to print whole is answered with its header and the list of its members,
+  as a `FILE:LINE` in it is, not with its first lines.
+- `--code` (MCP: `style` `"code"`) prints source without the comments that have their lines to themselves and
+  without Python docstrings. Line numbers are those of the file.
 - The MCP tool description and the agents texts say that names take `*` and `?` patterns, as in `*Backchannel`
   or `test_*`.
+- The MCP tool description says to use `outline` before printing parts of a big file or folder, and `calls` to find
+  where a name is called, and to give the folder of a name that every component or plugin repeats.
 
 ### Fixed
 
@@ -140,6 +165,17 @@
 - On Windows, ast-grep and ripgrep are no longer given `NUL`, which they cannot read; that broke a search of named
   files and every `-e` search.
 - The MCP server with `READDEF_STAY_ALIVE=1` preloads `pwd` too, so that no forked call imports it.
+- On Windows, paths are printed with `/` between their parts, also those of the files of a folder or a glob and of
+  `REF:./path`.
+- On Windows, a search over many files or for many names no longer fails because a command line of ast-grep is too
+  long.
+- On Windows, the folder that `HOME` names counts as the home folder, which is not searched for suggestions.
+- In a file with CRLF line ends, as Git writes them in a checkout on Windows, a bash here-document no longer hides
+  the comment above a later definition, and a Rust `Class.method` is found in an `impl` with a where clause.
+- A name or `-e` pattern of thousands of characters that is not found no longer takes seconds to minutes, and no
+  longer drops the suggestions for the other names of the call.
+- A long hit line of `-e`, `--callers` or `--call-lines` is cut around the match, not after its first 200
+  characters, so the match is always shown.
 - Every bad use of `--outline` — no FILE, a name, `-e`, `--near`, a `FILE:LINE`, both style flags, `--names`
   without `--outline` — gets one line instead of the whole usage, saying what to give instead and naming the MCP
   argument (in the command and in the MCP tool's `outline`): no FILE gets `readdef: --outline needs a file, e.g. readdef
@@ -180,10 +216,12 @@
 - The unknown-option suggestion keeps the forced style, and is a plain line when only mode flags are left; a
   held-back next command after `--signatures` keeps `--signatures`, not `--names`.
 - With `-e`, a missing `FILE:A-B` is reported by its `FILE` part.
-- A file that is not there, such as `missing.py`, `nope/x`, `src/a.py:name` or `name:1-5`, no longer prints the
+- A file that is not there, such as `missing.py`, `nope/x`, `src/a.py:1x` or `name:1-5`, no longer prints the
   whole folder named beside it, nor outlines it, also when the folder is named first.
-- The search outside the given paths, for where a name is defined or called, skips files over 800,000 bytes and
-  is given up after 2 seconds, so a large file or tree beside the searched folder cannot hold up the answer.
+- The search outside the given paths, for where a name is defined or called, parses no file over 800,000 bytes and
+  is given up after 2 seconds, so a large file or tree beside the searched folder cannot hold up the answer. A line
+  says when it was skipped or stopped, and why. Only files that may define a name count to its size limit, and files that cannot
+  be read are counted in that line while the others are searched.
 - A statement and a comment after it on its last line are printed together, not that line alone.
 - A Rust `mod` is found beside a folder of its name when other paths are given; a Rust raw identifier is found with
   and without `r#`; a `//!` or `/*!` comment is not printed as the comment of the item below it.

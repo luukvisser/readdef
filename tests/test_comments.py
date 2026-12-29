@@ -112,11 +112,12 @@ DEFINED = {
 }
 
 
+@pytest.mark.parametrize("end", ["\n", "\r\n"], ids=["lf", "crlf"])
 @pytest.mark.parametrize(("file", "code"), HARD_LITERALS.values(), ids=HARD_LITERALS)
-def test_a_comment_below_a_literal_is_printed(tmp_path, file, code):
+def test_a_comment_below_a_literal_is_printed(tmp_path, file, code, end):
     mark = "#" if file.endswith(".sh") else "//"
     source = f"{code}\n{mark} about\n{mark} more\n{DEFINED[os.path.splitext(file)[1]]}"
-    (tmp_path / file).write_text(source)
+    (tmp_path / file).write_bytes(source.replace("\n", end).encode())
     last = source.count("\n")
     assert answer("wanted", file, cwd=tmp_path) == (0, block(file, source, last - 2, last))
 

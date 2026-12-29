@@ -49,6 +49,33 @@ def test_a_line_of_a_long_class_gives_its_header_and_members(tmp_path):
     assert answer("a.py:154", cwd=tmp_path) == (0, block("a.py", source, 153, 154))
 
 
+@pytest.mark.parametrize("asked", [("Big", "a.py"), ("a.py:Big",)], ids=" ".join)
+def test_a_long_class_by_name_that_does_not_fit_gives_its_header_and_members(tmp_path, monkeypatch, asked):
+    source = "@dec\nclass Big(Base):\n" + "    x = 1\n" * 150 + "    def one(self):\n        pass\n"
+    (tmp_path / "a.py").write_text(source)
+    assert answer(*asked, cwd=tmp_path) == (0, block("a.py", source, 1, 154))  # it fits: whole
+    monkeypatch.setenv("READDEF_MAX_CHARS", "1000")
+    said = (
+        "readdef: Big runs to line 154, too long to print whole; read a member as the FILE:LINE before its name,"
+        " other lines as a.py:A-B:\n"
+    )
+    assert answer(*asked, cwd=tmp_path) == (0, block("a.py", source, 1, 2) + said + "a.py:153 one\n")
+    assert answer("a.py:153", cwd=tmp_path) == (0, block("a.py", source, 153, 154))
+    # A range asks for the lines themselves.
+    assert "5:    x = 1\n" in answer("a.py:1-154", cwd=tmp_path)[1]
+
+
+def test_a_long_class_that_fits_without_its_comments_is_printed_with_code(tmp_path, monkeypatch):
+    source = "class Big:\n" + "    # why it is so\n" * 150 + "    def one(self):\n        pass\n"
+    (tmp_path / "a.py").write_text(source)
+    monkeypatch.setenv("READDEF_MAX_CHARS", "1000")
+    assert "too long to print whole" in answer("Big", "a.py", cwd=tmp_path)[1]
+    assert answer("--code", "Big", "a.py", cwd=tmp_path) == (
+        0,
+        "== a.py:1-153\n1:class Big:\n152:    def one(self):\n153:        pass\n",
+    )
+
+
 def test_a_long_function_around_a_line_is_printed_whole(tmp_path):
     source = "def long():\n" + "    x = 1\n" * 200
     (tmp_path / "a.py").write_text(source)

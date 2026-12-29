@@ -96,21 +96,34 @@ def test_each_name_has_a_limit_of_its_own(tmp_path):
     assert done.stdout.count("1:def two():") == 1
 
 
-@pytest.mark.parametrize("count", [9, 50])
+@pytest.mark.parametrize("count", [9, 20])
 def test_definitions_of_over_250_lines_in_a_folder_are_listed_without_source(tmp_path, count):
     files = put_same(tmp_path, count, HUGE)
     done = readdef("same", "many", cwd=tmp_path)
     assert (done.returncode, done.stdout, done.stderr) == (0, too_many(count) + listing(files), "")
 
 
-def test_at_most_fifty_definitions_are_listed(tmp_path):
-    files = put_same(tmp_path, 60, HUGE)
+def test_places_are_listed_while_the_answer_stays_under_4000_characters(tmp_path):
+    files = put_same(tmp_path, 250, HUGE)
     done = readdef("same", "many", cwd=tmp_path)
-    message = too_many(60, listed=" (first 50 listed)")
-    assert (done.returncode, done.stdout, done.stderr) == (0, message + listing(files[:50]), "")
+    count = done.stdout.count("== ")
+    message = (
+        f"readdef: same: 250 definitions, 62750 lines, source not printed (first {count} listed); all in many/; "
+        'read those of one file with readdef same many/f000.py (MCP: "names": ["same"], "paths": ["many/f000.py"])\n'
+    )
+    assert (done.returncode, done.stdout, done.stderr) == (0, message + listing(files[:count]), "")
+    assert len(done.stdout) <= 4000 < len(done.stdout) + len(listing(files[count : count + 1]))
 
 
 TABLE = "same = [\n" + "    0,\n" * 248 + "]\n"  # 250 lines
+
+
+def test_at_most_fifty_of_the_others_are_listed(tmp_path):
+    table = "same = [\n" + "    0,\n" * 298 + "]\n"  # too long to print beside any other
+    files = put_same(tmp_path, 60, table)
+    done = readdef("same", "many", cwd=tmp_path)
+    assert done.stdout.startswith("readdef: same: 60 variables, 18000 lines, source not printed (first 50 listed);")
+    assert done.stdout.endswith(listing(files[:50], last=300))
 
 
 def test_a_variable_beside_functions_is_printed_when_all_fit(tmp_path):

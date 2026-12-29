@@ -16,6 +16,13 @@ gopls = "0.25.0"
 rustup = "1.29.4"
 rustup_sha256 = "dd881cd289f588cae10e098b675fe77e2dc66cba7246a2ef2381f33a0f363c13"
 rust = "1.101.0"
+node = "24.22.3"  # octocode needs 24.15 or newer
+octocode = "20.4.0"  # npm @octocodeai/octocode-mcp
+pitlane = "0.18.0"
+pitlane_sha256 = "3a543e94d7cbd9a29128584b161bd011b93c818e9060cae536c419605e0bd45b"
+pitlane_guide_sha256 = "b3819ee419f321d7a6261e6dee85dfefc412b4e4b9c8eea98de1465deb5e1b5a"
+cona = "0.1.19"
+cona_sha256 = "d156677ba6abec2e1f1c4358712ba79e247072b88cfc305469f637b4ab171bed"
 
 [queries]
 model = "haiku"  # --model; the result records the model it stands for

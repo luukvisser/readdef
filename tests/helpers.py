@@ -24,6 +24,8 @@ USAGE = (
     'usage: readdef NAME... [PATH...] [FILE:LINE|FILE:A-B...]   (NAME, Class.method or "# Heading"; spaces or commas)\n'
     "without a NAME or heading, each file is printed whole, and a folder's files too\n"
     'example: readdef parse_args Config.load "## Setup" src/ app.py:42\n'
+    "FILE:NAME (or FILE:a,b) looks NAME up in that file alone; one FILE per argument\n"
+    "--code leaves out the comments and Python docstrings that have their lines to themselves\n"
     "a NAME with * or ? is a pattern, as in 'test_*'; a PATH with *, ? or [...] is a glob of files\n"
     "FILE A B means FILE:A-B; a folder may come first\n"
     "FILE may be REF:path at a git revision; REF:./path is relative to the current folder\n"
@@ -165,9 +167,13 @@ def block(path, source, first, last):
 
 
 def real_rg(folder):
-    """An `rg` in `folder` that runs the one on PATH, for a test whose PATH is that folder."""
+    """The folder to have as PATH for a run with the `rg` on PATH and little else: `folder`, with an `rg` in it that
+    runs that one, or on Windows, where a script cannot be that, the folder the real one is in.
+    """
+    if os.name != "posix":
+        return pathlib.Path(str(shutil.which("rg"))).parent
     # Not a link: a test that writes its own rg here would write through it.
-    if os.name == "posix" and not (folder / "rg").exists():
+    if not (folder / "rg").exists():
         (folder / "rg").write_text('#!/bin/sh\nexec %s "$@"\n' % shlex.quote(str(shutil.which("rg"))))
         (folder / "rg").chmod(0o755)
     return folder
@@ -177,7 +183,8 @@ def stand_in(folder, script):
     tool = folder / "ast-grep"
     tool.write_text("#!%s\n%s" % (sys.executable, script))
     tool.chmod(0o755)
-    return real_rg(folder)
+    real_rg(folder)
+    return folder
 
 
 def walking_rg(folder):
@@ -376,6 +383,7 @@ def repository(tmp_path, monkeypatch, files):
     home = tmp_path / "home"
     home.mkdir()
     monkeypatch.setenv("HOME", str(home))
+    monkeypatch.setenv("USERPROFILE", str(home))  # the home folder on Windows
     monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
     (tmp_path / "repo").mkdir()
     subprocess.run(["git", "init", "-q"], cwd=tmp_path / "repo", check=True)

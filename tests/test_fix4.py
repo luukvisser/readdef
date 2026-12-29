@@ -48,7 +48,8 @@ def test_a_slow_search_outside_the_paths_is_given_up(tmp_path, git):
     done = readdef("wanted", "sub", cwd=tmp_path, path=path)
     assert (done.returncode, done.stdout, done.stderr) == (
         1,
-        "readdef: not found: wanted; the word is at sub/a.py:1\n",
+        "readdef: not found: wanted; the word is at sub/a.py:1\n"
+        "readdef: not searched outside the paths: the search took too long\n",
         "",
     )
 

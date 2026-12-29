@@ -93,8 +93,9 @@ def test_a_line_of_a_header_is_read_with_and_without_a_temporary_folder(tmp_path
     source = "int plain(void) {\n  return 0;\n}\n"
     (tmp_path / "a.h").write_text(source)
     assert answer("a.h:2", cwd=tmp_path) == (0, block("a.h", source, 1, 3))
-    done = without_a_temporary_folder("a.h:2", cwd=tmp_path)
-    assert (done.returncode, done.stdout, done.stderr) == (0, NO_FOLDER + block("a.h", source, 1, 3), "")
+    if sys.platform != "win32":  # Windows has no configuration ast-grep can read without a temporary folder
+        done = without_a_temporary_folder("a.h:2", cwd=tmp_path)
+        assert (done.returncode, done.stdout, done.stderr) == (0, NO_FOLDER + block("a.h", source, 1, 3), "")
 
 
 def test_a_member_is_found_in_a_file_without_a_suffix_and_in_two_languages(tmp_path):

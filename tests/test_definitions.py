@@ -1,10 +1,9 @@
 """readdef: what counts as a definition and how it is printed."""
 
 import json
-import shutil
 
 import pytest
-from helpers import SOURCES, answer, block, readdef, stand_in
+from helpers import SOURCES, answer, block, needs_scripts, readdef, stand_in
 
 
 @pytest.mark.parametrize(("file", "name"), [(file, name) for file, (_, names) in SOURCES.items() for name in names])
@@ -211,7 +210,7 @@ def test_an_export_without_a_decorator_is_no_part_of_the_definition(tmp_path, fi
     assert readdef("wanted", file, cwd=tmp_path).stdout == block(file, source, 2, 2)
 
 
-@pytest.mark.skipif(shutil.which("true") is None, reason="needs a POSIX system")
+@needs_scripts
 def test_the_matches_of_one_definition_give_one_block_in_any_order(tmp_path):
     def match(first, last):
         name = {"text": "plain", "range": {"start": {"line": 1, "column": 4}}}

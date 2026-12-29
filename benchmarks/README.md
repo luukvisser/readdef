@@ -226,6 +226,9 @@ where it fits, not what it saves on a task.
 | `rg`, then `sed -n` blocks of 160 lines | 4.64× | simulated | 4.70× | simulated |
 | The whole file | 41.12× | simulated | 40.70× | simulated |
 
+[octocode, pitlane and cona](#octocode-pitlane-and-cona) were added after these runs: the tables and charts here hold
+no figures for them yet.
+
 925 functions. The relative figures are geometric means over the languages, the percentages are over all functions.
 Per language, bytes relative to readdef (function alone / with the text above):
 
@@ -276,17 +279,22 @@ as `constructor`, is printed for each. readdef is not the smallest in every lang
 returned under half as much for 10 names in 10 files,
 though that figure rests on 2 requests.
 
-Each tool is asked in the best form its command line has:
+Each tool is asked in the best form it has:
 
 | Tool | Form |
 |---|---|
-| readdef | one call with all names and all files |
+| readdef | one call, `FILE:NAME,NAME...` for each file, so each name is looked up in its own file only |
 | ast-outline | `ast-outline show FILE NAME...`, one call per file |
 | probe | one call, `probe extract FILE#NAME...` |
 | tilth | `tilth A,B --scope FILE --expand=N`, one call per file and at most 5 names, with the smallest N that prints all that any N does: its best case, as an agent cannot know N beforehand |
 | tilth, 1/call | the same, one call per name |
 | Serena | `find_symbol`, one call per name |
+| octocode | one `structureSearch` for all names and files, then one `localFetch` for their lines, 5 files per call |
+| pitlane | `locate_code` and `read_code_unit` over MCP, two calls per name |
+| cona | one call, `cona show --all FILE:NAME...` |
 | `rg` and a file read | one `rg -A 20` with a pattern per name, then reads until each end is in sight (simulated, as [below](#method-of-size-and-speed)) |
+
+readdef's figures on this page were measured with its earlier form, one call with all names and all files.
 
 A name whose definitions a tool did not print whole is then searched and read as in the last row, and those calls count.
 The chart shows the text returned; here with the text of the calls added, as an agent writes them:
@@ -365,6 +373,9 @@ like any other. 3 of them were errors.
 - Up to 100 functions per language, drawn with a fixed seed from public repositories at pinned commits
   ([repos.toml](repos.toml)): TypeScript, JavaScript, Kotlin, Java, Rust, Go, bash, C, C++ and Python.
 - Each tool gets the name and the file. A miss costs what it printed, plus the search and read of the `rg` row.
+- Each name is also looked up in the whole project, by every tool but Serena; those figures are kept apart (`project`
+  in `size.json`). There a miss is followed by the same search over the project. `followed`, beside those figures,
+  counts it the way an agent can do better: see [after a miss](#after-a-miss).
 - That search and read are simulated: `rg -n -A 20` on the definition, then reads of 50, 100, 200 and, doubling, more
   lines from the first one not yet seen, until the end of the function is in sight. The simulation knows where the
   function ends, so it stops there; an agent has to judge that from what it has read.
@@ -373,12 +384,28 @@ like any other. 3 of them were errors.
   readdef and ast-grep-based tools share: a definition that ast-grep misses is not sampled.
 - Speed: 8 of the functions per language, 3 runs each after one warm-up run, the tools in turns, one CPU. `rg` prints
   lines, not definitions.
+- pitlane and cona build an index first. The seconds that takes are not part of a lookup's time: they are reported on
+  their own.
 - readdef is also timed through its MCP server ([src/readdef_mcp.py](../src/readdef_mcp.py)), as `readdef (MCP)` (the
   default: a subprocess per call) and `readdef (MCP, stay-alive)` (`READDEF_STAY_ALIVE=1`: a worker forked from the
   warm server). The server is up and warm before the timing starts; what starting it costs is not counted. A lookup
   is one `tools/call` round trip for the same name and file or folder as the command's.
 - The tools: [tools/Dockerfile](tools/Dockerfile). Their versions: [versions.toml](versions.toml), and in the
   `versions.json` of each results folder.
+
+### After a miss
+
+A tool that misses a name often says where else to look: the definitions it did not print, the files that match, the
+folders that hold them, or a next page. The rule of [follow.py](follow.py), the same for every tool: when that output
+leads to the wanted definition, the same tool is asked with it, at most twice plus the pages of a paged listing;
+otherwise, and when that misses too, the search and read of the `rg` row follow. The only knowledge of the answer used
+is which listed entry to pick.
+
+- A tool whose output names no further entry gets no follow-up. That is so for most of pitlane's misses: its second
+  call repeats the search with its largest `limit`, within a file it already listed.
+- Serena is not looked up in a whole project, so the rule does not apply to it there.
+- The older figures beside `followed` differ in one way that favours tilth: its first call in a project is given the
+  smallest `--expand` that prints the function, which no agent knows.
 
 ### How agents read
 
@@ -425,15 +452,104 @@ references and edits code, which nothing here measures.
 - Its usage reporting is off (`SERENA_USAGE_REPORTING=false` in the image). Its dashboard stays on its default,
   which is on. The containers that measure have no network.
 
+### octocode, pitlane and cona
+
+| Tool | Version | Licence | How it is asked |
+|---|---|---|---|
+| [octocode](https://github.com/bgauryy/octocode) | 20.4.0 (npm `@octocodeai/octocode-mcp`, on Node 24) | MIT | its command line: `structureSearch` for the lines of a name, then `localFetch` of those lines |
+| [pitlane](https://github.com/eresende/pitlane-mcp) | 0.18.0 | MIT or Apache-2.0 | its MCP server: `ensure_project_ready` once per project, then `locate_code` and `read_code_unit` per name |
+| [cona](https://github.com/ph1p/cona) | 0.1.19 | MIT | its command line: `cona index` once per project, then `cona show --all` |
+
+The lines of their documentation that these calls follow are in [tools/adapters.py](tools/adapters.py). Only the job
+of the sections above is measured: one function by name, in a file or a whole project, and several names at once.
+
+- A language that a tool cannot be measured on is left out of its figures, not counted as a miss. The charts show `-`
+  for it, and the number of languages beside a figure over fewer of them.
+  - octocode: Kotlin, C++ and bash, for which the published build has no outline, its lookup by name. Its `localFetch`
+    can also return the block around a matching string; that is a text search, not a lookup by name, and is not used.
+  - pitlane: Go, because it matches the lines of `.gitignore` against absolute paths, and the line `fzf` of the Go
+    sample leaves its index empty; Python, because its index of home-assistant-core was not done after 105 minutes on
+    one CPU of the N150.
+- "Complete" is the same rule. octocode leaves out blank lines, which are not counted. pitlane's source starts where
+  the definition does, so what stands before it on the first line, such as `export default`, is not required. A capped
+  or cut answer is not complete, and only the first page of an answer is read.
+- In a whole project octocode 20.4.0 answers with an error (`outputContractViolation`) on gson and ripgrep: its
+  figures for the whole project are left empty for Java and Rust, and in every table that includes either. On
+  home-assistant-core it stops at its time and memory budget with files unread. These count as misses.
+- cona names a C++ method defined outside its class `Class::name`, which a lookup of the bare name does not match, and
+  skips files over 512 KB.
+- Speed: octocode's command line leaves a local server running that answers the later calls, and pitlane's server is up
+  before the timing: both are timed warm, and what starting them costs is not counted.
+- What each puts in an agent's context before any call is measured by [context.py](context.py) and written to
+  `context.json` of the results folder: per MCP server its tool definitions (`tools/list` as compact JSON) and its
+  instructions, and the blocks of instructions that it installs or asks to add. It covers readdef, as a command and as
+  an MCP server, and these three; octocode's server is listed both as installed and with its local tools on, which
+  it needs to read local code. Serena is not in it.
+- cona runs with its usage statistics and its helper download off, and all of them run in containers without network.
+
+## Comparison table
+
+[headline.py](headline.py) and [headline_report.py](headline_report.py): what one request for a function costs, under
+rules that are the same for every tool, readdef included.
+
+- Three places for the same name: the file that holds the function, the folder of the unit it is in, and the project.
+  The folder follows one rule per repository (`AREA_RULES` in headline.py, printed with the tables). Every tool takes
+  it as the path or scope argument of the same call; a follow-up and the `rg` fallback stay inside it.
+- Two lines have no special tool, only Claude Code's Grep and Read, simulated: Grep for the definition pattern of the
+  `rg` fallback, then Read 80 lines from each hit in the file until the end of the definition is in sight (80: the
+  median block agents read, [habits.json](habits.json)), or Read the whole file. Of several hits the agent takes the
+  definitions of the name in the file that holds the function, as the follow-up of a tool does. Grep is cut at 250
+  lines and then repeated in that file; Read gives 25,000 tokens a call and refuses a whole file over 256 KB
+  ([tools reference](https://code.claude.com/docs/en/tools-reference), read 2026-12-29). Not confirmed by the
+  documentation: Grep's limit of 250 lines and its `line:text` output. On Linux and macOS, Claude Code leaves Grep out
+  by default and searches with `grep` in the shell. These lines have no tool description cost, and no time or memory.
+- Each tool is called the way its authors set an agent up: tilth, serena, octocode and pitlane as MCP servers,
+  readdef, ast-outline, probe and cona as commands. octocode's calls are run through its command line, which is taken
+  to print the same text as its server.
+- A result is cut where Claude Code cuts it: command output over 30,000 characters (10,000 when the command failed),
+  MCP results over 50,000 characters ([tools reference](https://code.claude.com/docs/en/tools-reference),
+  [MCP](https://code.claude.com/docs/en/mcp), read 2026-12-29). The uncut bytes are in the appendix. A project-wide
+  `rg` fallback over the limit is charged its preview and then repeated in the file that holds the definition; an agent
+  may need more than that to find the file, the same for every tool.
+- Two variants: the code alone, and the code with the comments above and inside it. A tool that leaves a needed comment
+  out is charged the read of those lines. "Bytes, common filter" removes comment lines from every tool's output with
+  one parser. "Bytes, own option" is readdef with `--code` (comment lines and Python docstrings)
+  and ast-outline with `--no-doc` (the doc comments above a definition); the other tools have no such option.
+- Cost uses the prices of Claude Sonnet 5.6 ([pricing](https://platform.claude.com/docs/en/about-claude/pricing), read
+  2026-12-29): result bytes written to the cache and read again in later turns, each call a turn that reads the context,
+  call text as output. A token is taken as 4 bytes, and the context sizes and turn counts are assumptions.
+- Tool definitions and instruction blocks are paid once per session and priced in their own table.
+- Times come from `speed.json`, whose tools are asked as commands (tilth too), and the first call after an edit from
+  `resources.py --time`. The start of an MCP server is counted for Serena only.
+
+```sh
+python3 benchmarks/run.py --headline
+```
+
+### Memory and index size
+
+[resources.py](resources.py) runs each measurement in its own container and reads the cgroup: `memory.peak` covers all
+processes a tool starts, their kernel memory, and the page cache they are the first to touch (files the host already
+has cached are not charged). The harness alone is measured too and subtracted. It reports the peak of one lookup in a
+named file and in a project, what a running server holds when idle, the peak while an index is built, and the index's
+size on disk. What Serena's language servers write outside `/tmp` is not in that size.
+
+```sh
+python3 benchmarks/resources.py LANGUAGE results/<folder>/LANGUAGE.headline.json results/<folder>/LANGUAGE.resources.json
+```
+
+Add `--time` for seconds, only on a machine that does nothing else. Then run `headline_report.py` again.
+
 ## Repeat it
 
 ![Benchmarks: run.py and queries.py measure pinned code, charts.py draws the results folder](../docs/assets/benchmark-setup.svg)
 
 | Figures | Command | Rough duration and cost | Needs |
 |---|---|---|---|
-| Size and speed: `size.svg`, `speed.svg`, their tables and the table by function length | `python3 benchmarks/run.py` | 2 to 3 h on an Intel N150, the several names not counted; no cost | A |
+| Size and speed: `size.svg`, `speed.svg`, their tables and the table by function length | `python3 benchmarks/run.py` | about 5 h on an Intel N150, the several names included (an estimate from trial runs); no cost | A |
 | Speed of readdef only (command and MCP), the other tools kept | `python3 benchmarks/run.py --speed-readdef results/<date>-<version>` (an earlier results folder of your own) | minutes; no cost | A |
-| Several names: `multi.svg` and its tables | `python3 benchmarks/run.py --multi-only` (a full run includes it) | about 2 h 40 min on an Intel N150; no cost | A |
+| Only some tools, the others carried over | `python3 benchmarks/run.py --tool readdef --tool cona` | by the tools named; no cost | A |
+| Several names: `multi.svg` and its tables | `python3 benchmarks/run.py --multi-only` (a full run includes it) | about 3 h on an Intel N150 (an estimate from trial runs); no cost | A |
 | Claude Haiku: `queries.svg` and its tables | `python3 benchmarks/queries.py --arm near --arm mcp --arm forced --arm callers` | about 30 minutes; about 0.6 USD by the CLI's own estimate | B |
 | How agents read: `habits.json` | `python3 benchmarks/habits.py` | counts your own session logs, so it gives your figures | Python 3.11, `zstdcat` for compressed logs |
 | The charts, from the results | `python3 benchmarks/charts.py [FOLDER]` | seconds | Python 3.11 |
@@ -442,6 +558,11 @@ references and edits code, which nothing here measures.
 - A: Linux on x86-64, Python 3.11, git, Docker, network and a few GB of disk.
 - B: Linux, Python 3.11, git, bubblewrap, `rg`, `ast-grep`, Claude Code signed in (or `ANTHROPIC_API_KEY`) and network.
   It spends tokens of your account.
+
+`--tool` takes the other tools' figures from the latest results folder that has them, or from `--carry FOLDER`. It
+refuses when the sample differs: the byte counts of the `rg` and `sed` rows, which no tool is part of, must be the same.
+Speed figures are only carried between runs on the same machine and set-up. `versions.json` records what came from
+where, and names the tools that have to be measured again for figures a newer rule adds.
 
 The versions of the tools, of Claude Code and the model are set in [versions.toml](versions.toml). To try others, give
 `run.py --set NAME=VERSION` (a downloaded archive also needs `--set NAME_sha256=...`) or
