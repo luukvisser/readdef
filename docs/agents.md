@@ -110,17 +110,19 @@ Keep each call to a few definitions: its output counts against your context.
 
 ### Google Antigravity
 
-Docs: [rules](https://antigravity.google/docs/rules/), [mcp](https://antigravity.google/docs/mcp), [permissions](https://antigravity.google/docs/permissions/), read 2026-12-27; untested. Allow `command(readdef)`
+Docs: [rules](https://antigravity.google/docs/rules/), [mcp](https://antigravity.google/docs/mcp), [permissions](https://antigravity.google/docs/permissions/), read 2026-12-27. Allow `command(readdef)`
 (App: Settings > Permissions > Terminal commands, paste `readdef`; CLI: `/permissions`);
-MCP calls ask by default, so allow `mcp(readdef/read)`. MCP over stdio: `agy mcp add readdef readdef-mcp`, or
-`~/.gemini/config/mcp_config.json`:
+MCP calls ask by default, so allow `mcp(readdef/read)`. MCP over stdio: `~/.gemini/config/mcp_config.json`
+(`agy mcp add readdef readdef-mcp` writes the entry without `tools`):
 
 ```json
-{"mcpServers": {"readdef": {"command": "readdef-mcp"}}}
+{"mcpServers": {"readdef": {"command": "readdef-mcp", "tools": {"read": {"eager": true}}}}}
 ```
 
-Tool: lazy by default, called through the built-in `call_mcp_tool` (server `readdef`, tool `read`);
-`"tools": {"read": {"eager": true}}` registers `mcp_readdef_read`. A server logs to stderr, never stdout.
+Keep `eager`: it gives the model the tool itself, `mcp_readdef_read`. Without it a tool is lazy (only its name
+is shown until the model reads its description), and Gemini read with `grep` and `sed` in the shell instead. Seen
+in Antigravity run inside T3 Code, Gemini Helium, one run each; the `agy` command line is not tried. A server
+logs to stderr, never stdout.
 
 ## Optional: an MCP tool instead of the command
 

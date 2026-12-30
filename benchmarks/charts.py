@@ -947,7 +947,7 @@ def cell(x, y, width, ratio, label):
 
 
 def heat_table(y, heads, rows, *, wide=105, form="{:.2f}×"):
-    """A grid of ratios from `y`, one column of `wide` pixels per head, and its legend. Returns (parts, the y below)."""
+    """A grid of ratios from `y`, one column of `wide` pixels per head. Returns (parts, the y below)."""
     parts = [text(120 + wide * (column + 0.5), y, head, "muted", "middle") for column, head in enumerate(heads)]
     y += 8
     for label, ratios in rows:
@@ -959,12 +959,7 @@ def heat_table(y, heads, rows, *, wide=105, form="{:.2f}×"):
             for column, ratio in enumerate(ratios)
         ]
         y += 28
-    parts.append(text(20, y + 18, "Color, log scale:", "muted"))
-    steps = [HOTTEST ** (step / 4) for step in range(5)]
-    for step, ratio in enumerate(steps):
-        label = f"{'≤ ' if ratio == 1 else '≥ ' if ratio == HOTTEST else ''}{ratio:.2g}×"
-        parts.append(cell(130 + 62 * step, y + 2, 58, ratio, label))
-    return parts, y + 30
+    return parts, y
 
 
 def columns(count, widest):
