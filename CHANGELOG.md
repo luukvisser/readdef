@@ -36,15 +36,15 @@
   Without a style flag readdef picks: signatures for a named file, names for a folder's files, and names
   throughout when the signatures would not fit the size limit, with one line saying so and how to get
   signatures. `--names` and `--signatures` force a style, in the command and as `style` in the MCP tool, and a
-  forced style is never switched; the tool ignores either one in a call without `outline` or `pattern`. Each file
+  forced style is never switched. Each file
   has one `== path` line, its definitions below it; a `FILE:A-B` lists the definitions that start or end in that
   range and those around it. Of named files, what does not fit the size limit is left out in whole blocks, with one
   line naming them and the command that prints them in the style shown. A folder or glob outline that does not fit
   names its files instead, one line per folder, without definitions, and counts by folder what still does not fit.
-  In the MCP tool `outline` goes with `names` and `locations` in one call; without `names`, it takes `paths` that
-  only repeat its files or name folders that hold them, and ignores them. Where there is nothing to look up in
-  `paths`, as with `locations` alone or when every name is a `FILE:NAME`, it is ignored, not printed, and the
-  result says so.
+  In the MCP tool `outline` goes with the other arguments in one call; without `names`, `calls` or `pattern`, it
+  takes `paths` that only repeat its files or name folders that hold them, and ignores them. Where there is nothing
+  to look up in `paths`, as with `locations` alone or when every name is a `FILE:NAME`, it is ignored, not printed,
+  and the result says so, unless it only says where those files are.
 - `readdef --call-lines NAME...` (experimental), and `calls` in the MCP tool: one line per call of NAME, not the
   code around each, as `path:line: name: text` with the name of the innermost function or method around the call
   (a call in no function keeps the bare `path:line:text`); a NAME with no call, and a `-e` pattern with no hit,
@@ -60,6 +60,12 @@
 - The MCP tool reads one non-empty string given for `names`, `locations`, `calls`, `outline` or `paths` as a
   list of that one string (`{"calls": "cleverMerge"}`), not split on commas or spaces beyond what a list
   element gets; booleans, numbers, objects, empty strings and lists holding non-strings stay refused.
+- In the MCP tool, `style` `"signatures"` with `names` prints each definition as its signature and those of the
+  definitions inside it, with their line ranges; what has no signature is printed as without it.
+- In the MCP tool, `names` with `pattern` answers both. Quotes around the value of `style` are dropped; a
+  `head_limit`, `limit` or `max_results` is ignored, and the result says so; `FILE:1-0` is the whole file, a lone
+  `FILE:/PATTERN/` in `locations` is `pattern` in that file, a lone `CHANGELOG.md:1.2.3` in `names` that release,
+  and a bare `FILE` that is not there, in `FILE:NAME` or `FILE:A-B`, the file of that name in `paths`.
 - `readdef-mcp` runs calls side by side: the server keeps reading requests while calls run, each call gets its own
   worker or subprocess, and each reply is one whole line with its own request id, so a slow call never delays
   another and a call's timeout, crash or output cap fails only that call. A cancel notification or a signal ends
@@ -147,6 +153,9 @@
 - A name not found that leaves exactly one place to go, a near definition or one outside the given paths, gets
   that definition printed under such a header too, up to 2,000 characters each and 4,000 per call; also for a
   `FILE:NAME`, a `-e` pattern without a hit and a NAME without a call. The exit code stays.
+- A name not found in the given paths but defined elsewhere in the working folder gets its definitions there
+  printed under such a header: all of them, when they are at most 3 and within 8,000 characters over the call; a
+  `Class.method` gets those that `Class` holds.
 - A definition that several names lead to is printed once, under a header that names as many of the requests as
   fit and counts the rest; in a block near 2,000 characters it names the first alone. The names of calls asked beside
   names are not added to a header already printed.

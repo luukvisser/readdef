@@ -644,13 +644,15 @@ def test_a_very_long_name_leaves_the_suggestions_for_the_others(tmp_path):
     assert answer("parse_confg," + long, "a.py", cwd=tmp_path) == (1, said)
 
 
-def test_two_places_for_a_missing_name_are_listed_and_none_is_printed(tmp_path):
+def test_two_near_names_are_only_listed_and_two_definitions_outside_are_printed(tmp_path):
     source = "def get_value():\n    return 1\n"
     repository_of(tmp_path, {"sub/a.py": source, "sub/b.py": source, "one/c.py": WANTED, "two/d.py": WANTED})
     code, out = answer("get_valuez", "sub", cwd=tmp_path)
     assert code == 1 and "near: get_value " in out and "\n== " not in out, out
     code, out = answer("wanted", "sub", cwd=tmp_path)
-    assert code == 1 and "one/c.py:1" in out and "two/d.py:1" in out and "\n== " not in out, out
+    assert code == 1 and "one/c.py:1" in out and "two/d.py:1" in out, out
+    for file in ("one/c.py", "two/d.py"):
+        assert f"== {file}:1-2 (not found: wanted; showing wanted, outside the given paths)\n1:def wanted():\n" in out
 
 
 def sized(name, chars):

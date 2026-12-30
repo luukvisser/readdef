@@ -428,6 +428,11 @@ ELSEWHERE_BYTES = 800_000
 # wanted costs little next to the call it saves when it is.
 ONLY_EACH = 2_000
 ONLY_TOTAL = 4_000
+# A name defined outside the given paths was asked for by name, so its definitions there are printed up to more: at
+# most OUTSIDE_SHOWN of them, as many places as its not-found line names, within OUTSIDE_TOTAL characters over the
+# call (outside_definitions()).
+OUTSIDE_SHOWN = 3
+OUTSIDE_TOTAL = 8_000
 # The most characters that further requests add to the header of a block shown for several of them.
 LABEL_CHARS = 200
 # The blocks only_candidates() chose with the characters of each, and where in the output those not asked for were
@@ -5600,11 +5605,14 @@ def hints(
 
 
 def defined_elsewhere(
-    names: list[str], paths: list[str], spans_of: dict[str, set[tuple[str, int, int]]] | None = None
+    names: list[str],
+    paths: list[str],
+    spans_of: dict[str, set[tuple[str, int, int]]] | None = None,
+    reads: list[dict] | None = None,
 ) -> tuple[dict[str, str], str]:
     """Where the projects of `paths` (search_area()) define each of `names`, which are not defined under `paths`,
     outside them: at most three places. With it, why that search was skipped or stopped (within_bytes()), else "".
-    `spans_of` gets every definition found, when the search left nothing out.
+    `spans_of` gets every definition found, when the search left nothing out, and `reads` the matches that hold them.
 
     Names that are no valid name (a pattern's captured names can hold parentheses) are left out: in rules() they
     would make an invalid regex and fail the search.
@@ -5631,6 +5639,8 @@ def defined_elsewhere(
     found, variables, _ = definitions(matches, [])
     if spans_of is not None and not why:  # what was skipped may hold another
         spans_of.update(found)
+        if reads is not None:
+            reads.extend(matches)
     said = {}
     for name, spans in found.items():
         first = sorted(spans, key=lambda span: ((name, *span) in variables, span))[:3]
@@ -5801,6 +5811,45 @@ def header_label(span: tuple[str, int, int], labels: tuple[str, ...]) -> str:
     if span in CHOSEN:
         CHOSEN[span] += len(text) - len(labels[0])
     return text
+
+
+def outside_definitions(
+    asked: dict[str, str], outside: dict[str, set[tuple[str, int, int]]], reads: list[dict]
+) -> tuple[dict[tuple[str, int, int], bool], dict[tuple[str, int, int], tuple[str, ...]], set[str]]:
+    """For each request in `asked`, whose value is its name, that is defined outside the given paths (`outside` and
+    `reads`, of defined_elsewhere()): the blocks of its definitions there and their labels, as only_candidates()
+    gives them; and the requests that got theirs.
+
+    Printed are definitions in the working folder alone, so of no file that a call without PATHs would not read, and
+    of a Class.method those that Class holds. All of a request's or none: at most OUTSIDE_SHOWN, within OUTSIDE_TOTAL.
+    """
+    blocks: dict[tuple[str, int, int], bool] = {}
+    labels: dict[tuple[str, int, int], tuple[str, ...]] = {}
+    printed: set[str] = set()
+    try:
+        here = [os.path.realpath(".")]
+    except OSError:  # a working folder that was deleted
+        return blocks, labels, printed
+    for request, name in asked.items():
+        spans = {span for span in outside.get(name, ()) if under(span[0], here)}
+        if spans and name != request:
+            with contextlib.redirect_stdout(io.StringIO()):  # what cannot be read is left out, without a line
+                inside = in_containers([request], {name: spans}, places(reads))
+            spans = inside[0][request] if inside else set()
+        shown = [with_comment(span) for span in outermost(spans)]
+        label = f"not found: {request}; showing {request}, outside the given paths"
+        if not shown or len(shown) > OUTSIDE_SHOWN:
+            continue
+        new = {span: block_chars(span, label) for span in shown if span not in CHOSEN}
+        sizes = [size for size in new.values() if size is not None]
+        if len(sizes) < len(new) or sum(CHOSEN.values()) + sum(sizes) > OUTSIDE_TOTAL:
+            continue
+        CHOSEN.update(zip(new, sizes, strict=True))
+        for span in shown:
+            blocks[span] = True
+            labels[span] = (*labels.get(span, ()), label)
+        printed.add(request)
+    return blocks, labels, printed
 
 
 def only_candidates(
@@ -6030,11 +6079,12 @@ def lookup(
     fixes: dict[str, str] = {}
     counts: dict[str, int] = {}
     outside: dict[str, set[tuple[str, int, int]]] = {}
+    away_reads: list[dict] = []
     if nowhere:
         missed = list(dict.fromkeys(SEPARATOR.split(r)[-1] for r in nowhere))
         titles = {SEPARATOR.split(r)[-1]: other_case[r] for r in nowhere if r in other_case}
         # With `broke`, the place can be in what was not searched under the paths.
-        away, why = ({}, "") if broke else defined_elsewhere(missed, given, outside)
+        away, why = ({}, "") if broke else defined_elsewhere(missed, given, outside, away_reads)
         said = hints(
             missed, paths, stderr, candidates, seen,
             broke=broke, titles=titles, firsts=firsts, reads=reads, known=away, counts=counts,
@@ -6099,14 +6149,19 @@ def lookup(
     blocks = choose(queries, wanted, variables, named, (found, places(matches + cleaned), given))
     more, more_notes, said_for, more_doubt = {}, {}, {}, set()
     asked = {r: SEPARATOR.split(r)[-1] for r in nowhere}
+    theirs, their_labels, shown = outside_definitions(asked, outside, away_reads)
+    asked = {request: name for request, name in asked.items() if request not in shown}
+    printed: set[str] = set()
     if near:
         more, more_notes, said_for, more_doubt = first_suggestions(asked, firsts, reads, named, requests)
-    elif nowhere and not broke:  # with `broke`, there may be another candidate in what was not searched
+    elif asked and not broke:  # with `broke`, there may be another candidate in what was not searched
         more, more_notes, said_for, more_doubt, printed = only_candidates(
             asked, counts, outside, firsts, reads, requests=requests
         )
-        if printed.issuperset(fixes):  # no tip for a command that would print what is printed
-            fixes = {}
+    if fixes and printed.issuperset(fixes):  # no tip for a command that would print what is printed
+        fixes = {}
+    more = theirs | more
+    said_for = {span: their_labels.get(span, ()) + said_for.get(span, ()) for span in their_labels | said_for}
     if more or said_for:
         for span, label in said_for.items():
             said, guess = labels.get(span, ((), span not in blocks))
@@ -6505,6 +6560,8 @@ DOCSTRING = (
 )
 # Holds True for a call with --code, which prints source without the comments on lines of their own.
 CODE_ONLY: list[bool] = []
+# Not empty when readdef-mcp asks for the blocks of names as signatures (style "signatures" with names).
+SIGNATURES: list[bool] = []
 # A file -> the numbers of the lines of those comments, for a call with --code.
 LEFT_OUT: dict[str, set[int]] = {}
 
@@ -6993,8 +7050,11 @@ CUT_BLOCKS: set[tuple[str, int, int]] = set()
 # last line, where the list of members after its lines ends, 0 without one, and what is said of it above and below
 # the lines, as it is said without them.
 # `guess`: --near printed it, and it was not asked for. `dropped`: how many of its lines --code leaves out.
+# `listing`: its lines are those of signature_lines(), not the file's.
 Source = namedtuple(
-    "Source", "start body end path first last members above below excerpt binary guess dropped", defaults=(False, 0)
+    "Source",
+    "start body end path first last members above below excerpt binary guess dropped listing",
+    defaults=(False, 0, False),
 )
 SOURCES: list[Source] = []
 # Where in the output a line that names a place starts -> its file, first and last line, and a count. A line of -e's
@@ -7129,6 +7189,34 @@ def around_blocks(
     return [hit for hit in hits if not (code_first and code_rank(hit[0]))], later
 
 
+def signature_lines(spans: list[tuple[str, int, int]]) -> dict[tuple[str, int, int], list[str]]:
+    """For each of the blocks `spans` that is a definition with a header, from its comment on: the lines that stand
+    for its source, as --outline lists the definition and those inside it. A block without one, as a constant or a
+    Markdown section, is not in the result.
+    """
+    spans = [span for span in spans if has_definitions(span[0])]
+    if not spans:
+        return {}
+    with contextlib.redirect_stdout(io.StringIO()):  # the files have been searched: what is said of them is said
+        outlined = outline(list(dict.fromkeys(path for path, _, _ in spans)))
+    if outlined is None:
+        return {}
+    out = {}
+    for path, a, b in spans:
+        inside = [d for d in outlined[0].get(path, []) if a <= d.first and d.last <= b]
+        own = next((d for d in inside if d.last == b), None)  # sorted: what holds another comes first
+        if own is None:
+            continue
+        try:
+            code = blanked(path)[1]
+        except (OSError, MemoryError):
+            continue  # print_blocks() says so
+        # Code before the definition makes the block more than it: a constant that ends in a function, say.
+        if not any(line.strip() and not EXPORT.match(line) for line in code[a - 1 : own.first - 1]):
+            out[path, a, b] = outline_lines(path, inside)[1:]
+    return out
+
+
 def print_blocks(
     blocks: dict[tuple[str, int, int], bool],
     tails: dict[tuple[str, int, int], list[str]],
@@ -7139,12 +7227,14 @@ def print_blocks(
     excerpts: dict[tuple[str, int, int], list[tuple[int, int]]] | None = None,
     labels: dict[tuple[str, int, int], tuple[tuple[str, ...], bool]] | None = None,
     code_first: bool = False,
+    signatures: set | frozenset = frozenset(),
 ) -> bool:
     """Print the blocks, those of `blocks` that are True with their source; True when a file could not be read.
 
     A block in `ranges` gets no warning about its braces.
     A block in `doubt` gets the warning about its braces already when one of the two counts does not match.
     A block in `excerpts` is printed in part: only those runs of its lines, with `...` where lines are left out.
+    A block in `signatures` that signature_lines() has is printed as those lines, under `== FILE`.
     With `given`, the real paths of all blocks, their files come in that order instead of by name. Without it,
     those of files that are set_apart() come last, and with `code_first` they come by code_rank() first.
     A block in `labels` has those texts on its header, as header_label() joins them; when True goes with them, the
@@ -7166,6 +7256,7 @@ def print_blocks(
 
     if CODE_ONLY:
         leave_out_comments(path for (path, _, _), source in blocks.items() if source)
+    listings = signature_lines([span for span, source in blocks.items() if source and span in signatures])
     for (path, a, b), source in sorted(blocks.items(), key=place):
         label = f" ({header_label((path, a, b), labels[path, a, b][0])})" if (path, a, b) in labels else ""
         if not source:
@@ -7188,9 +7279,11 @@ def print_blocks(
         runs_shown = (excerpts or {}).get((path, a, b))
         shown_path = rev_display(path)
         whole = f" excerpt, whole: {next_call([(shown_path, f'{a}-{b}')])}" if runs_shown else ""
-        print(f"== {as_argument(shown_path)}:{a}-{b}{whole}{label}")
+        listing = listings.get((path, a, b))
+        lines_of = "" if listing else f":{a}-{b}"  # each line of a listing has its own
+        print(f"== {as_argument(shown_path)}{lines_of}{whole}{label}")
         above = []
-        if not CODE_ONLY and (note := NOT_PRINTED.get((path, a))):
+        if not (CODE_ONLY or listing) and (note := NOT_PRINTED.get((path, a))):
             print(note)
             above.append(note)
         listed = MEMBERS.get((os.path.realpath(path), a, b), [])
@@ -7219,7 +7312,9 @@ def print_blocks(
         lines = text.split("\n")
         shown_to = a - 1
         out_of_code, dropped = LEFT_OUT.get(path, set()), 0
-        for first, last in runs_shown or [(a, b)]:
+        for row in listing or []:
+            print(row)
+        for first, last in [] if listing else runs_shown or [(a, b)]:
             if a <= shown_to < first - 1:  # not before the first one, which has its number
                 print("...")
             for i, t in enumerate(lines[first - 1 : last], first):
@@ -7253,10 +7348,11 @@ def print_blocks(
                 members,
                 above,
                 below,
-                bool(runs_shown),
+                bool(runs_shown or listing),
                 "\0" in text,
                 labels.get((path, a, b), ("", False))[1],
                 dropped,
+                bool(listing),
             )
         )
     return failed
@@ -8918,7 +9014,12 @@ def cut_source(text: str, source: Source, others: list[Source], cap: int, room: 
     beside = not_inside(others, [source])
     refs = [ref(s) for s in beside if not s.binary]
     unread = [binary_lines(s.path, s.first, s.last) for s in beside if s.binary]
-    if n < count:
+    if n < count and source.listing:
+        # A line of the list starts with the lines of its definition: the next call reads from the first left out.
+        at_line = re.match(r"\d+", lines[n])
+        what.append("the list of definitions is cut")
+        refs.insert(0, (source.path, f"{at_line[0] if at_line else source.first}-{source.last}"))
+    elif n < count:
         what.append(f"cut after line {number(n - 1)}")
         # A plain range prints every line, so it starts at the first one that is not printed here.
         shown_lines = [line.partition(":")[0] for line in lines[:n]]
@@ -9258,9 +9359,11 @@ def main(argv: list[str]) -> int:
     )
     # What a FILE:LINE or a range asks for is printed as those do, also when a name asks for it too.
     wanted = {spelled[os.path.realpath(path), a, b] for path, a, b in located[0]}
+    # What a name asks for, as signatures; what is asked by its lines is printed as lines.
+    signatures = {span for span in blocks if SIGNATURES and span not in wanted | located[4] | excerpts.keys()}
     # A class that a name asks for and that no call can print whole: its header and members, not its first lines.
     for key in [span for span, source in blocks.items() if source]:
-        if key in wanted or key in located[4] or key in excerpts:
+        if key in wanted or key in located[4] or key in excerpts or key in signatures:
             continue
         if header := class_outline(key, over_chars(max_chars() or MAX_CHARS)):
             blocks[header] = blocks.pop(key)
@@ -9269,7 +9372,16 @@ def main(argv: list[str]) -> int:
             if key in labels:
                 labels[header] = labels.pop(key)
     failed |= bool(said) | located[2]
-    failed |= print_blocks(blocks, tails, doubt | located[3], located[4], given, excerpts=excerpts, labels=labels)
+    failed |= print_blocks(
+        blocks,
+        tails,
+        doubt | located[3],
+        located[4],
+        given,
+        excerpts=excerpts,
+        labels=labels,
+        signatures=signatures,
+    )
     if failed:
         return 2
     return 1 if missing or located[1] else 0
@@ -9427,12 +9539,23 @@ def following(variable: str) -> list[str] | None:
 
 def held(argv: list[str], cap: int) -> int:
     """answer() for a `cap` that holds; the temporary files of revisions are removed by the caller."""
-    # What readdef-mcp asks to have outlined, or to have the calls of listed, after the definitions of the same call:
-    # a JSON list of the arguments of --outline or of --call-lines. Not set by users.
+    # What readdef-mcp asks to have outlined, searched with -e, or to have the calls of listed, after the definitions
+    # of the same call: a JSON list of the arguments of --outline, of -e or of --call-lines. READDEF_SIGNATURES, an
+    # empty list, asks for the definitions of names as signatures. Not set by users.
     outline_too = following("READDEF_OUTLINE")
+    pattern_too = following("READDEF_PATTERN")
     note = following("READDEF_NOTE")  # a line of readdef-mcp, printed first so it is within the limit
+    signatures_too = following("READDEF_SIGNATURES") is not None  # the blocks of names as signatures
     calls_too = following("READDEF_CALLS")
-    # So is one without the words readdef-mcp writes: a file to outline; a name to find the calls of, before any path.
+    # So is one without the words readdef-mcp writes: a file to outline; -e and the text to search for; a name to find
+    # the calls of, before any path.
+    if pattern_too is not None and (
+        len(pattern_too) < 2
+        or pattern_too[0] != "-e"
+        or not pattern_too[1]
+        or any(word != "--names" and word[:1] in ("", "-") for word in pattern_too[2:])
+    ):
+        pattern_too = None
     if outline_too is not None:
         files = [word for word in outline_too if word not in ("--names", "--signatures")]
         if not files or any(word[:1] in ("", "-") for word in files):
@@ -9448,6 +9571,7 @@ def held(argv: list[str], cap: int) -> int:
     try:
         argv = resolve_rev_args(argv)
         outline_also = None if outline_too is None else resolve_rev_args(outline_too)
+        pattern_also = None if pattern_too is None else resolve_rev_args(pattern_too)
         calls_also = None if calls_too is None else resolve_rev_args(calls_too)
     except BadUse as e:
         print(e)
@@ -9461,6 +9585,7 @@ def held(argv: list[str], cap: int) -> int:
     SCAN_ERRORS.clear()
     OUTLINE_LIMIT.clear()
     CODE_ONLY.clear()
+    SIGNATURES[:] = [True] if signatures_too else []
     LEFT_OUT.clear()
     CHOSEN.clear()
     UNASKED.clear()
@@ -9476,7 +9601,7 @@ def held(argv: list[str], cap: int) -> int:
     try:
         with contextlib.redirect_stdout(out):
             if note:
-                print(*note)
+                print(*note, sep="\n")
                 noted = out.tell()
             # Right after -e it is the text to search for. With -e elsewhere, outlined() reports the bad use.
             # A style flag without --outline is a bad use too; --signatures always brings --outline with it.
@@ -9517,11 +9642,14 @@ def held(argv: list[str], cap: int) -> int:
                     code = calls(before, after, rest, lines=flag == "--call-lines")
             else:
                 code = (pattern_search if "-e" in argv and argv[0] not in ("-h", "--help") else main)(argv)
-                if outline_also is not None:
-                    print("--- outline ---")
-                    code = max(code, outlined(outline_also))
-                if calls_also is not None:
-                    code = max(code, callers(calls_also, lines=True))
+            if pattern_also is not None:
+                print("--- pattern ---")
+                code = max(code, pattern_search(pattern_also))
+            if calls_also is not None:
+                code = max(code, callers(calls_also, lines=True))
+            if outline_also is not None:
+                print("--- outline ---")
+                code = max(code, outlined(outline_also))
             # No tip follows a failed call: next to a line that says what went wrong, a second command
             # would only confuse, and the tip was noted before the failure was known.
             # The command a quiet spelling means (7) exits as this call did, so it is offered only after exit 0.
@@ -9547,12 +9675,15 @@ def held(argv: list[str], cap: int) -> int:
     return 0 if code and not BAD_USE and not broken and useful(printed) else code
 
 
+SEPARATORS = ("--- outline ---", "--- pattern ---")
+
+
 def useful(text: str) -> bool:
-    """Whether `text`, the output of a call, holds a line that is no message of readdef and no tip, nor the line
-    that stands before the outline of a call of readdef-mcp with both.
+    """Whether `text`, the output of a call, holds a line that is no message of readdef and no tip, nor a line that
+    stands before the outline or the pattern hits that a call of readdef-mcp has beside its definitions.
     """
     return any(
-        line and line != "--- outline ---" and not line.startswith(("readdef: ", "tip: ")) for line in text.splitlines()
+        line and line not in SEPARATORS and not line.startswith(("readdef: ", "tip: ")) for line in text.splitlines()
     )
 
 

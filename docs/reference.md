@@ -776,23 +776,31 @@ whether git ignores it. A long line is cut to 200 characters around the word.
 For this line ripgrep reads the searched files again, so a miss takes longer
 than a hit.
 
-When a name leaves exactly one place to go, one near definition or one outside
-the given paths and no other, that definition is printed after what was asked
-for: `== a.py:1-9 (not found: get_valuez; showing get_value)`, or
-`== lib/b.py:4-8 (not found: helper; showing helper, outside the given paths)`.
-It is printed only when its block, header and line numbers counted, is at most
-2,000 characters, and at most 4,000 characters of such blocks are printed per
-call; otherwise only the line is there. It is printed once, also when several names lead to it. A header that
-answers several requests names the first and as many more as add at most 200 characters, within those two limits,
+A name defined outside the given `PATH`s but in the working folder gets its
+definitions there printed after what was asked for, under
+`== lib/b.py:4-8 (not found: helper; showing helper, outside the given paths)`:
+all of them, when they are at most 3 and, header and line numbers counted,
+within 8,000 characters over the call; else only the line is there. So a call
+with `PATH`s prints from no file that the same call without them would not read.
+For a `Class.method` these are the definitions that `Class` holds.
+
+When a name otherwise leaves exactly one place to go, one near definition or one
+outside the given paths and the working folder, and no other, that definition is
+printed the same way: `== a.py:1-9 (not found: get_valuez; showing get_value)`.
+It is printed only when its block is at most 2,000 characters, and at most 4,000
+characters of blocks that were not asked for are printed per call; otherwise
+only the line is there. A block is printed once, also when several names lead to
+it. A header that answers several requests names the first and as many more as
+add at most 200 characters, within the two limits of the block,
 and counts the rest: `; and 196 more`; when the count does not fit either, as in a block near 2,000 characters, the
 header names the first alone. A definition that the names of a call already got is not printed again for its
-`--callers`, `--call-lines` or `calls`, and its header does not name those: their own lines do. Two or more places
-are listed, never chosen from. The exit code is that of the line alone, and the size limit leaves these definitions
-out first. A
+`--callers`, `--call-lines` or `calls`, and its header does not name those: their own lines do. Of near definitions,
+two or more are listed, never chosen from. The exit code is that of the line alone, and the size limit leaves these
+definitions out first. A
 `FILE:NAME`, a `-e` pattern without a hit and a NAME without a call get the
-definition the same way. For a `Class.method`, a definition outside the given
-paths is printed only when `Class` holds it, and a near one only when it is a
-spelling correction of the name.
+definition the same way, the last two only where one place is left. A near
+definition of a `Class.method` is printed only when it is a spelling correction
+of the name.
 
 A `Class.method` whose `method` is defined only outside `Class` gets
 `readdef: not found: NAME; found: ...`, with those definitions. When there is
@@ -939,8 +947,10 @@ when to search for the tool: a client that defers tools may show them at session
 start. Over stdin and stdout it serves one tool, `read`, which runs readdef without a
 shell in the server's current folder. Its arguments are `names` (a name may hold
 `*` and `?` patterns, as in `*Backchannel` or `test_*`, or be a `FILE:NAME`, looked up in that file alone), `locations`
-(`FILE:LINE`, `FILE:A-B,C-D` or `FILE`), `pattern` (as `-e`, not with `names`;
-with `style` `"names"` it prints one line per hit), `calls` (names to list the
+(`FILE:LINE`, `FILE:A-B,C-D` or `FILE`), `pattern` (as `-e`; with `style`
+`"names"` or `"signatures"` it prints one line per hit; with `names`, both are
+answered, the hits after a `--- pattern ---` line, searched in `locations` and
+`paths`), `calls` (names to list the
 calls of, as `--call-lines`, with `names` and `locations` in the same call,
 with `pattern` too, after the hits; a path given in `calls` is taken as one of
 `paths`, but a bare word is a name, also when a folder is called so: write it as
@@ -951,19 +961,32 @@ not narrowing the search; with `locations` it is one call that
 prints the definitions and then the calls, within one size limit, and every
 location is printed, a file too, so only `paths` says where the calls are looked
 for), `outline` (files,
-`FILE:A-B` ranges or folders to outline, as `--outline`; with `names` and
-`locations` it is one call that prints their definitions and then, after a
-`--- outline ---` line, the outline, within one size limit; not with `calls` or
-`pattern`; without `names`, `paths` may only repeat files of `outline` or name
-folders that hold them, and is ignored; where there is nothing to look up in
-`paths`, as with `locations` alone or when every name is a `FILE:NAME`, it is
-ignored too, which the result says), `style`
-(`"names"` with `outline` or `pattern`, `"signatures"` with `outline` and refused
-with `pattern`: forces that style, which is never switched; both are ignored
-without `outline` or `pattern`; `"code"`, as `--code`: source without comment
+`FILE:A-B` ranges or folders to outline, as `--outline`; with other arguments it
+is one call that prints their results and then, after a `--- outline ---` line,
+the outline, within one size limit, and a `pattern` without `locations` or
+`paths` is searched in the outlined files; without `names`, `calls` or
+`pattern`, `paths` may only repeat files of `outline` or name folders that hold
+them, and is ignored; where there is nothing to look up in `paths`, as with
+`locations` alone or when every name is a `FILE:NAME`, it is ignored too, which
+the result says, unless it only says where those files are), `style`
+(`"names"` or `"signatures"` forces the style of `outline`, which is never
+switched, and of the hits of `pattern`; `"signatures"` also prints each
+definition that `names` ask for as its signature and those of the definitions
+inside it, with their line ranges, under `== FILE`; what has no signature, as a
+constant or a Markdown section, and what `locations` ask for are printed as
+without it; `"code"`, as `--code`: source without comment
 lines, of every call that prints source) and `paths`. A name, location or path
 that starts with `-` is refused, and so is a value that holds a NUL or a lone
 surrogate.
+
+Some slips are put right where their meaning is plain: quotes around the value
+of `style`; a `head_limit`, `limit` or `max_results`, which is ignored, and the
+result says so, when something is left to read (any other unknown argument is
+refused: it may be a misspelled `paths`); `FILE:1-0` for the whole `FILE`; a
+`locations` of one `FILE:/PATTERN/` alone, taken as `pattern` in `FILE`; a
+`names` of one `CHANGELOG.md:1.2.3` alone, taken as that release of that file;
+and a bare `FILE` that is not there, in `FILE:NAME` or `FILE:A-B`, when `paths`
+names one file of that name.
 
 The result is what readdef prints, under the same size limit. Exit codes 0 and 1
 are results; exit 2 (bad use, or a failure with nothing useful printed) is a tool

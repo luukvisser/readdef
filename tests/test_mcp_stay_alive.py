@@ -178,7 +178,7 @@ SEQUENCE = [
     {"names": ["no_such_name_xyz"], "paths": ["sample.py"]},  # not found
     {"pattern": "hello", "paths": ["sample.py"]},  # -e
     {"locations": ["sample.py:13"]},  # FILE:LINE
-    {"names": ["greet"], "pattern": "x"},  # bad use, refused by the server
+    {"names": ["greet"], "bogus": 1},  # bad use, refused by the server
     {"names": ["greet"], "paths": ["nope/"]},  # bad use, exit 2
     {"locations": ["sample.py:6-8"]},  # a range that is one definition: prints a tip
     {"names": ["greet"], "paths": ["sample.py"]},  # must not print that tip

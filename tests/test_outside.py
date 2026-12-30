@@ -181,3 +181,50 @@ def test_an_error_beside_a_refused_file_is_a_failed_search(tmp_path):
     )
     done = patched(patch, "wanted", "sub", cwd=tmp_path)
     assert (done.returncode, done.stdout) == (1, MISS + LINE % "the search failed")
+
+
+def shown(path, lines, request):
+    return f"== {path}:{lines} (not found: {request}; showing {request}, outside the given paths)\n"
+
+
+def function(name, body):
+    return f"def {name}():\n    return {body}\n"
+
+
+def test_every_definition_outside_the_paths_is_printed_up_to_three(tmp_path):
+    files = {f"other/{n}.py": function("three", n) for n in range(3)}
+    files |= {f"other/m{n}.py": function("four", n) for n in range(4)}
+    repository_of(tmp_path, {"sub/a.py": "", **files})
+    code, out = answer("three", "sub", cwd=tmp_path)
+    assert code == 1 and all(shown(f"other/{n}.py", "1-2", "three") in out for n in range(3)), out
+    code, out = answer("four", "sub", cwd=tmp_path)
+    assert code == 1 and "outside the given paths" in out and "\n== " not in out, out
+
+
+def test_a_definition_outside_the_paths_that_is_large_is_only_named(tmp_path):
+    large = "def wanted():\n" + "    x = 1\n" * 900
+    repository_of(tmp_path, {"sub/a.py": "", "other/b.py": large})
+    said = "readdef: not found: wanted; defined at other/b.py:1 (outside the given paths)\n"
+    assert answer("wanted", "sub", cwd=tmp_path) == (1, said)
+
+
+def test_a_method_outside_the_paths_is_printed_only_when_its_class_holds_it(tmp_path):
+    source = "class Conn:\n    def open(self):\n        pass\n"
+    repository_of(tmp_path, {"sub/a.py": "", "other/b.py": source})
+    code, out = answer("Conn.open", "sub", cwd=tmp_path)
+    assert code == 1 and shown("other/b.py", "2-3", "Conn.open") + "2:    def open(self):\n" in out, out
+    code, out = answer("Pool.open", "sub", cwd=tmp_path)
+    assert code == 1 and "defined at other/b.py:2" in out and "\n== " not in out, out
+
+
+def test_from_outside_the_working_folder_nothing_more_is_printed(tmp_path):
+    # The search names places in the repository of a PATH; only those of the working folder are read in full here.
+    repository_of(tmp_path, {"sub/a.py": "", "one/c.py": function("wanted", 1), "two/d.py": function("wanted", 2)})
+    code, out = answer("wanted", ".", cwd=tmp_path / "sub")
+    assert code == 1 and "../one/c.py:1" in out and "../two/d.py:1" in out and "\n== " not in out, out
+
+
+def test_a_gitignored_definition_is_not_printed(tmp_path):
+    repository_of(tmp_path, {"sub/a.py": "", ".gitignore": "other/\n", "other/b.py": function("wanted", "'secret'")})
+    code, out = answer("wanted", "sub", cwd=tmp_path)
+    assert code == 1 and "secret" not in out and "other/b.py" not in out, out

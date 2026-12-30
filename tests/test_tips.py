@@ -529,7 +529,9 @@ def test_no_misspelled_name_tip_when_the_corrected_command_would_miss(tmp_path, 
         "class Foo:\n    def other(self):\n        pass\n\nclass Bar:\n    def parse_argz(self):\n        pass\n"
     )
     code, out = answer(*args, cwd=tmp_path)
-    assert code == (0 if "\n== " in out else 1), out
+    # A definition from outside the given paths was not asked for, so it does not make the call a success.
+    asked = [line for line in out.splitlines() if line.startswith("== ") and "outside the given paths" not in line]
+    assert code == (0 if asked else 1), out
     assert "tip:" not in out
 
 

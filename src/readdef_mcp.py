@@ -56,6 +56,10 @@ TIMEOUT_S = 60.0
 LONGEST_S = 2_000_000.0  # poll() takes its timeout in milliseconds as a C int
 GRACE_S = 0.5  # what a call has to end on SIGTERM before it is killed
 ARGUMENTS = ("names", "locations", "pattern", "calls", "paths", "outline", "style")
+STYLES = ("names", "signatures", "code")
+# Fields of other search tools that only cap how much is printed: ignored, with a line that says so. Every other unknown
+# one is refused: it can be a misspelled `paths`, and without it the call would read more than was meant.
+IGNORED = ("head_limit", "limit", "max_results")
 SIGNALS = [signal.SIGTERM, signal.SIGINT] + ([signal.SIGHUP] if hasattr(signal, "SIGHUP") else [])
 
 USAGE = (
@@ -109,7 +113,7 @@ TOOL = {
             },
             "pattern": {
                 "type": "string",
-                "description": "Regex: the function or section around each hit. Not with names.",
+                "description": "Regex: the function or section around each hit.",
             },
             "calls": {
                 "type": "array",
@@ -124,14 +128,14 @@ TOOL = {
                 "items": {"type": "string"},
                 "description": (
                     "Files, FILE:A-B or folders (not the root): definitions with line ranges, no bodies; signatures"
-                    " for files, names for folders. Not with calls or pattern."
+                    " for files, names for folders."
                 ),
             },
             "style": {
                 "type": "string",
                 "enum": ["names", "signatures", "code"],
                 "description": (
-                    '"names" or "signatures" forces the outline style; "names" with pattern: one line per hit.'
+                    'Outline style. "signatures" with names: no bodies. "names" with pattern: one line per hit.'
                     ' "code" drops comment lines.'
                 ),
             },
@@ -163,13 +167,23 @@ RESULT_LINE = re.compile(rf"(?:[^:]+:)?[^:]+:\d+: ({DOTTED}): ")
 # A name after its place, "path:line: name", "path:A-B: name" or "path:name: name": the last name is the one asked. The
 # path does not narrow the search: it says where the name is, and its calls can be in any file.
 PLACED_NAME = re.compile(rf"(?:[^:]+:)?[^:]+:(?:\d+(?:-\d+)?: ?|{DOTTED}: )({DOTTED})")
-# Between the arguments for definitions and those of what follows them, the outline or the calls: no value holds a NUL.
+# Between the arguments for definitions and those of what follows them, the pattern search, the calls or the outline:
+# no value holds a NUL.
 OUTLINE = "\0outline"
+PATTERN = "\0pattern"
+SIGNATURES = "\0signatures"
 CALLS = "\0calls"
 # Before a line that readdef prints first, so that it is within the output limit.
 NOTE = "\0note"
 # The variable that gives readdef the arguments after each marker; NOTE's comes last, so it is taken off first.
-FOLLOWING = {NOTE: "READDEF_NOTE", OUTLINE: "READDEF_OUTLINE", CALLS: "READDEF_CALLS"}
+# The markers stand in check()'s arguments in the reverse of this order: each takes all that is left after it.
+FOLLOWING = {
+    NOTE: "READDEF_NOTE",
+    SIGNATURES: "READDEF_SIGNATURES",  # nothing follows it: the names' definitions are printed as signatures
+    OUTLINE: "READDEF_OUTLINE",
+    CALLS: "READDEF_CALLS",
+    PATTERN: "READDEF_PATTERN",
+}
 OUTLINE_LINES = re.compile(r":-?\d[-\d,:]*$")  # the lines of a FILE:A-B
 
 
@@ -234,20 +248,102 @@ def looked_names(names: list[str], others: list[str]) -> list[str]:
     return [name for name in names if "\0" not in name and core.looked_up(name, markdown=markdown)]
 
 
+def named_file(value: str) -> str:
+    """The FILE of a FILE:NAME, else `value` as it is."""
+    scoped = None if "\0" in value else core_module().scoped_in(value)
+    return scoped[0] if scoped else value
+
+
+def placed(value: str, paths: list[str]) -> str:
+    """`value`, a FILE:NAME or FILE:A-B whose FILE is a bare name that is not there, with the one file of `paths` that
+    has that name in its place; else `value` as it is.
+    """
+    m = re.match(r"([^/\\:]+):", value)
+    if not m or os.path.exists(value) or os.path.exists(m[1]):
+        return value
+    files = {path for path in paths if os.path.basename(path) == m[1] and os.path.isfile(path)}
+    return files.pop() + value[m.end(1) :] if len(files) == 1 else value
+
+
+def forgiven(args: dict) -> tuple[dict, list[str]]:
+    """`args` with the slips whose meaning is plain put right, and the lines that say so; whatever else is wrong stays
+    for check(). A `style` in quotes loses them; a field of IGNORED is left out when something is left to read;
+    FILE:1-0 is the whole FILE; a lone FILE:/REGEX/ is the pattern REGEX in FILE; a lone CHANGELOG.md:1.2.3 is that
+    release in that file; and a bare FILE that is not there, in FILE:NAME or FILE:A-B, is the file of that name in
+    `paths`.
+    """
+    args = dict(args)
+    notes = []
+    asked = ("names", "locations", "calls", "outline", "pattern")
+    if (extra := sorted(set(args) & set(IGNORED))) and any(args.get(key) for key in asked):
+        for key in extra:
+            del args[key]
+        notes.append(f"readdef: ignored unknown argument: {', '.join(extra)}")
+    if isinstance(style := args.get("style"), str) and style.strip("\"'") in STYLES:
+        args["style"] = style.strip("\"'")
+    lists = {}
+    for key in ("names", "locations", "paths"):
+        value = args.get(key, [])
+        value = [value] if isinstance(value, str) and value else value
+        if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
+            return args, notes  # check() says what is wrong with it
+        lists[key] = value
+    names, locations, paths = lists["names"], lists["locations"], lists["paths"]
+    for key in ("names", "locations"):
+        values = [placed(value, paths) for value in lists[key]]
+        if key == "locations":
+            values = [
+                f"{m[1]}:1-"
+                if (m := re.fullmatch(r"(.+):1-0", value)) and not os.path.exists(value) and os.path.isfile(m[1])
+                else value
+                for value in values
+            ]
+        if values != lists[key]:
+            args[key] = values
+    others = [key for key in ("calls", "outline", "pattern") if args.get(key)]
+    if (
+        not (others or names)
+        and len(locations) == 1
+        and (m := re.fullmatch(r"(.+):/(.+)/", locations[0]))
+        and not os.path.exists(locations[0])
+        and os.path.isfile(m[1])
+        and all(says_where(path, [m[1]]) for path in paths)  # a search in other paths would be of more than FILE
+    ):
+        args["locations"], args["pattern"] = [m[1]], m[2]
+        args.pop("paths", None)
+    if (
+        not (others or locations or paths)
+        and len(names) == 1
+        and (m := re.fullmatch(r"(.+):([^:]+)", names[0]))
+        and not os.path.exists(names[0])
+        and os.path.isfile(m[1])
+    ):
+        core = core_module()
+        if (
+            m[1].lower().endswith(core.MARKDOWN)
+            and core.release_key(core.plain_title(m[2]))
+            and not core.scoped_in(names[0])
+        ):
+            args["names"], args["paths"] = [m[2]], [m[1]]
+    return args, notes
+
+
 def paths_note(args: dict) -> str:
     """The line for a path of `paths`, or one in `calls`, that check() leaves out because nothing is looked up there;
-    none for paths that only say where the files of `outline` are.
+    none for paths that only say where the files of `outline`, `locations` or a FILE:NAME are.
     """
     values = {key: args.get(key) or [] for key in ("names", "locations", "calls", "paths", "outline")}
     values = {key: [value] if isinstance(value, str) else value for key, value in values.items()}
     calls = [call_name(value) for value in values["calls"]]
     if (
         not (values["paths"] or any(map(is_path, calls)))
-        or (values["outline"] and all(says_where(path, values["outline"]) for path in values["paths"]))
         or args.get("pattern") is not None
         or not all(map(is_path, calls))
         or looked_names(values["names"], [*values["locations"], *values["paths"]])
     ):
+        return ""
+    files = [*values["outline"], *map(named_file, [*values["names"], *values["locations"]])]
+    if values["paths"] and all(says_where(path, files) for path in values["paths"]):
         return ""
     return "readdef: paths ignored: with no name to look up there; give a file to print in locations"
 
@@ -259,15 +355,20 @@ def check(args: object) -> list[str]:
     the whole call to pattern search, "--near" is stripped, "-h" prints its usage and exits 0), never as a name.
     A file whose name starts with "-" is named "./name". A pattern is safe: it stands directly after "-e",
     which takes it as its argument. A `calls` value must be a name or a path, not a FILE:LINE; of a result line
-    of `calls`, or of a name after its place, the name is taken, and a path in `calls` goes to `paths`. `calls` goes
-    with `names`, `locations` and `pattern`, not with `outline`; with `locations` or `pattern`, CALLS and the names
-    and paths for --call-lines follow the others. An `outline` value is a file, a
-    FILE:A-B or a folder; `style` forces the outline style; "names" and "signatures" are ignored without `outline`
-    or `pattern`. `outline` goes with `names` and `locations`, not with `calls` or `pattern`; then OUTLINE and the
-    arguments of --outline follow the others. `paths` says where names are looked up; without names it may only
-    repeat files of `outline` or name folders that hold them, which is then left out, or say where `calls` looks.
-    With nothing to look up there (no calls or pattern, and no name without its own file) it is ignored, as
-    paths_note() says.
+    of `calls`, or of a name after its place, the name is taken, and a path in `calls` goes to `paths`. An `outline`
+    value is a file, a FILE:A-B or a folder; `style` forces the outline style, and "names" or "signatures" gives the
+    hits of `pattern` one line each. "signatures" also prints the definitions of `names` as signatures, after the
+    arguments of which SIGNATURES then stands last; `locations` print their lines whatever the style.
+
+    All of these go together, each answered as if asked alone, but that a pattern without `locations` or `paths` is
+    searched in the files of `outline`. The first arguments are for the definitions, or for the pattern or the calls
+    when there is nothing before them; then PATTERN and the arguments of -e, when there are `names`; CALLS and the
+    names and paths for --call-lines, when there are `locations` or `pattern`; OUTLINE and the arguments of
+    --outline, when there is something before it.
+
+    `paths` says where names are looked up; without names, calls or pattern it may only repeat files of `outline` or
+    name folders that hold them, which is then left out. With nothing to look up there (no calls or pattern, and no
+    name without its own file) it is ignored, as paths_note() says.
     One non-empty string given for `names`, `locations`, `paths`, `calls` or `outline` is read as a list of
     that one string, not split; every check below applies to it as to a list element.
     """
@@ -277,7 +378,7 @@ def check(args: object) -> list[str]:
         raise ValueError(f"unknown argument: {', '.join(unknown)}")
     if "style" in args:
         style = args["style"]
-        if style not in ("names", "signatures", "code"):  # null, a list, a number: refused, as a null list is
+        if style not in STYLES:  # null, a list, a number: refused, as a null list is
             raise ValueError(f'style must be "names", "signatures" or "code", not {style!r}')
     else:
         style = None
@@ -308,29 +409,20 @@ def check(args: object) -> list[str]:
         raise ValueError(
             'style "code" leaves comments out of source, and outline prints none; give names, locations or pattern'
         )
-    if pattern is not None and style == "signatures":
-        raise ValueError('style "signatures" goes with outline only; with pattern give "names" or no style')
     if not names and not locations and not calls and not outline and pattern is None:
         raise ValueError("give at least one of names, locations, calls, outline or pattern")
-    if outline and (args.get("calls") or pattern is not None):
-        raise ValueError(
-            "outline does not go with calls or pattern; give those in a call of their own,"
-            ' e.g. {"calls": ["async_load"]}'
-        )
     calls = [call_name(value) for value in calls]
     if where := [value for value in calls if is_path(value)]:
         calls = [value for value in calls if value not in where]
         paths = list(dict.fromkeys([*paths, *where]))
-        if not (calls or names or locations or outline or pattern is not None):
+        if not (calls or names or locations or pattern is not None):
             raise ValueError(f'calls takes names; give the name with {where[0]!r}, e.g. "calls": ["async_load"]')
     for value in calls:
         if not all(CALL_PART.fullmatch(part) for part in SEPARATOR.split(value)):
             raise ValueError(f'calls takes names, not {value!r}; e.g. "calls": ["async_load"]')
-    if names and pattern is not None:
-        raise ValueError("names and pattern do not go together")
     if any(UNSENDABLE.search(v) for v in [*names, *locations, *paths, *calls, *outline, pattern or ""]):
         raise ValueError("a name, location, pattern, path or outline file holds a NUL or a lone surrogate")
-    if outline and paths and not names:
+    if outline and paths and not (names or calls or pattern is not None):
         if not all(says_where(path, outline) for path in paths):
             raise ValueError(
                 "paths says where names are looked up, so give names with it, or give the path in outline, e.g."
@@ -341,20 +433,36 @@ def check(args: object) -> list[str]:
     if not looked and not calls and pattern is None:
         paths = []  # nothing is looked up in them, and beside locations readdef would print them whole
     code = ["--code"] if style == "code" else []  # for what prints source; an outline keeps its own style
+    one_line = style in ("names", "signatures")
+    first: list[str] = []
+    then: list[str] = []
     if pattern is not None:
-        found = ["-e", pattern, *(["--names"] if style == "names" else []), *code, *locations, *paths]
-        return [*found, CALLS, *calls, *paths] if calls else found
-    if calls:
+        found = ["-e", pattern, *(["--names"] if one_line else [])]
+        where = [*locations, *paths] or outline
+        if names:
+            first = [*code, *names, *locations, *(paths if looked else [])]
+            then = [PATTERN, *found, *where]
+        else:
+            first = [*found, *code, *where]
+        if calls:
+            then += [CALLS, *calls, *paths]
+    elif calls:
         if locations:
             # Not as `--call-lines` on the command line, which takes a file before it as a limit and does not print it.
-            return [*code, *names, *locations, *(paths if looked else []), CALLS, *calls, *paths]
-        return [*code, *names, "--call-lines", *calls, *paths]
+            first = [*code, *names, *locations, *(paths if looked else [])]
+            then = [CALLS, *calls, *paths]
+        else:
+            first = [*code, *names, "--call-lines", *calls, *paths]
+    elif names or locations:
+        first = [*code, *names, *locations, *paths]
     if outline:
-        files = [*([f"--{style}"] if style in ("names", "signatures") else []), *outline]
-        if names or locations:
-            return [*code, *names, *locations, *paths, OUTLINE, *files]
-        return ["--outline", *files]
-    return [*code, *names, *locations, *paths]
+        files = [*([f"--{style}"] if one_line else []), *outline]
+        if not first:
+            return ["--outline", *files]
+        then += [OUTLINE, *files]
+    if names and style == "signatures":
+        then.append(SIGNATURES)
+    return [*first, *then]
 
 
 def command_line(argv: list[str]) -> tuple[list[str], dict[str, str]]:
@@ -683,7 +791,8 @@ def _map(stdout: bytes, stderr: bytes, code: int) -> tuple[str, bool]:
     text = stdout.decode(errors="replace")
     err = stderr.decode(errors="replace").strip()
     useful = any(
-        line and line != "--- outline ---" and not line.startswith(("readdef: ", "tip: ")) for line in text.splitlines()
+        line and line not in ("--- outline ---", "--- pattern ---") and not line.startswith(("readdef: ", "tip: "))
+        for line in text.splitlines()
     )
     if err:
         text += ("\n" if text and not text.endswith("\n") else "") + err + "\n"
@@ -747,13 +856,15 @@ def _tool_call(ident: object, params: dict) -> dict | _Start:
     """The read call to run, its argument error as a tool result, or the unknown-tool error."""
     if params.get("name") != TOOL["name"]:
         return error(ident, -32602, "unknown tool")
-    args = params.get("arguments", {})
+    args, notes = params.get("arguments", {}), []
+    if isinstance(args, dict):  # else check() refuses them
+        args, notes = forgiven(args)
     try:
         argv = check(args)
     except ValueError as e:
         return _result(ident, str(e), True)
-    if note := paths_note(args):
-        argv = [*argv, NOTE, note]
+    if notes := [*notes, *filter(None, [paths_note(args)])]:
+        argv = [*argv, NOTE, *notes]
     return _Start(ident, argv)
 
 

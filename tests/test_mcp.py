@@ -290,13 +290,8 @@ def test_outline(client):
     )
 
 
-def test_outline_goes_without_calls_and_pattern(client):
-    for arguments in (
-        {"outline": ["sample.py"], "calls": ["greet"]},
-        {"outline": ["sample.py"], "pattern": "x"},
-        {"outline": [""]},
-        {"outline": ["-h"]},
-    ):
+def test_an_outline_value_that_is_no_file_is_refused(client):
+    for arguments in ({"outline": [""]}, {"outline": ["-h"]}):
         text, failed = client.call(arguments)
         assert failed, arguments
         assert text
@@ -373,8 +368,10 @@ def test_lines_of_a_printed_class_are_not_named_to_read_next(command, tree):
 def test_paths_beside_locations_with_nothing_to_look_up_is_not_printed(client):
     plain = client.call({"locations": ["sample.py:6"]})[0]
     note = "readdef: paths ignored: with no name to look up there; give a file to print in locations\n"
-    for paths in (["other.py"], ["sample.py"], ["."]):
-        assert client.call({"locations": ["sample.py:6"], "paths": paths}) == (note + plain, False), paths
+    assert client.call({"locations": ["sample.py:6"], "paths": ["other.py"]}) == (note + plain, False)
+    # Paths that only say where the file of the location is need no line.
+    for paths in (["sample.py"], ["."]):
+        assert client.call({"locations": ["sample.py:6"], "paths": paths}) == (plain, False), paths
 
 
 def test_paths_is_not_printed_when_every_name_has_its_own_file(client, tree):
@@ -400,7 +397,7 @@ def test_the_note_about_paths_is_within_the_output_limit(command, tree):
     (tree / "big.py").write_text("def big():\n" + "    x = 1\n" * 200)
     client = Client(command, tree, {"READDEF_MAX_CHARS": "1500"})
     try:
-        text, failed = client.call({"locations": ["big.py"], "paths": ["."]})
+        text, failed = client.call({"locations": ["big.py"], "paths": ["other.py"]})
     finally:
         client.close()
     assert not failed and text.startswith("readdef: paths ignored") and len(text) <= 1500, (len(text), text)
@@ -558,6 +555,8 @@ def test_a_style_without_outline_or_pattern_changes_nothing(client):
         plain, failed = client.call(arguments)
         assert not failed and line in plain, plain
         for style in ("names", "signatures"):
+            if style == "signatures" and "names" in arguments:
+                continue  # it prints the definitions of names as signatures
             assert client.call({**arguments, "style": style}) == (plain, False), (arguments, style)
 
 
@@ -653,7 +652,7 @@ def test_bad_input(client):
     for arguments in (
         {},
         {"paths": ["."]},
-        {"names": ["greet"], "pattern": "x"},
+        {"names": ["greet"], "bogus": 1},
         {"names": [""]},
         {"bogus": 1},
         {"calls": [""]},
@@ -664,8 +663,6 @@ def test_bad_input(client):
 
 
 def test_calls_errors_show_one_valid_example(client):
-    text, failed = client.call({"calls": ["greet"], "outline": ["sample.py"]})
-    assert failed and 'e.g. {"calls": ["async_load"]}' in text
     for value in (
         "sample.py:1",
         "/q/repo/sample.py:6-8",
@@ -931,9 +928,9 @@ def test_pattern_with_style_names_prints_one_line_per_hit(client):
     assert 'sample.py:8: greet:     return f"hello {name}"\n' in text  # the function around the hit named
 
 
-def test_pattern_with_style_signatures_is_refused(client):
-    text, failed = client.call({"pattern": "hello", "style": "signatures"})
-    assert failed and "signatures" in text
+def test_pattern_with_style_signatures_prints_one_line_per_hit(client):
+    lines = client.call({"pattern": "hello", "style": "names", "paths": ["."]})
+    assert client.call({"pattern": "hello", "style": "signatures", "paths": ["."]}) == lines
 
 
 def test_calls_with_names_in_one_call(client):
@@ -1212,3 +1209,131 @@ def test_variables_of_the_server_are_not_passed_on_to_readdef(command, tree, var
     finally:
         client.close()
     assert not failed and text == block("sample.py", SAMPLE_PY, 3, 3), text
+
+
+def test_a_style_in_quotes_is_that_style(client):
+    plain = client.call({"outline": ["sample.py"], "style": "names"})
+    assert client.call({"outline": ["sample.py"], "style": '"names"'}) == plain
+    text, failed = client.call({"outline": ["sample.py"], "style": "'wide'"})
+    assert failed and "style must be" in text
+
+
+@pytest.mark.parametrize("field", ["head_limit", "limit", "max_results"])
+def test_a_limit_of_another_tool_is_ignored_and_said(client, field):
+    plain = client.call({"names": ["greet"]})[0]
+    assert client.call({"names": ["greet"], field: 1}) == (
+        f"readdef: ignored unknown argument: {field}\n" + plain,
+        False,
+    )
+    assert client.call({field: 1}) == (f"unknown argument: {field}", True)
+    assert client.call({"paths": ["."], field: 1})[1]
+
+
+def test_a_misspelled_paths_is_refused(client):
+    assert client.call({"names": ["greet"], "path": ["sub"]}) == ("unknown argument: path", True)
+
+
+def test_names_with_pattern_gives_both_answers(client):
+    names = client.call({"names": ["greet"], "paths": ["sample.py"]})[0]
+    hits = client.call({"pattern": "CONSTANT", "style": "names", "paths": ["sample.py"]})[0]
+    both = client.call({"names": ["greet"], "pattern": "CONSTANT", "style": "names", "paths": ["sample.py"]})
+    assert both == (names + "--- pattern ---\n" + hits, False)
+
+
+def test_names_with_pattern_stays_within_the_output_limit(command, tree):
+    (tree / "big.py").write_text("def big():\n" + "    x = 1\n" * 200)
+    client = Client(command, tree, {"READDEF_MAX_CHARS": "1500"})
+    try:
+        text, failed = client.call({"names": ["big"], "pattern": "x = 1", "style": "names", "paths": ["big.py"]})
+    finally:
+        client.close()
+    assert not failed and len(text) <= 1500 and "over 1500 characters" in text, (len(text), text)
+
+
+def test_outline_goes_with_pattern_and_with_calls(client):
+    outline = client.call({"outline": ["sample.py"]})[0]
+    for other in ({"pattern": "hello", "style": "names"}, {"calls": ["greet"]}):
+        alone = client.call({**other, "paths": ["sample.py"]})[0]
+        both = client.call({**other, "outline": ["sample.py"], "paths": ["sample.py"]})
+        assert both[1] is False and both[0].startswith(alone + "--- outline ---\n"), both
+    # A pattern with no place of its own is searched in the outlined files.
+    text = client.call({"outline": ["sample.py"], "pattern": "Setup|hello"})[0]
+    assert "## Setup" not in text and text.endswith("--- outline ---\n" + outline), text
+
+
+def test_lines_from_one_to_zero_are_the_whole_file(client):
+    assert client.call({"locations": ["sample.py:1-0"]}) == client.call({"locations": ["sample.py"]})
+
+
+def test_a_lone_regex_location_is_that_pattern_in_that_file(client):
+    searched = client.call({"pattern": "hello", "paths": ["sample.py"]})
+    assert client.call({"locations": ["sample.py:/hello/"]}) == searched
+    text, failed = client.call({"locations": ["sample.py:/hello/"], "paths": ["notes.md"]})
+    assert failed and "def greet" not in text, text
+
+
+def test_a_release_written_after_its_changelog_is_that_release(client, tree):
+    (tree / "CHANGELOG.md").write_text("# Changelog\n\n## 0.65.0\n\n- thing\n\n## 0.64.0\n\n- old\n")
+    release = client.call({"names": ["0.65.0"], "paths": ["CHANGELOG.md"]})
+    assert "- thing" in release[0] and "- old" not in release[0]
+    assert client.call({"names": ["CHANGELOG.md:0.65.0"]}) == release
+
+
+def test_a_bare_file_name_is_the_file_of_that_name_in_paths(client, tree):
+    (tree / "deep").mkdir()
+    (tree / "deep" / "low.py").write_text("def low():\n    pass\n")
+    plain = client.call({"names": ["deep/low.py:low"]})
+    assert client.call({"names": ["low.py:low"], "paths": ["deep/low.py"]}) == plain
+    assert client.call({"locations": ["low.py:1-2"], "paths": ["deep/low.py"]})[0].startswith("== deep/low.py:1-2\n")
+
+
+def test_signatures_of_names_list_a_class_and_its_methods_with_their_lines(client):
+    text = client.call({"names": ["Greeter"], "style": "signatures"})
+    assert text == ("== sample.py\n11-13 class Greeter:\n12-13   def greet(self, name):\n", False)
+    assert client.call({"names": ["Greeter.greet"], "style": '"signatures"'}) == (
+        "== sample.py\n12-13 def greet(self, name):\n",
+        False,
+    )
+    assert client.call({"names": ["sample.py:Greeter"], "style": "signatures"}) == text
+
+
+def test_signatures_print_what_has_none_and_what_locations_ask_as_without_the_style(client):
+    for arguments in ({"names": ["CONSTANT", "Setup"]}, {"locations": ["sample.py:6-8"]}):
+        plain = client.call(arguments)
+        assert not plain[1] and client.call({**arguments, "style": "signatures"}) == plain, arguments
+    text = client.call({"names": ["Greeter"], "locations": ["sample.py:6"], "style": "signatures"})[0]
+    assert '8:    return f"hello {name}"\n' in text and "13:" not in text, text
+
+
+@pytest.mark.parametrize(
+    "case",
+    [
+        ("a.ts", "/** A. */\nexport class Shape {\n  area(n: number): number {\n    return n;\n  }\n}\n", "Shape",
+         "2-6 export class Shape {\n3-5   area(n: number): number {\n"),
+        ("a.rs", "/// A.\n#[derive(Debug)]\npub struct Point {\n    x: i32,\n}\n", "Point",
+         "2-5 pub struct Point {\n"),
+    ],
+)  # fmt: skip
+def test_signatures_of_names_in_other_languages(client, tree, case):
+    file, source, name, listing = case
+    (tree / file).write_text(source)
+    assert client.call({"names": [name], "paths": [file], "style": "signatures"}) == (f"== {file}\n{listing}", False)
+
+
+def test_a_constant_that_ends_in_a_function_keeps_its_source(client, tree):
+    (tree / "a.js").write_text("const handlers = [\n  function first() {\n    return 1;\n  }];\n")
+    text = client.call({"names": ["handlers"], "paths": ["a.js"], "style": "signatures"})[0]
+    assert "1:const handlers = [\n" in text, text
+
+
+def test_signatures_of_a_class_too_long_to_list_are_cut_and_say_where_to_read_on(command, tree):
+    methods = "".join(f"    def method_{n}(self, value):\n        return value\n" for n in range(100))
+    (tree / "huge.py").write_text("class Huge:\n" + methods)
+    client = Client(command, tree, {"READDEF_MAX_CHARS": "1000"})
+    try:
+        text, failed = client.call({"names": ["Huge"], "style": "signatures", "paths": ["huge.py"]})
+    finally:
+        client.close()
+    assert not failed and len(text) <= 1000, (len(text), text)
+    last = int(text.splitlines()[-2].split("-")[0])
+    assert f"the list of definitions is cut; not printed, read next: huge.py:{last + 2}-201\n" in text, text

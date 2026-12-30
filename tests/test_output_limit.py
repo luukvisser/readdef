@@ -528,11 +528,10 @@ def test_definitions_listed_without_source_that_the_cap_leaves_out_are_named(tmp
 def test_what_the_paths_have_of_a_name_stays_beside_where_it_is_defined(tmp_path, files, said, lines):
     repository_of(tmp_path, {**files, "other/b.py": WANTED})
     expected = f"readdef: not found: wanted; {said}defined at other/b.py:1 (outside the given paths)\n{lines}"
+    header = " (not found: wanted; showing wanted, outside the given paths)\n"
+    expected += block("other/b.py", WANTED, 1, 2).replace("\n", header, 1)
     if said.startswith("near:"):  # the misspelled name gets the full command with the suggestion in its place
         expected += "tip: readdef Wanted sub\n"
-    else:  # the one place known for the name is printed
-        header = " (not found: wanted; showing wanted, outside the given paths)\n"
-        expected += block("other/b.py", WANTED, 1, 2).replace("\n", header, 1)
     assert answer("wanted", "sub", cwd=tmp_path) == (0 if lines else 1, expected)
 
 
