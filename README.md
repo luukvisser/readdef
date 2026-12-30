@@ -74,6 +74,24 @@ One question that needs three functions of [redis](https://github.com/redis/redi
 
 Caveat: `readdef` is not the smallest in every language — ast-outline and probe print less for JavaScript, ast-outline slightly less for Go and Python, and Serena less for JavaScript, bash, C and Java.
 
+### One function by name: found on the first call
+
+500 functions in C, Java, JavaScript, Rust and TypeScript, the languages all eight tools handle, asked for the code only. A lookup's cost is per 1,000 lookups at Claude Sonnet 5.6 prices, with 100k of context and 20 later turns. A session's tool definitions and instructions are not in it: the last column gives them, per 1,000 sessions of 20 turns. Measured with an earlier build of readdef ([how](https://github.com/luukvisser/readdef/blob/main/benchmarks/README.md#comparison-table)).
+
+| Tool | Named file: first call · calls · cost | Folder | Whole project | Once per session: tokens · cost |
+|---|--:|--:|--:|--:|
+| readdef | 100 % · 1.02 · $11.78 | 93 % · 1.11 · $14.03 | 85 % · 1.22 · $15.51 | 285 · $1.30 |
+| Serena | 99 % · 1.02 · $11.87 | 95 % · 1.14 · $15.49 | 89 % · 1.26 · $17.21 | 6,330 · $28.50 |
+| cona | 97 % · 1.05 · $12.02 | 91 % · 1.20 · $15.11 | 83 % · 1.35 · $16.91 | 3,742 · $16.80 |
+| probe | 94 % · 1.14 · $13.23 | 85 % · 1.33 · $17.52 | 73 % · 1.56 · $20.32 | 0 · $0 |
+| tilth | 87 % · 1.22 · $16.05 | 72 % · 1.47 · $20.86 | 68 % · 1.54 · $22.60 | 2,912 · $13.10 |
+| ast-outline | 76 % · 1.33 · $15.06 | 42 % · 1.68 · $19.37 | 36 % · 1.77 · $20.90 | 1,588 · $7.10 |
+| pitlane | 87 % · 2.43 · $29.89 | 72 % · 3.04 · $38.28 | 68 % · 3.18 · $40.07 | 5,078 · $22.90 |
+| octocode | 97 % · 2.05 · $23.33 | 94 % · 2.85 · $36.44 | 52 % · 3.58 · $48.76 | 6,906 · $31.10 |
+| Grep, then Read a window (no tool) | 1 % · 2.58 · $31.55 | 1 % · 2.58 · $32.55 | 1 % · 2.60 · $33.78 | 0 · $0 |
+
+readdef is counted here as a command with its instructions in `AGENTS.md`; its MCP server, as published now, takes about 660 tokens a session. probe is counted with no instructions.
+
 ### Several names in one request
 
 ![Text returned and tool calls for 2 to 10 functions in one request, per tool relative to readdef](https://raw.githubusercontent.com/luukvisser/readdef/main/docs/assets/multi.svg)
