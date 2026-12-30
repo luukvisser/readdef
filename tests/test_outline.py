@@ -609,9 +609,9 @@ def test_a_name_gets_one_line_and_the_suggested_command_works(tmp_path):
 
 def test_a_word_that_is_no_name_gets_one_line(tmp_path):
     (tmp_path / "a.py").write_text(PYTHON)
-    assert answer("--outline", "foo-bar", cwd=tmp_path) == (
+    assert answer("--outline", "foo=bar", cwd=tmp_path) == (
         2,
-        "readdef: --outline takes files, not foo-bar; give a file, e.g. readdef --outline a.py"
+        "readdef: --outline takes files, not foo=bar; give a file, e.g. readdef --outline a.py"
         ' (MCP: "outline": ["a.py"])\n',
     )
 

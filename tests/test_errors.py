@@ -63,8 +63,8 @@ def test_bad_use_prints_the_usage_and_exits_2(tmp_path, args):
 
 def test_a_path_that_does_not_exist_exits_2(tmp_path):
     (tmp_path / "a.py").write_text("def plain():\n    pass\n")
-    done = readdef("plain", "no-such", cwd=tmp_path)
-    assert (done.returncode, done.stdout, done.stderr) == (2, "readdef: no such file or directory: no-such\n", "")
+    done = readdef("plain", "no-such/", cwd=tmp_path)
+    assert (done.returncode, done.stdout, done.stderr) == (2, "readdef: no such file or directory: no-such/\n", "")
 
 
 def test_a_missing_path_names_the_files_with_its_base_name(tmp_path):

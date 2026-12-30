@@ -340,11 +340,13 @@ name the same thing.
 Names that are no identifiers are asked for as written: a Kotlin name in
 backticks (`` '`given a thing`' ``), a JavaScript private one as `Class.#name`
 or `FILE:#name` (a bare `#name` is a heading), a C++ operator of punctuation
-(`operator==`). A bash name with `-` is asked for as `FILE:my-func` or with
-`--callers`, since a bare word with `-` can be a path. JavaScript's string,
-computed and numeric method names are in `--outline` and printed by `-e` and
-`FILE:LINE`, but are not asked for by name; nor are a bash name with `.` or `:`
-and C++ `operator new` and `operator delete`.
+(`operator==`), a bash name with `-`, `+`, `!`, `^`, `~` or a leading `@`
+(`my-func`, or the pattern `my-*`). A bash name that a file, a folder or a glob
+of files also goes by is that path; `FILE:my-func` asks for the function.
+JavaScript's string, computed and numeric method names are in `--outline` and
+printed by `-e` and `FILE:LINE`, but are not asked for by name; nor are a bash
+name with `.`, `:`, a leading digit or an `@` after its first character, and C++
+`operator new` and `operator delete`.
 
 In C and C++, prototypes and forward declarations are not printed; pure virtual
 methods and methods with `= default` or `= delete` are. `ns::Foo<T>::bar` is

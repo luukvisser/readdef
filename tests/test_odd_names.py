@@ -115,9 +115,83 @@ def test_the_callers_are_found(tmp_path, file, source, name, line):
     assert line in out.splitlines()
 
 
-def test_words_with_a_dash_stay_a_path_or_a_heading(tmp_path):
+def test_a_quoted_text_with_a_dash_stays_a_heading(tmp_path):
     (tmp_path / "a.md").write_text("# read-only mode\n\ntext\n")
     done = readdef("read-only mode", cwd=tmp_path)
     assert (done.returncode, done.stdout.splitlines()[0]) == (0, "== a.md:1-3")
-    (tmp_path / "a.py").write_text("x = 1\n")
-    assert answer("x", "no-such", "a.py", cwd=tmp_path)[1].startswith("readdef: no such file or directory: no-such\n")
+
+
+# Bash names that no other language spells.
+BASH_NAMES = ["my-func", "_a-b-", "foo-", "x+y", "+plus", "bang!", "c^d", "t~u", "@setup"]
+
+
+def shell(name):
+    return f"{name}() {{\n    echo\n}}\nrun() {{\n    {name}\n}}\n"
+
+
+@pytest.mark.parametrize("name", BASH_NAMES)
+def test_a_bare_bash_name_is_looked_up(tmp_path, name):
+    source = shell(name)
+    (tmp_path / "lib").mkdir()
+    (tmp_path / "lib" / "a.sh").write_text(source)
+    found = block("lib/a.sh", source, 1, 3)
+    for args in ([name], [name, "lib"], [name, "lib/a.sh"], [f"lib/a.sh:{name}"]):
+        assert answer(*args, cwd=tmp_path) == (0, found), args
+    code, out = answer("--callers", name, "lib", cwd=tmp_path)
+    assert (code, out) == (0, block("lib/a.sh", source, 4, 6))
+
+
+@pytest.mark.parametrize(
+    "args",
+    [["my-func,other-func"], ["my-func", "other-func"], ["run_it", "my-func", "other-func"], ["my-*", "other-*"]],
+    ids=" ".join,
+)
+def test_lists_and_patterns_of_bash_names(tmp_path, args):
+    (tmp_path / "a.sh").write_text("my-func() {\n    :\n}\nother-func() {\n    :\n}\nrun_it() {\n    :\n}\n")
+    code, out = answer(*args, cwd=tmp_path)
+    assert code == 0
+    assert "1:my-func() {" in out and "4:other-func() {" in out
+
+
+def test_calls_of_bash_names_in_a_list(tmp_path):
+    (tmp_path / "a.sh").write_text("run_it() {\n    my-func\n}\n")
+    for names in ("run_it,my-func", "my-func,run_it"):
+        code, out = answer("--call-lines", names, cwd=tmp_path)
+        assert code == 0
+        assert "a.sh:2: run_it:     my-func" in out
+
+
+def test_a_bash_name_that_is_not_defined_is_not_found(tmp_path):
+    (tmp_path / "a.sh").write_text(shell("my-func"))
+    assert answer("no-such", cwd=tmp_path) == (1, "readdef: not found: no-such\n")
+    assert answer("my-func", "no-such", "a.sh", cwd=tmp_path) == (
+        0,
+        "readdef: not found: no-such\n" + block("a.sh", shell("my-func"), 1, 3),
+    )
+
+
+def test_a_file_or_folder_of_a_bash_name_stays_a_path(tmp_path):
+    source = shell("my-func")
+    (tmp_path / "a.sh").write_text(source)
+    (tmp_path / "my-func").write_text("plain text\n")
+    # The file is printed, not the function of its name; FILE:NAME still asks for the function.
+    assert answer("my-func", cwd=tmp_path) == (0, "== my-func:1-1\n1:plain text\n")
+    assert answer("a.sh:my-func", cwd=tmp_path) == (0, block("a.sh", source, 1, 3))
+    (tmp_path / "my-func").unlink()
+    (tmp_path / "my-func").mkdir()
+    (tmp_path / "my-func" / "b.sh").write_text(shell("other"))
+    assert answer("other", "my-func", cwd=tmp_path) == (0, block("my-func/b.sh", shell("other"), 1, 3))
+    assert answer("my-func", "other", cwd=tmp_path) == (0, block("my-func/b.sh", shell("other"), 1, 3))
+
+
+def test_a_glob_that_matches_files_is_no_name_pattern(tmp_path):
+    (tmp_path / "a.sh").write_text(shell("my-func"))
+    (tmp_path / "my-notes").write_text("plain text\n")
+    assert answer("my-*", cwd=tmp_path) == (0, "== my-notes:1-1\n1:plain text\n")
+
+
+@pytest.mark.parametrize("word", ["a.sh:1x", "9p", "-x", "~x"])
+def test_what_is_no_bash_name(tmp_path, word):
+    (tmp_path / "a.sh").write_text(shell("my-func"))
+    code, out = answer("my-func", "a.sh", word, cwd=tmp_path)
+    assert out.startswith(("readdef: no such file or directory", "readdef: unknown option")), (code, out)

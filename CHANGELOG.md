@@ -10,7 +10,9 @@
   `Unreleased`, `[Unreleased]`, with or without a date or link after it), its whole section with its `### Added`-style
   subsections inside it; `--outline` lists a release heading with its whole section's range.
 - Names that are no identifiers: Kotlin names in backticks, JavaScript `#private` names, C++ operators, and
-  bash names with `-` (as `FILE:my-func`); `-e` and `--outline` also see string and computed method names.
+  bash names such as `my-func` or `x+y`, also in the MCP tool's `names` and `calls` (one that a file or folder also
+  goes by is that path, and `FILE:my-func` asks for the function); `-e` and `--outline` also see string and computed
+  method names.
 - `readdef FILE:LINE` and `FILE:A-B`: the definition around a line, or a range of lines. A line outside every
   definition prints the top-level statement around it — a multi-line import, a constant, a config table, `__all__`
   and so on — in Python, JavaScript, TypeScript, TSX, Go, Rust, Java, Kotlin, C, C++ and bash.

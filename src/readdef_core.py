@@ -10,7 +10,8 @@ first, with a name after it, is looked up as a name too:
   that container: an enclosing definition, a Go receiver, a Rust `impl` or `mod`, a C++ namespace or `Class::`.
   A NAME with `*` or `?` is a pattern and prints every matching definition, as in 'test_*'. A name that is no
   identifier is asked for as written: a Kotlin name in backticks, `Class.#name` or `FILE:#name` for a JavaScript
-  private one, a C++ operator of punctuation; a bash name with `-` as `FILE:my-func`, as a bare one can be a path.
+  private one, a C++ operator of punctuation, a bash name such as `my-func`. A bash name that a file, a folder or a
+  glob of files also goes by is that path: ask for it as `FILE:my-func`.
 - A Markdown heading: its section is printed up to the next heading, with its subheadings listed. An argument is a
   heading when it starts with `#`, or has a space and a Markdown file is named or it is no list of names. In a
   folder, headings are searched only for a heading and for a NAME without a definition in code, and for a NAME only in
@@ -221,9 +222,11 @@ SEPARATOR = lazy(r"(?:::|\.|(?<=[\w$`])#)(?=[^`]*(?:`[^`]*`[^`]*)*$)")
 # A name that can be asked for: an identifier, a Kotlin name in backticks, a JavaScript `#private` one, a C++ operator
 # of punctuation.
 NAME = lazy(r"`[^`\n]+`|#?(?!\d)[\w$]+|operator(?:[^\w\s,.:#`]+|\(\)|\[\])")
-# A bash function name with `-`. A bare such word can be a file, so it is a name only where no file can stand: in
-# FILE:NAME and as the name of --callers.
-DASHED = lazy(r"(?!\d)\w+(?:-\w+)+")
+# A bash function name as NAME does not spell it, such as `my-func`, `x+y` or `@test`. Such a word can be a file, so
+# outside FILE:NAME it is a name only when no file or folder goes by it: see valid_name().
+SHELL_NAME = lazy(r"(?![-~\d])(?=[\d+@!^~-]*[^\W\d])[\w+@!^~-]+")
+# What a name or name pattern of bash alone holds.
+SHELL_CHARS = lazy(r"[-+@!^~]")
 # The words of a list of names; backticks keep their spaces.
 NAME_WORDS = lazy(r"(?:`[^`\n]*`|[^,\s`])+|`")
 # FILE:LINE, FILE:LINE:COL, FILE:A-B, FILE:A- (to the end), FILE:-N (the last N lines) and several of them as
@@ -3330,7 +3333,7 @@ def spots_of(numbers: str) -> Iterator[tuple[int, int | None]]:
             yield line, end
 
 
-PATTERN = lazy(r"[A-Za-z_$*?][A-Za-z0-9_$*?]*")
+PATTERN = lazy(r"(?![-~])[A-Za-z_$*?+@!^~][A-Za-z0-9_$*?+@!^~-]*")
 
 
 def is_pattern(name: str) -> bool:
@@ -3351,10 +3354,23 @@ def name_rx(name: str) -> str:
     return "".join(".*" if c == "*" else "." if c == "?" else re.escape(c) for c in name)
 
 
+def name_part(part: str) -> bool:
+    """Whether `part` is spelled as a name in some language."""
+    return bool(NAME.fullmatch(part) or SHELL_NAME.fullmatch(part))
+
+
 def valid_name(name: str) -> bool:
-    """Whether `name` is a name or a `Class.method`, its last part possibly a pattern with `*` and `?`."""
+    """Whether `name` is a name or a `Class.method`, its last part possibly a pattern with `*` and `?`. One that only
+    bash spells so is none when it is a file or folder, or a glob that matches some.
+    """
     *outer, last = SEPARATOR.split(name)
-    return all(NAME.fullmatch(part) for part in outer) and bool(NAME.fullmatch(last) or is_pattern(last))
+    if not (all(map(name_part, outer)) and (name_part(last) or is_pattern(last))):
+        return False
+    if all(NAME.fullmatch(part) for part in outer) and (
+        NAME.fullmatch(last) or (is_pattern(last) and not SHELL_CHARS.search(last))
+    ):
+        return True
+    return not (os.path.lexists(name) or (has_glob(name) and expand_glob(name)))
 
 
 # FILE:NAME and FILE:a,b: the names are looked up in that file alone. The last single colon splits, so a Windows drive
@@ -3403,7 +3419,7 @@ def scoped_in(arg: str) -> tuple[str, list[str], list[str]] | None:
         # a suffix, as `main` beside a binary, stays one.
         if (os.path.splitext(word)[1] or looks_like_path(word)) and is_file_of(word, file):
             lines.append(not_a_name(file, word))
-        elif (valid_name(word) or (language_of(file) == "bash" and DASHED.fullmatch(word))) and not looks_like_path(
+        elif (valid_name(word) or (language_of(file) == "bash" and SHELL_NAME.fullmatch(word))) and not looks_like_path(
             word
         ):
             names.append(word)
@@ -8345,7 +8361,7 @@ def pattern_search(argv: list[str]) -> int:
         code = hit_lines(hits, bool(errors or gone))
     else:
         # A pattern that is a bare defined name is better asked for by name.
-        bare = pattern if IDENT.fullmatch(pattern) else ""
+        bare = pattern if IDENT.fullmatch(pattern) or SHELL_NAME.fullmatch(pattern) else ""
         code = present(hits, bool(errors or gone), bare=bare, code_first=True, conditions=True)
     return code
 
@@ -8414,14 +8430,15 @@ def call_args(argv: list[str], mode: str) -> tuple[list[str], list[str]]:
         pathlike = arg in (".", "..") or "/" in arg or os.sep in arg or os.path.splitext(arg)[1][1:] in PATH_SUFFIXES
         # After the first name, a word that exists is a path: `--callers parse src`.
         pathlike = pathlike or (bool(names) and os.path.lexists(arg))
-        dashed = not names and len(parts) == 1 and not os.path.lexists(arg) and DASHED.fullmatch(parts[0])
-        if not rest and parts and not pathlike and (dashed or all(NAME.fullmatch(part) for part in parts)):
+        # A name that only bash spells so is none when it is a file or folder.
+        plain = all(NAME.fullmatch(part) or (SHELL_NAME.fullmatch(part) and valid_name(part)) for part in parts)
+        if not rest and parts and not pathlike and plain:
             names += parts
         elif (
             not rest
             and not pathlike
             and not os.path.lexists(arg)
-            and all(NAME.fullmatch(part) for part in SEPARATOR.split(RAW_PREFIX.sub("", arg)))
+            and all(map(name_part, SEPARATOR.split(RAW_PREFIX.sub("", arg))))
         ):
             names.append(SEPARATOR.split(RAW_PREFIX.sub("", arg))[-1])
         else:
@@ -9415,7 +9432,7 @@ def held(argv: list[str], cap: int) -> int:
     if calls_too is not None:
         first = calls_too[0] if calls_too else ""
         if (
-            not all(IDENT.fullmatch(part) for part in SEPARATOR.split(first))
+            not all(IDENT.fullmatch(part) or SHELL_NAME.fullmatch(part) for part in SEPARATOR.split(first))
             or (not IDENT.fullmatch(first) and os.path.lexists(first))
             or any(word[:1] in ("", "-") for word in calls_too)
         ):

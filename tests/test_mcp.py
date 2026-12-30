@@ -939,6 +939,26 @@ def test_calls_with_names_in_one_call(client):
     assert "sample.py:13: greet:         return greet(name)\n" in text  # the call
 
 
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"names": ["my-func"], "paths": ["."]},
+        {"names": ["my-func"], "paths": ["lib.sh"]},
+        {"names": ["my-func"]},
+    ],
+    ids=str,
+)
+def test_names_takes_a_bash_name(client, tree, arguments):
+    (tree / "lib.sh").write_text("my-func() {\n    :\n}\n")
+    assert client.call(arguments) == ("== lib.sh:1-3\n1:my-func() {\n2:    :\n3:}\n", False)
+
+
+@pytest.mark.parametrize("value", ["my-func", "lib.sh:2: my-func: x", "lib.sh:1: my-func"])
+def test_calls_takes_a_bash_name(client, tree, value):
+    (tree / "lib.sh").write_text("run() {\n    my-func\n}\n")
+    assert client.call({"calls": [value]}) == ("lib.sh:2: run:     my-func\n", False)
+
+
 def test_calls_takes_a_dotted_name(client):
     text, failed = client.call({"calls": ["Greeter.greet"], "paths": ["."]})
     assert not failed

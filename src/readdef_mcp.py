@@ -149,8 +149,10 @@ UNSENDABLE = re.compile(r"[\x00\ud800-\udfff]")
 # A definition name as `calls` takes it: no path, no line; a container (Class.method) is taken as its last name,
 # which is what the command matches.
 IDENT = re.compile(r"[A-Za-z_$][A-Za-z0-9_$]*")
+# One part of a name of `calls`: an IDENT, or a bash name such as `my-func`, as SHELL_NAME of readdef_core.
+CALL_PART = re.compile(r"(?![-~0-9])(?=[0-9+@!^~-]*[A-Za-z_$])[A-Za-z0-9_$+@!^~-]+")
 SEPARATOR = re.compile(r"::|\.|#")  # between a container's name and a name, as in readdef_core
-DOTTED = rf"{IDENT.pattern}(?:(?:{SEPARATOR.pattern}){IDENT.pattern})*"
+DOTTED = rf"{CALL_PART.pattern}(?:(?:{SEPARATOR.pattern}){CALL_PART.pattern})*"
 # The start of a result line of `calls`, "path:line: name: text", given back as a value of `calls`: the name in it, of
 # the function around that call, is the one asked. A path holds one colon at most, as REF:path does.
 RESULT_LINE = re.compile(rf"(?:[^:]+:)?[^:]+:\d+: ({DOTTED}): ")
@@ -318,7 +320,7 @@ def check(args: object) -> list[str]:
         if not (calls or names or locations or outline or pattern is not None):
             raise ValueError(f'calls takes names; give the name with {where[0]!r}, e.g. "calls": ["async_load"]')
     for value in calls:
-        if not all(IDENT.fullmatch(part) for part in SEPARATOR.split(value)):
+        if not all(CALL_PART.fullmatch(part) for part in SEPARATOR.split(value)):
             raise ValueError(f'calls takes names, not {value!r}; e.g. "calls": ["async_load"]')
     if names and pattern is not None:
         raise ValueError("names and pattern do not go together")
@@ -612,7 +614,8 @@ def _tip_arguments(command: str) -> str:
         elif mode == "outline":
             outline.append(a)
         elif mode == "calls":
-            (calls if all(IDENT.fullmatch(p) for p in SEPARATOR.split(a)) else paths).append(a)
+            name = all(CALL_PART.fullmatch(p) for p in SEPARATOR.split(a)) and not is_path(a)
+            (calls if name else paths).append(a)
         elif mode == "pattern":
             (locations if LOCATION.fullmatch(a) or os.path.isfile(a) else paths).append(a)
         elif LOCATION.fullmatch(a) or os.path.isfile(a):

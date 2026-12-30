@@ -85,7 +85,7 @@ def gone(*paths):
     [
         (("one", "no/x", "a.py"), ["no/x"]),
         (("one", "a.py", "b.py", "sub/"), ["b.py", "sub/"]),
-        (("one", "a.py", "no-such"), ["no-such"]),
+        (("one", "a.py", "no-such.py"), ["no-such.py"]),
         (("one", "a.py", "a.py:1x"), ["a.py:1x"]),
         (("one", "a.py", "b.py:3"), ["b.py"]),
         (("a.py:1", "b.py:1"), ["b.py"]),
