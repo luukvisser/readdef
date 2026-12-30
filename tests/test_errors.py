@@ -63,8 +63,8 @@ def test_bad_use_prints_the_usage_and_exits_2(tmp_path, args):
 
 def test_a_path_that_does_not_exist_exits_2(tmp_path):
     (tmp_path / "a.py").write_text("def plain():\n    pass\n")
-    done = readdef("plain", "no-such/", cwd=tmp_path)
-    assert (done.returncode, done.stdout, done.stderr) == (2, "readdef: no such file or directory: no-such/\n", "")
+    done = readdef("plain", "../no-such/", cwd=tmp_path)
+    assert (done.returncode, done.stdout, done.stderr) == (2, "readdef: no such file or directory: ../no-such/\n", "")
 
 
 def test_a_missing_path_names_the_files_with_its_base_name(tmp_path):
@@ -76,9 +76,7 @@ def test_a_missing_path_names_the_files_with_its_base_name(tmp_path):
     # Every form that reports a missing path gets it, from the one place.
     assert answer("plain", "nope/a.py", "a.py", cwd=tmp_path) == (0, said + block("a.py", source, 1, 2))
     assert answer("nope/a.py:1", cwd=tmp_path) == (2, said)
-    assert answer("-e", "plain", "nope/a.py", cwd=tmp_path) == (2, said)
     assert answer("--outline", "nope/a.py", cwd=tmp_path) == (2, said)
-    assert answer("--callers", "plain", "nope/a.py", cwd=tmp_path) == (2, said)
     # A path whose base name no file has gets the plain line.
     assert answer("plain", "nope/zz.py", "a.py", cwd=tmp_path) == (
         0,
@@ -90,7 +88,7 @@ def test_a_missing_path_names_at_most_three_files_and_counts_the_rest(tmp_path):
     for folder in ("", "d1", "d2", "d3", "d4"):
         (tmp_path / folder).mkdir(exist_ok=True)
         (tmp_path / folder / "b.py").write_text("def plain():\n    return 1\n")
-    assert answer("plain", "nope/b.py", cwd=tmp_path) == (
+    assert answer("nope/b.py", cwd=tmp_path) == (
         2,
         "readdef: no such file or directory: nope/b.py; same name: b.py, d1/b.py, d2/b.py (2 more)\n",
     )
@@ -99,12 +97,12 @@ def test_a_missing_path_names_at_most_three_files_and_counts_the_rest(tmp_path):
 def test_a_missing_path_searches_the_repository_but_never_the_home_folder(tmp_path, monkeypatch):
     repository(tmp_path, monkeypatch, {"home/sub/a.py": DEFINITION.decode()})
     # In the repository, a file outside the working folder but inside the repository is named.
-    assert answer("plain", "nope/o.py", cwd=tmp_path / "repo" / "sub") == (
+    assert answer("nope/o.py", cwd=tmp_path / "repo" / "sub") == (
         2,
         "readdef: no such file or directory: nope/o.py; same name: ../other/o.py\n",
     )
     # In the home folder no search runs at all, so there is no suggestion.
-    assert answer("plain", "nope/a.py", cwd=tmp_path / "home") == (
+    assert answer("nope/a.py", cwd=tmp_path / "home") == (
         2,
         "readdef: no such file or directory: nope/a.py\n",
     )
@@ -117,11 +115,11 @@ def test_a_missing_path_never_searches_an_area_that_holds_the_home_folder(tmp_pa
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
     # The working folder holds the home folder: no walk runs, so a.py under it is not suggested.
-    assert answer("plain", "nope/a.py", cwd=tmp_path) == (2, "readdef: no such file or directory: nope/a.py\n")
+    assert answer("nope/a.py", cwd=tmp_path) == (2, "readdef: no such file or directory: nope/a.py\n")
     # With a repository root above the home folder that root is the area; it still holds home, so still no walk.
     subprocess.run(["git", "init", "-q"], cwd=tmp_path, check=True)
     (home / "proj").mkdir()
-    assert answer("plain", "nope/a.py", cwd=home / "proj") == (2, "readdef: no such file or directory: nope/a.py\n")
+    assert answer("nope/a.py", cwd=home / "proj") == (2, "readdef: no such file or directory: nope/a.py\n")
 
 
 def test_a_missing_path_suggestion_keeps_the_ignore_rules(tmp_path):
@@ -131,7 +129,7 @@ def test_a_missing_path_suggestion_keeps_the_ignore_rules(tmp_path):
     (tmp_path / "sub").mkdir()
     (tmp_path / "sub" / "local.py").write_bytes(DEFINITION)
     # The gitignored file is not named; a positive --glob or --no-ignore would override the ignore rules.
-    assert answer("plain", "nope/local.py", cwd=tmp_path) == (
+    assert answer("nope/local.py", cwd=tmp_path) == (
         2,
         "readdef: no such file or directory: nope/local.py; same name: sub/local.py\n",
     )
@@ -143,7 +141,7 @@ def test_a_missing_path_suggestion_never_follows_a_link_out_of_the_area(tmp_path
     (tmp_path / "outside" / "hidden.py").write_bytes(DEFINITION)
     (tmp_path / "area" / "link").symlink_to(tmp_path / "outside", target_is_directory=True)
     # --follow would read through the link and name link/hidden.py; a folder search does not follow it.
-    assert answer("plain", "nope/hidden.py", cwd=tmp_path / "area") == (
+    assert answer("nope/hidden.py", cwd=tmp_path / "area") == (
         2,
         "readdef: no such file or directory: nope/hidden.py\n",
     )

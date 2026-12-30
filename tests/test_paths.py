@@ -267,7 +267,7 @@ def test_a_glob_that_matches_no_file_says_so(tmp_path):
     assert answer("plain", "nope*.py", cwd=tmp_path) == (2, "readdef: no file matches: nope*.py\n")
     assert answer("nope*.py:1", cwd=tmp_path) == (2, "readdef: no file matches: nope*.py\n")
     # A path that is no glob keeps the old message.
-    assert answer("plain", "nope.py", cwd=tmp_path) == (2, "readdef: no such file or directory: nope.py\n")
+    assert answer("nope.py", cwd=tmp_path) == (2, "readdef: no such file or directory: nope.py\n")
 
 
 @pytest.mark.parametrize(

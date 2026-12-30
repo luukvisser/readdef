@@ -60,7 +60,7 @@ Installing: [README](../README.md#install). This page: [calls](#what-to-ask),
   as a folder:
   `readdef: src is a folder, not a definition: searched only in it`, or
   `searched in it and the other paths` when more `PATH`s were given. An argument
-  with a `/` or such a suffix that does not exist is an error. So write a method
+  with a `/` or such a suffix that does not exist is a missing path. So write a method
   called like a suffix as `Class::go`, not `Class.go`. When a name given as the
   first argument is not found and names an existing folder, and no `PATH` was
   given to scope the search, the folder's files are printed whole instead of the
@@ -96,8 +96,18 @@ Installing: [README](../README.md#install). This page: [calls](#what-to-ask),
   for: it is not printed, nor outlined with `--outline`, and when something else
   is printed one line says which folder was left out.
 - A `PATH` or the `FILE` of a `FILE:LINE` that is not there gets one line, the
-  others are searched. When no `PATH` exists, or nothing
-  is left to read, only the first such line is printed and nothing is searched.
+  others are searched. When a name, heading, `-e` pattern or call is to be
+  searched for and no `PATH` exists, the nearest folder above each that does is
+  searched instead, and its line says so:
+  `readdef: no such file or directory: src/old.py; searched src instead`.
+  Only the current folder or one below it that a search of it reads files in:
+  none for a path that points out of it, through a link or not, or into an
+  ignored folder, for a glob, a `REF:path`, the `FILE` of a `FILE:A-B` or a word
+  that starts with `-`, `~` or `$`, or when the current folder is a root or
+  holds a home folder. With no such folder, or nothing left to read, only the
+  first such line is printed and nothing is searched. A search in such a folder
+  stays in it: a name not found there is not looked for in the rest of the
+  repository, nor are calls outside counted.
 - `FILE:LINE` (also `FILE:LINE:COL`): the innermost function, method or class
   around that line, whole. When it is too long for one call and the line stands
   further down than what would fit, it is printed in part instead, as `-e`
@@ -586,9 +596,12 @@ not a call of `f`.
 
 A NAME with no call gets one line `readdef: no call found: NAME`; of several
 names, each without a call is named. Where it can be said, the line goes on with
-why: `referenced without a call, first at path:line: text`, as for a function
-passed as a callback, `written only where calls are not read, first at ...` when
-that line writes `NAME(`, as in the body of a Rust macro, or
+why. `referenced without a call:`, as for a function passed as a callback or a
+constant, or `written only where calls are not read:` when the first line writes
+`NAME(`, as in the body of a Rust macro, is followed, after the calls of the
+other names, by the lines that refer to NAME, one each as `--call-lines` prints
+a call: at most 10, the lines that only import it last, then a count of the
+rest. Else the line says
 `defined at path:line, not called or referenced in the searched files`; a NAME
 with neither gets the near names of a name lookup. A file that is not searched
 is reported as elsewhere.

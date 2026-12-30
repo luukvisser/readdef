@@ -250,7 +250,8 @@ def test_a_block_declared_by_a_rust_macro_is_found_by_its_name(tmp_path):
     # A macro call inside a function declares nothing.
     assert readdef("three", "a.rs", cwd=tmp_path).stdout.startswith("readdef: not found: three")
     called = readdef("--callers", "target", "a.rs", cwd=tmp_path).stdout
-    assert called.startswith("readdef: no call found: target; written only where calls are not read, first at a.rs:3")
+    said = "readdef: no call found: target; written only where calls are not read:\n"
+    assert called.startswith(said + "a.rs:3: one:     target(dir);\n")
 
 
 def test_a_rust_module_is_found_by_its_name(tmp_path):

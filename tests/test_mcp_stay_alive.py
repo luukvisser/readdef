@@ -156,7 +156,8 @@ def make_slow_tool(tmp_path, name, tool="rg", seconds=2):
     (folder / tool).write_text(
         "#!/bin/sh\n"
         f"if [ -e {shlex.quote(str(hold))} ]; then\n"
-        f"  echo $$ > {shlex.quote(str(pidfile))}\n"
+        # Renamed into place, so that a test that sees the pid file reads a whole pid.
+        f"  echo $$ > {shlex.quote(str(pidfile))}.$$ && mv {shlex.quote(str(pidfile))}.$$ {shlex.quote(str(pidfile))}\n"
         f"  sleep {seconds}\n"
         "fi\n"
         f'exec {shlex.quote(real)} "$@"\n'
@@ -179,7 +180,7 @@ SEQUENCE = [
     {"pattern": "hello", "paths": ["sample.py"]},  # -e
     {"locations": ["sample.py:13"]},  # FILE:LINE
     {"names": ["greet"], "bogus": 1},  # bad use, refused by the server
-    {"names": ["greet"], "paths": ["nope/"]},  # bad use, exit 2
+    {"names": ["greet"], "paths": ["../nope/"]},  # bad use, exit 2
     {"locations": ["sample.py:6-8"]},  # a range that is one definition: prints a tip
     {"names": ["greet"], "paths": ["sample.py"]},  # must not print that tip
     {"locations": ["big/big.py"]},  # over the READDEF_MAX_CHARS cap

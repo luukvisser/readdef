@@ -720,6 +720,27 @@ def test_a_reference_far_along_a_long_line_is_shown_for_each_name_without_a_call
     passed = 'register(other, "%s", target)' % ("b" * 300)
     (tmp_path / "a.py").write_text(f"{imported}\n{passed}\n")
     out = answer("--call-lines", "target,other", "a.py", cwd=tmp_path)[1]
-    said = "referenced without a call, first at a.py:2: "
+    said = "referenced without a call:\na.py:2:"
     assert f"target; {said}[cut] {passed[passed.index('target') - 100 :]}\n" in out
     assert f"other; {said}{passed[:200]} [cut]\n" in out
+
+
+@pytest.mark.parametrize("mode", ["--call-lines", "--callers"])
+def test_a_name_that_is_never_called_lists_the_lines_that_refer_to_it(tmp_path, mode):
+    passed = "".join(f"    register(on_pong)  # {n}\n" for n in range(11))
+    (tmp_path / "a.py").write_text(f"from b import on_pong\n\n\ndef setup():\n{passed}\n\nsetup()\n")
+    (tmp_path / "test_a.py").write_text("register(on_pong)\n")
+    code, out = answer(mode, "on_pong", ".", cwd=tmp_path)
+    assert code == 0
+    listed = [f"a.py:{5 + n}: setup:     register(on_pong)  # {n}" for n in range(10)]
+    # Source files come before tests, and lines that only import the name last.
+    said = ["readdef: no call found: on_pong; referenced without a call:", *listed]
+    assert out == "\n".join([*said, "readdef: 3 more references to on_pong not printed"]) + "\n"
+
+
+def test_the_references_of_a_name_come_after_the_calls_of_another(tmp_path):
+    (tmp_path / "a.py").write_text("LIMIT = 3\n\n\ndef run():\n    return LIMIT\n\n\nrun()\n")
+    expected = (
+        "a.py:8:run()\nreaddef: no call found: LIMIT; referenced without a call:\na.py:5: run:     return LIMIT\n"
+    )
+    assert answer("--call-lines", "LIMIT,run", "a.py", cwd=tmp_path) == (0, expected)

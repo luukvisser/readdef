@@ -50,8 +50,9 @@
   and the result says so, unless it only says where those files are.
 - `readdef --call-lines NAME...` (experimental), and `calls` in the MCP tool: one line per call of NAME, not the
   code around each, as `path:line: name: text` with the name of the innermost function or method around the call
-  (a call in no function keeps the bare `path:line:text`); a NAME with no call, and a `-e` pattern with no hit,
-  get the near defined names a name lookup suggests for it. In the MCP tool `calls` goes with `names` and
+  (a call in no function keeps the bare `path:line:text`); a NAME that is referred to but never called gets up to
+  10 of those lines, and one that is neither, and a `-e` pattern with no hit, get the near defined names a name
+  lookup suggests for it. In the MCP tool `calls` goes with `names` and
   `locations` in one request, and takes the name from a `path:line: name: text` result line given back to it,
   and from a name after its place (`path:line: name`, `path:A-B: name`, `path:name: name`), without narrowing the
   search to that path. With `pattern`, `calls` in the same request runs too: the hits, then the calls. A path
@@ -103,6 +104,9 @@
   folder, hidden files too and gitignored ones not, never out of that area through a link), one extra clause
   naming up to 3 of them and how many more there are: `readdef: no such file or directory: X; same name: Y
   (N more)`. Every form that reports a missing path gets it, and the MCP tool.
+- When a name, pattern or call is searched for and no given path exists, the nearest folder above it, within the
+  current folder, is searched instead, and the line says so; never for a path that points outside or into an ignored
+  folder. That search does not go on to the rest of the repository.
 - The errors for `calls` — the MCP tool's `calls` with `outline`, a `calls` value that is no
   name, and `readdef --callers`/`--call-lines` given a path instead of a NAME — show one valid example.
 - The `--agents` texts, of the command and of the MCP server, ask for a name rather than a whole file or folder, in

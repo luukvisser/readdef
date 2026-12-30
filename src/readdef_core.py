@@ -7485,12 +7485,17 @@ def search_area(path: str) -> str | None:
     return area if area and walkable(area) else None
 
 
+# Set when search_nearby() gave folders in place of the paths of a call, which then reads nothing outside them.
+NEARBY: list[bool] = []
+
+
 def files_outside(names: list[str], areas: list[str], paths: list[str]) -> tuple[list[str], str, str]:
     """The files under `areas`, and not under `paths`, that hold one of `names` as a word; why they could not be
-    listed, else ""; and how many files there could not be read, else "".
+    listed, else ""; and how many files there could not be read, else "". None when `paths` are folders that
+    search_nearby() gave: an area can lie above the current folder.
     """
     bases = [os.path.realpath(path) for path in paths]
-    if all(under(area, bases) for area in areas):
+    if NEARBY or all(under(area, bases) for area in areas):
         return [], "", ""
     until = time.monotonic() + OUTSIDE_SECONDS
     refused: set[str] = set()
@@ -7600,6 +7605,50 @@ def missing_path(paths: list[str], *, file: bool = False) -> dict[str, str]:
                 more = f" ({len(matches) - 3} more)" if len(matches) > 3 else ""
                 said[path] += f"; same name: {', '.join(said_path(match) for match in matches[:3])}{more}"
     return said
+
+
+def search_nearby(paths: list[str], gone: dict[str, str]) -> list[str]:
+    """The folders to search in place of `paths`, none of which is there: for each the nearest folder above it that
+    exists, which its line in `gone`, as of missing_path(), then says. Only the current folder, or one below it that
+    a search of the current folder reads files in: a path that points out of it, through a link or not, gets none,
+    nor does one into a folder that is ignored, nor any path when the current folder is a root or holds a home folder.
+    """
+    try:
+        here = os.path.realpath(os.getcwd())
+    except OSError:  # a working folder that was deleted
+        return []
+    if not walkable(here):
+        return []
+    folders: dict[str, None] = {}
+    listed: list[str] | None = None  # the files that a search of the current folder reads
+    for path in paths:
+        # A glob, a REF:path, a mistyped option, and what a shell would expand to a place elsewhere are no mistyped
+        # path in here.
+        if not gone[path].startswith("readdef: no such file or directory: "):
+            continue
+        if path.startswith(("-", "~", "$")) or split_rev_path(path) or not under(path, [here]):
+            continue
+        folder = os.path.dirname(path.rstrip("/"))
+        while not os.path.isdir(folder or "."):
+            folder = os.path.dirname(folder)
+        real = os.path.realpath(folder or ".")
+        if real == here:
+            folder = "."
+        else:
+            if not under(real, [here]):
+                continue
+            # A folder that is named is searched even when it is ignored: it has to be one that is not.
+            if listed is None:
+                found = matching(["--files"], ["."])
+                listed = [normalized(file) for file in (file_list(["."]) if found is None else found)]
+            below = slashed(os.path.relpath(real, here)) + "/"
+            if not any(file.startswith(below) for file in listed):
+                continue
+        gone[path] += f"; searched {said_path(folder)} instead"
+        folders[folder] = None
+    if folders:
+        NEARBY.append(True)
+    return list(folders)
 
 
 def json_bytes(value: dict) -> bytes:
@@ -8519,6 +8568,9 @@ def pattern_search(argv: list[str]) -> int:
     whole = {os.path.realpath(path) for path in paths if os.path.isfile(path)}
     files = {file: asked for file, asked in files.items() if file not in whole}
     paths += [path for path, _, _ in files.values()]
+    if not paths:  # not for the FILE of a FILE:A-B, which asks for lines of that file alone
+        paths = search_nearby([path for path in gone if path in args], gone)
+        name_paths(paths)
     for line in list(gone.values())[: None if paths else 1]:
         print(line)
     if not paths:
@@ -8683,11 +8735,21 @@ def call_args(argv: list[str], mode: str) -> tuple[list[str], list[str]]:
 IMPORT = lazy(r"\s*(?:from\s[^=]*\bimport\b|import\b|export\s*(?:type\s*)?[{*]|(?:pub\s+)?use\s|#\s*include\b)")
 
 
-def why_no_call(names: list[str], paths: list[str], files: dict, only: dict[str, tuple]) -> dict[str, str]:
+# The most lines that are listed for a name that is referred to but never called.
+REFERENCES = 10
+
+
+def why_no_call(
+    names: list[str],
+    paths: list[str],
+    files: dict,
+    only: dict[str, tuple],
+    refs: dict[str, list[tuple[str, int, str]]],
+) -> dict[str, str]:
     """For each of `names` without a call under `paths` (in the lines of `files`, as of asked_lines()), why, where
-    that can be said: the first line that refers to it without calling it, as one that passes a callback does, or
-    else where it is defined. A name with neither gets the near names of a name lookup, when there are any, and
-    `only` what not_found_hints() gives it.
+    that can be said: that lines refer to it without calling it, as one that passes a callback does, and `refs` gets
+    them, the lines that only import it last; or else where it is defined. A name with neither gets the near names of
+    a name lookup, when there are any, and `only` what not_found_hints() gives it.
     """
     found = find(names, paths)
     matches = found[0] + found[3] if found else []
@@ -8714,7 +8776,7 @@ def why_no_call(names: list[str], paths: list[str], files: dict, only: dict[str,
     said = {}
     for name in names:
         word = re.compile(rf"(?<![\w$]){re.escape(name)}(?![\w$])")
-        first = ""
+        listed = []  # (whether the line only imports, whether its file is set apart, the line)
         for path, number, text in hits:
             code = code_of(path)
             real = os.path.realpath(path)
@@ -8722,16 +8784,14 @@ def why_no_call(names: list[str], paths: list[str], files: dict, only: dict[str,
             ref = next((m for m in found_in if (real, number, m.start()) not in name_at), None)
             if ref is None:
                 continue
-            imports = IMPORT.match(text) is not None
-            if not first or not imports:
-                first = f"{rev_display(path)}:{number}: {cut_around(text, *ref.span()).strip()}"
-            if not imports:
-                break
-        if first:
+            line = path, number, cut_around(text, *ref.span())
+            listed.append((IMPORT.match(text) is not None, set_apart(path), line))
+        if listed:
+            listed.sort(key=lambda entry: entry[:2])  # stable: by file and line within each
+            refs[name] = [line for _, _, line in listed]
             # A call that the rules do not read, as in the body of a Rust macro, is still a call to the eye.
-            written = re.search(rf"(?<![\w$]){re.escape(name)}\s*\(", first) is not None
-            found_as = "written only where calls are not read" if written else "referenced without a call"
-            said[name] = f"{found_as}, first at {first}"
+            written = re.search(rf"(?<![\w$]){re.escape(name)}\s*\(", refs[name][0][2]) is not None
+            said[name] = "written only where calls are not read" if written else "referenced without a call"
         elif name in defined:
             said[name] = f"defined at {defined[name]}, not called or referenced in the searched files"
     other = [name for name in names if name not in said]
@@ -8761,6 +8821,8 @@ def callers(argv: list[str], *, lines: bool = False) -> int:
     whole = {os.path.realpath(path) for path in paths if os.path.isfile(path)}
     files = {file: asked for file, asked in files.items() if file not in whole}
     paths += [path for path, _, _ in files.values()]
+    if not paths:  # not for the FILE of a FILE:A-B, which asks for lines of that file alone
+        paths = search_nearby([path for path in gone if path in rest], gone)
     name_paths(paths)
     for line in list(gone.values())[: None if paths else 1]:
         print(line)
@@ -8792,12 +8854,19 @@ def callers(argv: list[str], *, lines: bool = False) -> int:
         print(line)
     missing = [name for name in names if name not in called]
     only: dict[str, tuple] = {}
-    said = why_no_call(missing, paths, files, only) if missing else {}
-    for name in missing:
+    refs: dict[str, list[tuple[str, int, str]]] = {}
+    said = why_no_call(missing, paths, files, only, refs) if missing else {}
+
+    def no_call(name: str) -> None:
         folder = f"; {name} is also a folder: to search in it write ./{name}" if os.path.isdir(name) else ""
-        print(f"readdef: no call found: {name}" + (f"; {said[name]}" if name in said else "") + folder)
-        if name in only:
-            print_only(only[name])
+        why = f"; {said[name]}" if name in said else ""
+        print(f"readdef: no call found: {name}{folder}{why}" + (":" if name in refs else ""))
+
+    for name in missing:
+        if name not in refs:
+            no_call(name)
+            if name in only:
+                print_only(only[name])
     if lines:
         # One line per call, with the name of the innermost function or method that holds it, as --callers chooses
         # it; a call in no function, at module or class level or in a field initializer, keeps the bare
@@ -8812,6 +8881,17 @@ def callers(argv: list[str], *, lines: bool = False) -> int:
             print_hit(path, number, text, f"{path}:", d.name if d else "")
     elif hits:
         failed |= present(hits, failed, sections=False, statements=False) == 2
+    if refs:  # after the calls, so that no call line reads as one of these
+        enclosing = innermost_defs([hit for listed in refs.values() for hit in listed[:REFERENCES]])
+        defs, _, more, _ = enclosing or ({}, set(), True, {})
+        failed |= more
+        for name, listed in refs.items():
+            no_call(name)
+            for path, number, text in listed[:REFERENCES]:
+                d = defs.get((path, number))
+                print_hit(path, number, text, f"{path}:", d.name if d else "")
+            if len(listed) > REFERENCES:
+                print(f"readdef: {len(listed) - REFERENCES} more references to {name} not printed")
     if rest:
         outside_calls(names, paths)
     # Without a hit every NAME is missing, so the exit code is 1 then, as for a name that is not found.
@@ -9355,8 +9435,11 @@ def main(argv: list[str]) -> int:
             )
     had_of_file = bool(of_file)
     of_file = {file: names for file, names in of_file.items() if file not in unread}
-    said = [*others, *gone.values(), *unread.values()]
     left = [path for path in paths if path not in gone]
+    nearby: list[str] = []
+    if (requests or headings) and paths and not left:
+        left = nearby = search_nearby(paths, gone)
+    said = [*others, *gone.values(), *unread.values()]
     locations = [location for location in locations if location[0] not in unread]
     # Nothing is left to do, or every PATH for the names is wrong: they are not looked up in the current folder instead.
     nothing = said and not left and not of_file and (not locations or (paths and (requests or headings)))
@@ -9390,7 +9473,13 @@ def main(argv: list[str]) -> int:
         # when none is found does the folder stay the path that is searched, so `src parse` looks up parse under
         # src. The search therefore first runs without that folder, and again under it when its name is not found
         # there, which the output then says.
-        scoped = {request: folders[request] for request in requests if request in folders and folders[request] in left}
+        # A folder that is searched only in place of a path that is not there was not given as one.
+        given_folders = {} if nearby else folders
+        scoped = {
+            request: given_folders[request]
+            for request in requests
+            if request in given_folders and given_folders[request] in left
+        }
         wide = [path for path in left if path not in set(scoped.values())]
         counted: dict[str, int] = {}
         look = functools.partial(lookup, near=near, file_of=files, folder_of=folders, definitions_of=counted)
@@ -9642,9 +9731,10 @@ def calls(before: list[str], after: list[str], rest: list[str], *, lines: bool) 
     lost = missing_path(
         [a for a in before if a not in given and looks_like_path(a) and not (LOCATION.fullmatch(a) or scoped_in(a))]
     )
+    nearby = search_nearby(list(lost), lost) if lost and not given and not rest else []
     for line in lost.values():
         print(line)
-    if lost and not given and not rest:  # every path is wrong: the current folder is not searched instead
+    if lost and not given and not rest and not nearby:  # every path is wrong, and no folder stands in for one
         return 2
     for folder in given:
         if valid_name(folder) and "/" not in folder and folder not in (".", "..") and os.path.isdir(folder):
@@ -9654,8 +9744,8 @@ def calls(before: list[str], after: list[str], rest: list[str], *, lines: bool) 
     if asked:
         # FILE:LINE, FILE:A-B and FILE:NAME alone go without the paths, which would be printed whole beside them.
         only_lines = all(LOCATION.fullmatch(a) or scoped_in(a) for a in asked)
-        code = max(code, main(asked if only_lines else [*(a for a in before if a not in lost), *rest]))
-    return max(code, callers([*after, *given], lines=lines))
+        code = max(code, main(asked if only_lines else [*(a for a in before if a not in lost), *nearby, *rest]))
+    return max(code, callers([*after, *given, *nearby], lines=lines))
 
 
 def following(variable: str) -> list[str] | None:
@@ -9728,6 +9818,7 @@ def held(argv: list[str], cap: int) -> int:
     LEFT_OUT.clear()
     CHOSEN.clear()
     UNASKED.clear()
+    NEARBY.clear()
     # Taken out here, for every form of call; right after -e it is the text to search for.
     previous = ["", *argv]
     if any(arg == "--code" and before != "-e" for before, arg in zip(previous, argv, strict=False)):

@@ -701,7 +701,7 @@ def test_a_folder_in_locations_prints_its_files(client, tree):
 
 def test_bad_call_is_a_tool_error(client):
     # readdef exits 2: a path that does not exist, a bad pattern.
-    text, failed = client.call({"names": ["greet"], "paths": ["nope/"]})
+    text, failed = client.call({"names": ["greet"], "paths": ["../nope/"]})
     assert failed
     assert "no such file or directory" in text
     text, failed = client.call({"pattern": "([", "paths": ["."]})
@@ -713,8 +713,9 @@ def test_a_missing_path_names_the_files_with_its_base_name(client, tree):
     (tree / "sub").mkdir()
     (tree / "sub" / "other.py").write_text("def other():\n    return 1\n")
     text, failed = client.call({"names": ["other"], "paths": ["nope/other.py"]})
-    assert failed
-    assert text == "readdef: no such file or directory: nope/other.py; same name: sub/other.py\n"
+    assert not failed
+    said = "readdef: no such file or directory: nope/other.py; same name: sub/other.py; searched . instead\n"
+    assert text == said + block("sub/other.py", "def other():\n    return 1\n", 1, 2)
     text, failed = client.call({"outline": ["nope/other.py"]})
     assert failed
     assert text == "readdef: no such file or directory: nope/other.py; same name: sub/other.py\n"

@@ -130,10 +130,12 @@ def test_a_missing_path_before_callers_does_not_print_the_other_file_whole(tmp_p
     assert "unrelated" not in out
 
 
-def test_only_missing_paths_before_callers_search_nothing(tmp_path):
+def test_only_missing_paths_before_callers_search_the_folder_above_them(tmp_path):
     (tmp_path / "calls.py").write_text(CALLS)
-    said = "readdef: no such file or directory: nope.py\n"
-    assert answer("nope.py", "--callers", "helper", cwd=tmp_path) == (2, said)
+    said = "readdef: no such file or directory: nope.py; searched . instead\n"
+    assert answer("nope.py", "--callers", "helper", cwd=tmp_path) == (0, said + block("calls.py", CALLS, 1, 2))
+    said = "readdef: no such file or directory: ../nope.py\n"
+    assert answer("../nope.py", "--callers", "helper", cwd=tmp_path) == (2, said)
 
 
 def test_a_line_before_callers_does_not_print_the_paths_after_them_whole(tmp_path):

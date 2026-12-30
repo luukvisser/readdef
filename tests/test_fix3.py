@@ -147,7 +147,7 @@ def test_m4_an_unreadable_folder_does_not_switch_off_the_suggestions(tmp_path):
     (tmp_path / "locked").mkdir()
     (tmp_path / "locked").chmod(0o000)
     try:
-        done = readdef("plain", "nope/a.py", cwd=tmp_path)
+        done = readdef("nope/a.py", cwd=tmp_path)
     finally:
         (tmp_path / "locked").chmod(0o755)
     assert done.stdout == "readdef: no such file or directory: nope/a.py; same name: a.py\n"
@@ -157,7 +157,7 @@ def test_m4_a_name_that_is_not_utf_8_does_not_switch_off_the_suggestions(tmp_pat
     (tmp_path / "a.py").write_text(PY)
     with open(os.path.join(tmp_path, "bad\xff.py"), "wb") as f:
         f.write(PY.encode())
-    done = readdef("plain", "nope/a.py", cwd=tmp_path)
+    done = readdef("nope/a.py", cwd=tmp_path)
     assert done.stdout == "readdef: no such file or directory: nope/a.py; same name: a.py\n"
 
 

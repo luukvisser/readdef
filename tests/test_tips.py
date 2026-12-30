@@ -269,7 +269,7 @@ def test_no_tip_follows_a_bad_use_line(tmp_path):
     [
         # The reported bug: an alias tip echoed the unknown option, and the call failed on it.
         (("--grep", "one", "--bogus"), "readdef: no such file or directory: --bogus\n"),
-        (("--grep", "one", "missing.py"), "readdef: no such file or directory: missing.py\n"),
+        (("--grep", "one", "../missing.py"), "readdef: no such file or directory: ../missing.py\n"),
         (
             ("--grep", "one", "a.py", "--bogus"),
             "readdef: no such file or directory: --bogus\n" + block("a.py", PAIR, 1, 2),
@@ -278,13 +278,13 @@ def test_no_tip_follows_a_bad_use_line(tmp_path):
             ("--grep", "one", "a.py", "missing.py"),
             "readdef: no such file or directory: missing.py\n" + block("a.py", PAIR, 1, 2),
         ),
-        (("-e", "one", "missing.py"), "readdef: no such file or directory: missing.py\n"),
+        (("-e", "one", "../missing.py"), "readdef: no such file or directory: ../missing.py\n"),
         (("--list", "missing.py"), "readdef: no such file or directory: missing.py\n"),
         (
             ("--list", "a.py", "missing.py"),
             "readdef: no such file or directory: missing.py\n== a.py\n1-2 def one():\n5-6 def two():\n",
         ),
-        (("--calls", "one", "missing.py"), "readdef: no such file or directory: missing.py\n"),
+        (("--calls", "one", "../missing.py"), "readdef: no such file or directory: ../missing.py\n"),
         # A FILE A B tip, noted before the missing path was seen.
         (
             ("a.py", "1", "2", "missing.py"),

@@ -314,7 +314,6 @@ def test_a_range_to_the_end_of_a_file_that_is_not_parsed(tmp_path):
         ("gone.py", "1", "5", "."),
         ("--outline", "cmd_show:1-5", "."),
         ("missing.py", "sub"),
-        ("sub", "missing.py"),
         ("nope/x", "sub"),
         ("sub/a.py:1x", "sub"),
         ("nope/*.py", "sub"),

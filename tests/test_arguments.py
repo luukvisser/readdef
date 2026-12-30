@@ -98,12 +98,13 @@ def test_a_path_that_is_not_there_is_named_and_the_others_are_searched(tmp_path,
     assert answer(*args, cwd=tmp_path) == (0, gone(*missing) + block("a.py", ONE, 1, 2))
 
 
-# Where every PATH is wrong, a name is not looked up in the current folder instead, which holds it.
+# Where every PATH is wrong and outside the current folder, a name is not looked up in that folder instead, and
+# neither a FILE:LINE nor a PATH alone is searched for.
 @pytest.mark.parametrize(
     ("args", "missing"),
     [
-        (("one", "no/x", "b.py"), "no/x"),
-        (("one", "no/x", "a.py:1"), "no/x"),
+        (("one", "../no/x", "../b.py"), "../no/x"),
+        (("one", "../no/x", "a.py:1"), "../no/x"),
         (("one", "b.py:1"), "b.py"),
         (("no.py:1", "b.py:1"), "no.py"),
         (("no/one",), "no/one"),
@@ -131,7 +132,7 @@ def test_e_searches_the_paths_that_are_there(tmp_path):
         + "readdef: no hit: none\nreaddef: not found: none; near: one a.py:1\n"
         + block("a.py", ONE, 1, 2).replace("\n", " (not found: none; showing one)\n", 1),
     )
-    assert answer("-e", "pass", "no/x", "b.py", cwd=tmp_path) == (2, gone("no/x"))
+    assert answer("-e", "pass", "../no/x", "../b.py", cwd=tmp_path) == (2, gone("../no/x"))
 
 
 def test_an_existing_file_readdef_does_not_parse_is_printed_whole_when_named(tmp_path):
