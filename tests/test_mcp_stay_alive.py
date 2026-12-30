@@ -724,8 +724,10 @@ def test_one_calls_crash_does_not_affect_another(command, tree, tmp_path):
             client.send({"names": ["f0500"], "paths": ["big"]})  # id 2: slow too, side by side
             children = _wait_children(client.proc.pid, 2)
             assert len(children) == 2, (label, children)
-            with contextlib.suppress(ProcessLookupError):
+            try:
                 os.killpg(children[0], signal.SIGKILL)  # one call's whole process group dies
+            except ProcessLookupError:  # it had not made its own group yet
+                os.kill(children[0], signal.SIGKILL)
             hold.unlink()  # the survivor's rg proceeds
             messages = [client.read_message(), client.read_message()]
             assert sorted(m["id"] for m in messages) == [1, 2], (label, messages)
