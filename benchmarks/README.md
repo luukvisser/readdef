@@ -203,9 +203,8 @@ questions to one small model: they show how the two sides work, and are too few 
 | `rg`, then `sed -n` blocks of 160 lines | 4.64× | simulated | 4.70× | simulated |
 | The whole file | 41.12× | simulated | 40.70× | simulated |
 
-[octocode, pitlane and cona](#octocode-pitlane-and-cona) were added after these runs: the size, several-names and speed
-tables and charts hold no figures for them yet. The [front page](../README.md#one-function-by-name-found-on-the-first-call)
-has them in the [comparison table](#comparison-table).
+[octocode, pitlane and cona](#octocode-pitlane-and-cona) were added after these runs: the tables here hold no figures for
+them. The [front page](../README.md#benchmarks) and its charts do, from a later run.
 
 925 functions. The relative figures are geometric means over the languages, the percentages are over all functions.
 Per language, bytes relative to readdef (function alone / with the text above):

@@ -63,16 +63,19 @@ One question that needs three functions of [redis](https://github.com/redis/redi
 
 | Tool | Bytes relative to readdef | Definitions printed whole |
 |---|--:|--:|
+| cona | 0.97× | 92.5 % |
 | readdef | 1.00× | 99.9 % |
 | Serena | 1.14× | 83.6 % |
 | ast-outline | 1.23× | 76.2 % |
+| octocode (7 languages) | 1.28× | 97.3 % |
 | probe | 1.59× | 90.1 % |
 | `rg` and a file read | 1.70× | simulated |
 | tilth | 2.22× | 90.8 % |
+| pitlane (8 languages) | 3.57× | 84.4 % |
 | `rg`, then `sed -n` blocks of 160 lines | 4.64× | simulated |
 | The whole file | 41.12× | simulated |
 
-Caveat: `readdef` is not the smallest in every language — ast-outline and probe print less for JavaScript, ast-outline slightly less for Go and Python, and Serena less for JavaScript, bash, C and Java.
+Caveat: cona prints less than `readdef` and leaves more definitions incomplete. `readdef` is not the smallest in every language either — ast-outline and probe print less for JavaScript, ast-outline slightly less for Go and Python, and Serena less for JavaScript, bash, C and Java.
 
 ### One function by name: found on the first call
 
@@ -98,11 +101,11 @@ readdef is counted here as a command with its instructions in `AGENTS.md`; its M
 
 Bytes with those of the calls, relative to readdef; readdef asks for all names in one call:
 
-| Request | readdef | ast-outline | probe | Serena | tilth | `rg` + read |
-|---|--:|--:|--:|--:|--:|--:|
-| 2 in one file | 1.00× | 1.22× | 1.44× | 1.29× | 2.85× | 1.46× |
-| 10 in one file | 1.00× | 1.14× | 1.26× | 1.28× | 2.69× | 1.21× |
-| 10 in 10 files | 1.00× | 1.44× | 1.37× | 1.40× | 2.72× | 3.17× |
+| Request | readdef | cona | ast-outline | probe | octocode | Serena | tilth | pitlane | `rg` + read |
+|---|--:|--:|--:|--:|--:|--:|--:|--:|--:|
+| 2 in one file | 1.00× | 0.98× | 1.22× | 1.44× | 1.28× | 1.29× | 2.85× | 3.75× | 1.46× |
+| 10 in one file | 1.00× | 1.04× | 1.14× | 1.26× | 1.13× | 1.28× | 2.69× | 3.79× | 1.21× |
+| 10 in 10 files | 1.00× | 1.00× | 1.44× | 1.37× | 1.37× | 1.40× | 2.72× | 3.91× | 3.17× |
 
 Caveat: these are means over the languages; for some languages another tool returns less than `readdef`, also for 10 names in 10 files. So does `rg` + read, but only for some requests within one file.
 
@@ -110,22 +113,42 @@ Caveat: these are means over the languages; for some languages another tool retu
 
 ![Time of one lookup per tool, in a named file and in a whole project](https://raw.githubusercontent.com/luukvisser/readdef/main/docs/assets/speed.svg)
 
-Median of one lookup, geometric mean over the ten languages (Serena: nine, without Kotlin), on an Intel N150, measured on an earlier build of 0.1.0:
+Median of one lookup, geometric mean over the ten languages (Serena: nine, pitlane: eight, octocode: seven), on an Intel N150, measured on an earlier build of 0.1.0. cona, pitlane and octocode were timed in a later run on the same machine, in which readdef took 66 ms and 195 ms:
 
 | Tool | In a named file | In a whole project |
 |---|--:|--:|
 | `rg` (matching lines only, no definition) | 2 ms | 19 ms |
+| pitlane | 3 ms | 3 ms |
+| cona | 6 ms | 6 ms |
 | readdef (MCP, stay-alive) | 24 ms | 120 ms |
 | probe | 50 ms | 127 ms |
 | readdef | 59 ms | 163 ms |
 | readdef (MCP) | 62 ms | 165 ms |
+| octocode | 83 ms | 114 ms |
 | tilth | 158 ms | 308 ms |
 | Serena, running | 10 ms | 498 ms |
 | ast-outline | 124 ms | 633 ms |
 
-Caveat: `rg` is faster — it prints lines, not definitions — and so are probe and a running Serena in a named file; a step of an agent's model takes seconds, so these differences hardly show in a task.
+Caveat: cona and pitlane are far faster: they answer from an index, built once per project in about 3 s and 5 s. `rg` is faster too — it prints lines, not definitions — and so are probe and a running Serena in a named file, and octocode in a whole project; a step of an agent's model takes seconds, so these differences hardly show in a task.
 
 Serena keeps state: a running language server with its index of your project, which it updates as files change. It is timed here already running; once per session it also takes 8.4 s to start and at least 24.9 s for its first lookup in a whole project. readdef needs no index and reads the files on each call.
+
+### Memory
+
+Peak memory of one lookup above the measuring harness, in MiB, median over the languages:
+
+| Tool | In a named file | In a whole project | Idle server | Building the index |
+|---|--:|--:|--:|--:|
+| cona | 2 | 2 | 0 | 25 |
+| probe | 12 | 13 | - | - |
+| ast-outline | 14 | 26 | - | - |
+| tilth | 19 | 22 | 16 | - |
+| readdef | 36 | 41 | 9 (MCP), 40 (stay-alive) | - |
+| octocode | 47 | 78 | 27 | - |
+| pitlane | 112 | 95 | 66 | 224 |
+| Serena | 402 | 472 | 369 | 1,222 |
+
+cona uses the least memory. pitlane covers eight languages here, Serena nine and octocode seven.
 
 ### Whole tasks
 
