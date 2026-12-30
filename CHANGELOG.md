@@ -39,15 +39,22 @@
   range and those around it. Of named files, what does not fit the size limit is left out in whole blocks, with one
   line naming them and the command that prints them in the style shown. A folder or glob outline that does not fit
   names its files instead, one line per folder, without definitions, and counts by folder what still does not fit.
-  In the MCP tool `outline` goes with `names` and `locations` in one call.
+  In the MCP tool `outline` goes with `names` and `locations` in one call; without `names`, it takes `paths` that
+  only repeat its files or name folders that hold them, and ignores them. Where there is nothing to look up in
+  `paths`, as with `locations` alone or when every name is a `FILE:NAME`, it is ignored, not printed, and the
+  result says so.
 - `readdef --call-lines NAME...` (experimental), and `calls` in the MCP tool: one line per call of NAME, not the
   code around each, as `path:line: name: text` with the name of the innermost function or method around the call
   (a call in no function keeps the bare `path:line:text`); a NAME with no call, and a `-e` pattern with no hit,
   get the near defined names a name lookup suggests for it. In the MCP tool `calls` goes with `names` and
-  `locations` in one request, and takes the name from a `path:line: name: text` result line given back to it.
+  `locations` in one request, and takes the name from a `path:line: name: text` result line given back to it,
+  and from a name after its place (`path:line: name`, `path:A-B: name`, `path:name: name`), without narrowing the
+  search to that path. With `pattern`, `calls` in the same request runs too: the hits, then the calls. A path
+  given in `calls` is taken as one of `paths`.
 - `readdef --agents`: the lines that tell an agent when to use it.
 - `readdef-mcp`, optional and registered nowhere by itself: an MCP server with one tool, `read`, that runs
-  readdef. `readdef-mcp --agents` prints the lines for an agent that has the tool.
+  readdef. `readdef-mcp --agents` prints the lines for an agent that has the tool. Its `initialize` result has
+  `instructions` of at most 250 characters, which say when to search for the tool.
 - The MCP tool reads one non-empty string given for `names`, `locations`, `calls`, `outline` or `paths` as a
   list of that one string (`{"calls": "cleverMerge"}`), not split on commas or spaces beyond what a list
   element gets; booleans, numbers, objects, empty strings and lists holding non-strings stay refused.
@@ -84,8 +91,8 @@
   folder, hidden files too and gitignored ones not, never out of that area through a link), one extra clause
   naming up to 3 of them and how many more there are: `readdef: no such file or directory: X; same name: Y
   (N more)`. Every form that reports a missing path gets it, and the MCP tool.
-- The errors for `calls` — the MCP tool's `calls` with `names`, `locations` or `pattern`, a `calls` value that is no
-  bare name, and `readdef --callers`/`--call-lines` given a path instead of a NAME — show one valid example.
+- The errors for `calls` — the MCP tool's `calls` with `outline`, a `calls` value that is no
+  name, and `readdef --callers`/`--call-lines` given a path instead of a NAME — show one valid example.
 - The `--agents` texts, of the command and of the MCP server, ask for a name rather than a whole file or folder, in
   one sentence.
 - Quiet spellings, not in the usage text: `--grep`, `--around`, `--containing` for `-e`; `--list` for `--outline`;
@@ -131,6 +138,15 @@
   by name and outlined.
 - `Class.method` that `Class` does not define is printed from its parent class, with a line that says so
   (Python, JavaScript, TypeScript, Java, Kotlin, C++).
+- `Class.method` whose `method` has exactly one definition, outside `Class`, gets the not-found line and that
+  definition, under a header that says what was asked and what is shown; with several, only the line.
+  The definition is printed up to 2,000 characters, within 4,000 per call, and the exit code stays.
+- A name not found that leaves exactly one place to go, a near definition or one outside the given paths, gets
+  that definition printed under such a header too, up to 2,000 characters each and 4,000 per call; also for a
+  `FILE:NAME`, a `-e` pattern without a hit and a NAME without a call. The exit code stays.
+- A definition that several names lead to is printed once, under a header that names as many of the requests as
+  fit and counts the rest; in a block near 2,000 characters it names the first alone. The names of calls asked beside
+  names are not added to a header already printed.
 - The command exits 0 when it printed something useful, also when a name or file was not found.
 - `--callers` and `--call-lines` say why a NAME has no call: where it is referenced without one, or defined.
 - A name not found in the given paths says where it is defined outside them, also in a working folder that is no
@@ -154,11 +170,14 @@
   without Python docstrings. Line numbers are those of the file.
 - The MCP tool description and the agents texts say that names take `*` and `?` patterns, as in `*Backchannel`
   or `test_*`.
-- The MCP tool description says to use `outline` before printing parts of a big file or folder, and `calls` to find
-  where a name is called, and to give the folder of a name that every component or plugin repeats.
+- The `--agents` text of `readdef-mcp` says when to use which argument, among it to start with `pattern`, not
+  Grep, when a task quotes an error message or text from the code; the tool description says what each argument
+  takes, and neither repeats the other, so that a session carries less.
 
 ### Fixed
 
+- A name among the paths of `-e`, as in `readdef -e PATTERN NAME FILE`, now fails the call with one line saying
+  that names do not go with `-e`, instead of a missing-path line followed by the hits and exit code 0.
 - Source files are read, and the output is written, as UTF-8 with LF line ends, whatever the locale or the Windows
   code page: a character that the code page lacks, as in an error message of ast-grep, no longer ends the call in a
   traceback, and `é` in a UTF-8 file is no longer read as two characters.

@@ -59,6 +59,9 @@ def test_a_large_file_outside_the_paths_is_not_read(tmp_path, git):
     defined_outside(tmp_path, git=git)
     (tmp_path / "other" / "big.txt").write_text("wanted\n" * 200_000)
     said = "readdef: not found: wanted; defined at other/b.py:1 (outside the given paths)\n"
+    said += block("other/b.py", WANTED, 1, 2).replace(
+        "\n", " (not found: wanted; showing wanted, outside the given paths)\n", 1
+    )
     assert answer("wanted", "sub", cwd=tmp_path) == (1, said)
 
 

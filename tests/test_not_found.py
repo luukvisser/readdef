@@ -1,12 +1,26 @@
 """readdef: names that are not found."""
 
 import os
+import re
 import runpy
 import subprocess
 import sys
 
 import pytest
-from helpers import CORE, DEFINITION, WANTED, answer, block, capped, readdef, repository_of
+from helpers import (
+    CORE,
+    DEFINITION,
+    KILLED,
+    WANTED,
+    answer,
+    block,
+    capped,
+    crashing,
+    needs_scripts,
+    of_lines,
+    readdef,
+    repository_of,
+)
 
 # file -> (source, {what is asked: (first line, last line)})
 MEMBERS = {
@@ -53,6 +67,168 @@ def test_a_name_that_is_only_in_other_containers_is_located_on_one_line(tmp_path
     assert answer("A.walk", "a.py", cwd=tmp_path) == (1, "readdef: not found: A.walk\n")
 
 
+ONE_DEFINITION = (
+    "class Upload:\n    def read(self):\n        pass\n\n\ndef protect():\n    pass\n\n\n"
+    "class Box:\n    def get_a(self):\n        pass\n"
+)
+
+
+def shown(source, first, last, asked, instead):
+    """The block of the one definition of a name, under the header that says what was asked."""
+    note = f" (not found: {asked}; showing {instead})\n"
+    return block("a.py", source, first, last).replace("\n", note, 1)
+
+
+@pytest.mark.parametrize(
+    ("asked", "instead", "first", "last"),
+    [
+        ("BoundField.read", "Upload.read", 2, 3),
+        ("utils.protect", "protect", 6, 7),
+        ("a.Upload.read", "Upload.read", 2, 3),
+    ],
+)
+def test_the_only_definition_of_a_name_that_is_not_where_asked_is_printed(tmp_path, asked, instead, first, last):
+    (tmp_path / "a.py").write_text(ONE_DEFINITION)
+    line = f"readdef: not found: {asked}; found: {instead} a.py:{first}\n"
+    expected = line + shown(ONE_DEFINITION, first, last, asked, instead)
+    assert answer(asked, "a.py", cwd=tmp_path) == (1, expected)
+    in_file = line.replace(f"not found: {asked}", f"not found: a.py:{asked}")
+    assert answer(f"a.py:{asked}", cwd=tmp_path) == (1, in_file + expected[len(line) :])
+
+
+def test_the_only_definition_of_a_name_is_printed_once_when_asked_for_as_well(tmp_path):
+    (tmp_path / "a.py").write_text(ONE_DEFINITION)
+    code, out = answer("x.protect", "protect", "a.py", cwd=tmp_path)
+    assert code == 0
+    assert out == "readdef: not found: x.protect; found: protect a.py:6\n" + shown(
+        ONE_DEFINITION, 6, 7, "x.protect", "protect"
+    )
+
+
+def test_a_header_names_each_name_the_definition_is_shown_for(tmp_path):
+    (tmp_path / "a.py").write_text(ONE_DEFINITION)
+    code, out = answer("x.protect", "y.protect", "a.py", cwd=tmp_path)
+    note = " (not found: x.protect; showing protect; not found: y.protect; showing protect)\n"
+    assert code == 1 and out.endswith(block("a.py", ONE_DEFINITION, 6, 7).replace("\n", note, 1)), out
+
+
+# Bar.other comes first in the file, so it is printed after `wanted` only when it ranks below it.
+TWO_PLACES = "class Bar:\n    def other(self):\n        pass\n\n\ndef wanted():\n    pass\n"
+OTHER, AFTER = "== a.py:2-3 (", "== a.py:6-7\n"
+
+
+@pytest.mark.parametrize(
+    ("args", "other_first"),
+    [
+        (("Foo.other", "wanted", "a.py"), False),
+        (("wanted", "a.py:Foo.other", "a.py"), False),
+        (("Foo.other", "wanted", "a.py", "a.py:2"), True),  # asked for by line too
+        (("Foo.other", "wanted", "a.py", "a.py:other"), True),  # asked for in its file too
+        (("other", "wanted", "a.py:Foo.other", "a.py"), True),  # asked for by name too
+    ],
+)
+def test_the_only_definition_of_a_name_comes_after_what_was_asked_for(tmp_path, args, other_first):
+    (tmp_path / "a.py").write_text(TWO_PLACES)
+    _, out = answer(*args, cwd=tmp_path)
+    assert OTHER in out and AFTER in out, out
+    assert (out.index(OTHER) < out.index(AFTER)) is other_first, out
+
+
+def test_the_size_limit_leaves_out_the_only_definition_of_a_name_first(tmp_path, monkeypatch):
+    method = "".join(f"    {line}\n" for line in of_lines("other", 10).splitlines())
+    source = "class Bar:\n" + method + "\n\n" + of_lines("wanted", 10)
+    (tmp_path / "a.py").write_text(source)
+    code, out = capped("Foo.other", "wanted", "a.py", cwd=tmp_path, cap=900, monkeypatch=monkeypatch)
+    assert code == 0 and block("a.py", source, 14, 23) in out and "def other(self):" not in out, out
+    assert "read next: a.py:2-11" in out, out
+
+
+def test_a_near_suggestion_and_the_only_definition_of_a_name_share_a_header(tmp_path):
+    (tmp_path / "a.py").write_text(TWO_PLACES)
+    code, out = answer("--near", "Foo.other", "othr", "wanted", "a.py", cwd=tmp_path)
+    header = "== a.py:2-3 (not found: Foo.other; showing Bar.other; not found: othr; showing other)\n"
+    assert code == 0 and header in out and out.index(header) > out.index(AFTER), out
+
+
+def test_a_heading_with_the_name_asked_for_is_printed_instead_of_the_only_definition(tmp_path):
+    (tmp_path / "a.py").write_text(ONE_DEFINITION)
+    (tmp_path / "b.md").write_text("# x.protect\n\ntext\n")
+    assert answer("x.protect", "a.py", "b.md", cwd=tmp_path) == (0, "== b.md:1-3\n1:# x.protect\n2:\n3:text\n")
+
+
+def test_a_file_with_the_name_asked_for_is_printed_instead_of_the_only_definition(tmp_path):
+    (tmp_path / "a.py").write_text(ONE_DEFINITION)
+    (tmp_path / "x.protect").write_text("text\n")
+    code, out = answer("x.protect", "a.py", cwd=tmp_path)
+    assert code == 0 and "== x.protect:1-1\n1:text\n" in out and "def protect" not in out, out
+
+
+def test_a_folder_with_the_name_asked_for_is_printed_instead_only_without_a_path(tmp_path):
+    (tmp_path / "a.py").write_text(ONE_DEFINITION)
+    (tmp_path / "x.protect").mkdir()
+    (tmp_path / "x.protect" / "f.txt").write_text("text\n")
+    code, out = answer("x.protect", cwd=tmp_path)
+    assert code == 0 and "1:text\n" in out and "def protect" not in out, out
+    line = "readdef: not found: x.protect; found: protect a.py:6\n"
+    assert answer("x.protect", "a.py", cwd=tmp_path) == (1, line + shown(ONE_DEFINITION, 6, 7, "x.protect", "protect"))
+
+
+@needs_scripts
+def test_a_definition_that_could_not_be_read_counts_as_a_second_one(tmp_path):
+    # ast-grep finds both definitions by name and crashes on b.py when it outlines it, so where that one is is unknown.
+    (tmp_path / "a.py").write_text("class A:\n    def zzrun(self):\n        pass\n")
+    (tmp_path / "b.py").write_text("class B:\n    def zzrun(self):\n        pass  # crash_marker\n")
+    die = "if not any('zzrun' in arg for arg in sys.argv[1:-len(targets)]): " + KILLED
+    crashing(tmp_path / "bin", tmp_path / "log", die)
+    done = readdef("x.zzrun", "a.py", "b.py", cwd=tmp_path, path=tmp_path / "bin")
+    assert "readdef: not found: x.zzrun (1 file was not searched); found: A.zzrun a.py:2\n" in done.stdout, done.stdout
+    assert "showing" not in done.stdout and "== " not in done.stdout, done.stdout
+
+
+def test_two_definitions_of_a_name_are_only_located(tmp_path):
+    (tmp_path / "a.py").write_text("class A:\n    def run(self):\n        pass\n")
+    (tmp_path / "b.py").write_text("def run():\n    pass\n")
+    assert answer("x.run", ".", cwd=tmp_path) == (1, "readdef: not found: x.run; found: A.run a.py:2, run b.py:1\n")
+
+
+def test_a_name_pattern_that_is_not_in_its_class_prints_no_definition(tmp_path):
+    (tmp_path / "a.py").write_text(ONE_DEFINITION)
+    assert answer("Upload.get_*", "a.py", cwd=tmp_path) == (
+        1,
+        "readdef: not found: Upload.get_a; found: Box.get_a a.py:11\n",
+    )
+
+
+def test_a_misspelled_member_of_the_wrong_class_prints_no_definition(tmp_path):
+    (tmp_path / "a.py").write_text(ONE_DEFINITION)
+    code, out = answer("Box.protekt", "a.py", cwd=tmp_path)
+    assert (code, "pass" in out) == (1, False), out
+
+
+@pytest.mark.parametrize(("chars", "code_shown"), [(2_000, True), (2_001, False)])
+def test_the_only_definition_of_a_name_is_printed_up_to_2000_characters(tmp_path, chars, code_shown):
+    (tmp_path / "a.py").write_text(printed_as("protect", "x.protect", 1, chars))
+    code, out = answer("x.protect", "a.py", cwd=tmp_path)
+    assert (code, "(not found: x.protect; showing protect)" in out) == (1, code_shown), out
+    assert "readdef: not found: x.protect; found: protect a.py:1\n" in out, out
+
+
+def test_only_definitions_are_printed_up_to_4000_characters_of_one_call(tmp_path):
+    names = ("get_value", "load_config", "parse_args")
+    (tmp_path / "a.py").write_text("".join(sized(name, 1_500) for name in names))
+    code, out = answer("x.get_value", "x.load_config", "x.parse_args", "a.py", cwd=tmp_path)
+    assert code == 1 and out.count("\n== ") == 2, out
+    assert "showing parse_args" not in out and "found: parse_args a.py:7" in out, out
+
+
+def test_the_only_definition_of_a_name_keeps_the_size_limit(tmp_path, monkeypatch):
+    long = "class Upload:\n    def read(self):\n" + "".join(f"        x{i} = {i}\n" for i in range(60))
+    (tmp_path / "a.py").write_text(long)
+    code, out = capped("Field.read", "a.py", cwd=tmp_path, cap=300, monkeypatch=monkeypatch)
+    assert code == 1 and "\n2:    def read(self):\n" in out and "x59 = 59" not in out, out
+    assert "readdef: over 300 characters; cut after line " in out and "read next: a.py:" in out, out
+
+
 @pytest.mark.parametrize(
     ("asked", "near"),
     [("runSevrer", "run_server"), ("RunServer", "run_server"), ("run_servers", "run_server"), ("hidden", "_hidden")],
@@ -60,9 +236,11 @@ def test_a_name_that_is_only_in_other_containers_is_located_on_one_line(tmp_path
 def test_a_missing_name_gets_the_nearest_defined_names(tmp_path, asked, near):
     (tmp_path / "a.py").write_text("def run_server():\n    pass\n\n\ndef _hidden():\n    pass\n")
     line = 5 if near == "_hidden" else 1
+    source = (tmp_path / "a.py").read_text()
     assert answer(asked, "a.py", cwd=tmp_path) == (
         1,
-        "readdef: not found: %s; near: %s a.py:%d\ntip: readdef %s a.py\n" % (asked, near, line, near),
+        "readdef: not found: %s; near: %s a.py:%d\n" % (asked, near, line)
+        + guess(block("a.py", source, line, line + 1), asked, near),
     )
 
 
@@ -82,7 +260,8 @@ def test_a_name_with_one_typo_gets_the_name_it_means(tmp_path, asked, near):
     names = ["merge", "push", "server", "load_cache_now"]
     (tmp_path / "a.py").write_text("".join(f"def {name}():\n    pass\n" for name in names))
     line = 2 * names.index(near) + 1
-    expected = f"readdef: not found: {asked}; near: {near} a.py:{line}\ntip: readdef {near} a.py\n"
+    expected = f"readdef: not found: {asked}; near: {near} a.py:{line}\n"
+    expected += guess(block("a.py", (tmp_path / "a.py").read_text(), line, line + 1), asked, near)
     assert answer(asked, "a.py", cwd=tmp_path) == (1, expected)
 
 
@@ -149,19 +328,21 @@ def guess(expected, asked, shown):
     return f"{head} (not found: {asked}; showing {shown})\n{body}"
 
 
+def outside(path, source, first, last, name):
+    return guess(block(path, source, first, last), name, f"{name}, outside the given paths")
+
+
 NEAR = "def get_value():\n    return 1\n\n\ndef other():\n    return 2\n"
 
 
 @pytest.mark.parametrize("args", [("--near", "get_valuez", "a.py"), ("get_valuez", "a.py", "--near")])
 def test_near_prints_the_first_suggestion_labelled_wherever_it_stands(tmp_path, args):
     (tmp_path / "a.py").write_text(NEAR)
-    code, plain = answer("get_valuez", "a.py", cwd=tmp_path)
-    # Without --near the misspelled name gets a tip with the full command; with it the suggestion is printed.
-    tip_line = "tip: readdef get_value a.py\n"
-    assert plain.endswith(tip_line)
-    body = plain[: -len(tip_line)]
-    assert code == 1  # without --near nothing useful is printed; with it the suggested definition is
-    assert answer(*args, cwd=tmp_path) == (0, body + guess(block("a.py", NEAR, 1, 2), "get_valuez", "get_value"))
+    said = "readdef: not found: get_valuez; near: get_value a.py:1\n"
+    said += guess(block("a.py", NEAR, 1, 2), "get_valuez", "get_value")
+    # The one near name is printed with and without --near; only with it does the block count for the exit code.
+    assert answer("get_valuez", "a.py", cwd=tmp_path) == (1, said)
+    assert answer(*args, cwd=tmp_path) == (0, said)
 
 
 def test_near_adds_nothing_without_a_suggestion(tmp_path):
@@ -370,6 +551,7 @@ def test_a_named_file_of_a_type_that_is_not_read_is_reported_once(tmp_path):
 def test_a_name_that_is_defined_outside_the_paths_is_named_with_its_place(tmp_path, cwd, args, place):
     repository_of(tmp_path, {"sub/a.py": "wanted()\n", "other/b.py": WANTED})
     said = "readdef: not found: wanted; defined at %s (outside the given paths)\n" % place
+    said += outside(place.partition(":")[0], WANTED, 1, 2, "wanted")
     assert answer(*args, cwd=tmp_path / cwd) == (1, said)
 
 
@@ -415,7 +597,8 @@ def test_outside_a_repository_a_miss_names_the_place_in_the_working_folder(tmp_p
     plain_folder(tmp_path, {"src/core.py": "wanted()\nother()\n", "src/options.py": "\n" + WANTED})
     plain_folder(tmp_path, {"lib/b.py": "def other():\n    pass\n"})
     said = "readdef: not found: wanted; defined at src/options.py:2 (outside the given paths)\n"
-    assert answer("wanted", "src/core.py", cwd=tmp_path) == (1, said)
+    shown = outside("src/options.py", "\n" + WANTED, 2, 3, "wanted")
+    assert answer("wanted", "src/core.py", cwd=tmp_path) == (1, said + shown)
     # also when the file that defines it is named for a range only
     _, out = answer("wanted", "other", "src/options.py:1-1", "src/core.py", cwd=tmp_path)
     assert said in out
@@ -457,4 +640,150 @@ def test_a_very_long_name_leaves_the_suggestions_for_the_others(tmp_path):
     (tmp_path / "a.py").write_text("def parse_config():\n    pass\n\n\n# " + long + "\n")
     said = "readdef: not found: parse_confg; near: parse_config a.py:1\n"
     said += f"readdef: not found: {long}; the word is at a.py:5\n"
+    said += guess(block("a.py", (tmp_path / "a.py").read_text(), 1, 2), "parse_confg", "parse_config")
     assert answer("parse_confg," + long, "a.py", cwd=tmp_path) == (1, said)
+
+
+def test_two_places_for_a_missing_name_are_listed_and_none_is_printed(tmp_path):
+    source = "def get_value():\n    return 1\n"
+    repository_of(tmp_path, {"sub/a.py": source, "sub/b.py": source, "one/c.py": WANTED, "two/d.py": WANTED})
+    code, out = answer("get_valuez", "sub", cwd=tmp_path)
+    assert code == 1 and "near: get_value " in out and "\n== " not in out, out
+    code, out = answer("wanted", "sub", cwd=tmp_path)
+    assert code == 1 and "one/c.py:1" in out and "two/d.py:1" in out and "\n== " not in out, out
+
+
+def sized(name, chars):
+    """A function `name` whose source is `chars` characters, line ends counted."""
+    head = f"def {name}():\n    # "
+    tail = "\n    pass\n"
+    return head + "x" * (chars - len(head) - len(tail)) + tail
+
+
+def printed_as(name, asked, first, chars):
+    """sized() whose block as printed, header and line numbers counted, is `chars` characters, for `asked`."""
+    header = f"== a.py:{first}-{first + 2} (not found: {asked}; showing {name})\n"
+    numbers = sum(len(f"{i}:") for i in range(first, first + 3))
+    return sized(name, chars - len(header) - numbers)
+
+
+def test_a_sole_candidate_is_printed_up_to_2000_characters(tmp_path):
+    source = printed_as("get_value", "get_valuez", 1, 2_000) + printed_as("load_config", "load_confg", 4, 2_001)
+    (tmp_path / "a.py").write_text(source)
+    code, out = answer("get_valuez", "a.py", cwd=tmp_path)
+    assert code == 1 and "(not found: get_valuez; showing get_value)" in out, out
+    code, out = answer("load_confg", "a.py", cwd=tmp_path)
+    assert code == 1 and "\n== " not in out, out
+    assert "tip: readdef load_config a.py\n" in out  # what was not printed still has its command
+
+
+def test_sole_candidates_are_printed_up_to_4000_characters_of_one_call(tmp_path):
+    names = ("get_value", "load_config", "parse_args")
+    (tmp_path / "a.py").write_text("".join(sized(name, 1_500) for name in names))
+    code, out = answer("get_valuez", "load_confg", "parse_argz", "a.py", cwd=tmp_path)
+    assert code == 1 and out.count("\n== ") == 2, out
+    assert "showing parse_args" not in out and "near: parse_args" in out
+
+
+def test_a_file_and_name_that_misses_gets_the_sole_candidate_of_that_file(tmp_path):
+    (tmp_path / "a.py").write_text(NEAR)
+    code, out = answer("a.py:get_valuez", cwd=tmp_path)
+    assert code == 1 and guess(block("a.py", NEAR, 1, 2), "get_valuez", "get_value") in out, out
+
+
+def test_a_member_asked_of_a_class_gets_no_definition_from_outside_the_paths(tmp_path):
+    repository_of(tmp_path, {"sub/a.py": "class Foo:\n    pass\n", "other/b.py": WANTED})
+    code, out = answer("Foo.wanted", "sub", cwd=tmp_path)
+    assert code == 1 and "\n== " not in out, out
+
+
+def test_a_sole_candidate_beside_a_found_name_keeps_the_exit_code_and_comes_after_it(tmp_path):
+    (tmp_path / "a.py").write_text(NEAR)
+    code, out = answer("get_valuez", "other", "a.py", cwd=tmp_path)
+    assert code == 0, out
+    assert out.index("== a.py:5-6\n") < out.index("== a.py:1-2 (not found: get_valuez")
+
+
+def shared_header(out):
+    """The header of a block shown for several requests, and how many of them it names or counts."""
+    (header,) = [line for line in out.splitlines() if line.startswith("== ")]
+    left_out = re.search(r"; and (\d+) more\)", header)
+    return header, header.count("not found: ") + (int(left_out[1]) if left_out else 0)
+
+
+def test_the_header_of_a_definition_shared_by_many_requests_is_bounded(tmp_path):
+    (tmp_path / "a.py").write_text("class Upload:\n    def read(self):\n        pass\n")
+    code, out = answer(*(f"Container{n}.read" for n in range(200)), "a.py", cwd=tmp_path)
+    header, requests = shared_header(out)
+    assert code == 1 and requests == 200 and len(header) <= 300, (len(header), header)
+
+
+@pytest.mark.parametrize("chars", [1_850, 1_960, 2_000])
+def test_a_shared_header_stays_within_the_2000_characters_of_a_block(tmp_path, chars):
+    (tmp_path / "a.py").write_text(printed_as("get_value", "get_valuez", 1, chars))
+    out = answer("get_valuez", *(f"get_value{letter}" for letter in "abcdefgh"), "a.py", cwd=tmp_path)[1]
+    assert "(not found: get_valuez; showing get_value" in out, out
+    assert len(out[out.index("== ") : out.index("tip: ") if "tip: " in out else None]) <= 2_000, out
+
+
+def test_a_shared_header_names_a_request_that_just_fits(tmp_path):
+    added = "; not found: get_valuey; showing get_value"
+    (tmp_path / "a.py").write_text(printed_as("get_value", "get_valuez", 1, 2_000 - len(added)))
+    out = answer("get_valuez", "get_valuey", "a.py", cwd=tmp_path)[1]
+    assert f"(not found: get_valuez; showing get_value{added})" in out, out
+
+
+@pytest.mark.parametrize(
+    ("names", "chars"),
+    [(("get_value", "load_config"), 1_850), (("get_value", "load_config", "parse_table"), 1_220)],
+    ids=["two-blocks", "three-blocks"],
+)
+def test_shared_headers_stay_within_the_4000_characters_of_one_call(tmp_path, names, chars):
+    (tmp_path / "a.py").write_text("".join(sized(name, chars) for name in names))
+    asked = [f"{name}{letter}" for name in names for letter in "abcdef"]
+    out = answer(*asked, "a.py", cwd=tmp_path)[1]
+    assert out.count("\n== ") == len(names), out
+    assert len(out[out.index("== ") : out.index("tip: ") if "tip: " in out else None]) <= 4_000, len(out)
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("-e", "get_valuez|get_vallue"),
+        ("--callers", "get_valuez", "get_vallue"),
+        ("--call-lines", "get_valuez,get_vallue"),
+        ("a.py:get_valuez", "get_vallue"),  # two lookups reach the definition
+    ],
+)
+def test_the_only_candidate_of_several_names_is_printed_once_and_names_them(tmp_path, args):
+    (tmp_path / "a.py").write_text(NEAR)
+    out = answer(*args, "a.py", cwd=tmp_path)[1]
+    assert "get_vallue; near: get_value" in out, out
+    assert out.count("\n== a.py:1-2") == 1, out
+    (header,) = [line for line in out.splitlines() if line.startswith("== ")]
+    assert all(f"not found: {name}; showing get_value" in header for name in ("get_valuez", "get_vallue")), header
+
+
+CALLS_HELPER = "def get_value(x):\n    return helper(x)\n\n\ndef helper(x):\n    return x\n"
+
+
+@pytest.mark.parametrize(
+    "args",
+    [
+        ("get_value", "--callers", "get_valuez"),  # printed for its name
+        ("a.py:1-6", "get_valuez"),  # within lines asked for
+        ("get_valuez", "--callers", "helper"),  # the candidate comes first and is also the block with the call
+        ("--callers", "get_valuez,helper"),
+    ],
+)
+def test_a_definition_already_printed_is_not_printed_again_as_a_candidate(tmp_path, args):
+    (tmp_path / "a.py").write_text(CALLS_HELPER)
+    code, out = answer(*args, "a.py", cwd=tmp_path)
+    # The definition was asked for in each, so the call succeeded.
+    assert code == 0 and out.count("return helper(x)") == 1, out
+
+
+def test_a_large_definition_asked_for_keeps_the_name_of_a_request_that_shares_it(tmp_path):
+    (tmp_path / "a.py").write_text(of_lines("protect", 60))
+    code, out = answer("protect", "x.protect", "a.py", cwd=tmp_path)
+    assert code == 0 and "== a.py:1-60 (not found: x.protect; showing protect)\n" in out, out[:600]

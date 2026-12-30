@@ -9,7 +9,7 @@ Add these lines to the instructions the agent reads. `readdef --agents` prints t
   - Known text in it: `readdef -e PATTERN [PATH...]` prints the functions or Markdown sections around the hits, long ones in part.
   - Known line, range or file: `readdef FILE:LINE`, `readdef FILE:A-B,C-D` or `readdef FILE`.
   - A file at a git revision: readdef REF:path reads it at that revision (REF:./path from the current folder).
-  - A file's shape first: `readdef --outline FILE` lists each definition's signature with its line range, without the body; a folder lists names only, and `--names`/`--signatures` force a style. Outline the folders you need, not the root.
+  - Only when you do not know the names: `readdef --outline FILE` lists each definition's signature with its line range, without the body; a folder lists names only, and `--names`/`--signatures` force a style. Outline the folders you need, not the root.
   - Prefer a name over a whole file or folder: those print everything in them, which costs context.
   - Only where or which, or readdef finds nothing: `rg -n`. Do not print code too.
 ```
@@ -90,6 +90,9 @@ Vibe offers no direct MCP tool: `search_tool_functions` finds it as
 The `readdef-mcp --agents` lines below name Claude Code's tool, so a Vibe model gets these lines instead:
 
 ```markdown
+When the task quotes an error message or a piece of text from the code, your first call is readdef's MCP tool
+with `pattern` set to the fixed words of that text, without the parts that vary (for `unknown mode 'x'` search
+`unknown mode`), not `rg`: it prints the code around every hit.
 When reading code, use readdef's MCP tool. It is not in your direct tool list: call it from a run_typescript
 program as `await tools.mcp_readdef.read({...})` (`search_tool_functions` finds it as `mcp_readdef.read`).
 Give all names you need in one call, e.g. `{"names": ["parse_args", "Config.load"]}`; ask for a name rather
@@ -97,11 +100,11 @@ than a whole file or folder, which print everything in them.
 To list where a name is called, give `calls`: one `path:line: name: text` line per call, naming the function
 around it, not the code around each.
 For a definition whose name you know, use `names`, not `rg`.
-To see a file's or folder's definitions before printing one, give `outline`: a `== path` line per file, then one
+A name you are given needs no outline: ask for it in `names`. Only when you do not know the names, give `outline`: a `== path` line per file, then one
 line per definition with its line range (read it as FILE:A-B), without bodies; signatures for named files, names
 for folders, and `style` forces either. Outline the folders you need, not the root.
-Find where a word occurs with `rg` through bash. Give lines you already know as FILE:A-B in `locations`, in the
-same call as the names; read a file only when you need it whole.
+Give lines you already know as FILE:A-B in `locations`, in the same call as the names; read a file only when
+you need it whole.
 Keep each call to a few definitions: its output counts against your context.
 ```
 
@@ -122,9 +125,9 @@ Tool: lazy by default, called through the built-in `call_mcp_tool` (server `read
 ## Optional: an MCP tool instead of the command
 
 `readdef-mcp`, installed with readdef, is an MCP server with one tool, `read`, that runs readdef. Installing
-registers nothing. With Claude Haiku it cost less than the command (49 % against 35 % cheaper than
-reading without readdef, 3 runs per question), and with `READDEF_STAY_ALIVE=1` it answers faster (24 ms against
-59 ms in a named file).
+registers nothing. It is the default way to use readdef. On Claude Haiku's lookup questions it cost less than
+the command (33 % against 24 % cheaper than reading without readdef; on whole tasks no saving is shown), and with
+`READDEF_STAY_ALIVE=1` it answers faster (24 ms against 59 ms in a named file, on an earlier build).
 
 In Claude Code, register it under the name `readdef`, so that the tool is `mcp__readdef__read`:
 
@@ -137,11 +140,9 @@ claude mcp add --scope user readdef -- readdef-mcp
 Then give the agent these lines instead of the ones above, not both. `readdef-mcp --agents` prints them:
 
 ```markdown
-When reading code, use the `mcp__readdef__read` tool to print a whole function or class by name instead of Read with line ranges; give all names you need in one call. For a definition whose name you know, use `names`, not Grep. A name may hold `*` and `?` patterns, as in `*Backchannel` or `test_*`. Ask for a name rather than a whole file or folder, which print everything in them.
-To list where a name is called, give `calls`: one `path:line: name: text` line per call, naming the function around it, not the code around each.
-To see a file's or folder's definitions before printing one, give `outline`: a `== path` line per file, then one line per definition with its line range (read it as FILE:A-B), without bodies; signatures for named files, names for folders, and `style` forces either. Outline the folders you need, not the root. Give `names` and `locations` you already know in the same call.
-A file at a git revision is REF:path in `locations`, `paths` or `outline`, as in HEAD:src/a.py.
-Use Grep to find where a word occurs. Give lines you already know as FILE:A-B in `locations`, in the same call as the names. Use Read for a file you are about to edit, an image or PDF, or a long file you need whole. Keep each call to a few definitions: its output counts against your context.
+When the task quotes an error message or text from the code, your first call is `mcp__readdef__read` with `pattern` set to its fixed words (for `unknown mode 'x'` search `unknown mode`), not Grep.
+To read code, use that tool instead of Read with line ranges, and give all you need in one call: `names` for definitions you know, not Grep (`*Backchannel` or `test_*` match a family), `locations` for lines you know, `calls` for where a name is called, `outline` only when you do not know the names.
+Use Read for a file you are about to edit, an image or PDF, or a long file you need whole. Ask for names rather than whole files or folders: output counts against your context.
 ```
 
 ![Two agent sessions, each with its own readdef-mcp server; a main agent and two subagents share one; calls run side by side in two modes](assets/agents.svg)

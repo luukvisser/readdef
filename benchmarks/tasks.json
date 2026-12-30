@@ -1,0 +1,1838 @@
+{
+ "trees": {
+  "ha-calendar": {
+   "url": "https://github.com/home-assistant/core",
+   "commit": "32db696c601cb7eb55aee3c0a60841aac0af3ec4",
+   "folder": "homeassistant/components/calendar"
+  },
+  "acc": {
+   "url": "https://github.com/dermotduffy/advanced-camera-card",
+   "commit": "1fc78b8715ca37d608d8d8aefe5cb7d8cb07f7fc",
+   "skip": [
+    ".claude/",
+    ".config/",
+    ".cursor/",
+    ".devcontainer/",
+    ".github/",
+    ".vscode/",
+    "GEMINI.md",
+    "docs/",
+    "project.inlang/",
+    "sandbox/",
+    "scripts/",
+    "tests/"
+   ]
+  },
+  "webpack": {
+   "url": "https://github.com/webpack/webpack",
+   "commit": "92bffc2e57024c203c0620161c879c8df7ecc0fb",
+   "skip": [
+    ".changeset/",
+    ".github/",
+    ".husky/",
+    ".npmrc",
+    "assembly/",
+    "bin/",
+    "declarations/",
+    "docs/",
+    "examples/",
+    "hot/",
+    "setup/",
+    "test/",
+    "tooling/"
+   ]
+  },
+  "fzf": {
+   "url": "https://github.com/junegunn/fzf",
+   "commit": "1ae21f2e1d85d7a9f1065bb4f2ac1ab38df90c45"
+  },
+  "ripgrep": {
+   "url": "https://github.com/BurntSushi/ripgrep",
+   "commit": "496a9db8afade4e21334133af92fabff15f7cf4e"
+  },
+  "gson": {
+   "url": "https://github.com/google/gson",
+   "commit": "e44a74aa314719656369f5f6773fe0d358f8a8cd"
+  },
+  "leveldb": {
+   "url": "https://github.com/google/leveldb",
+   "commit": "29465588d3dfdc80fba5e198037582b8fdb5dd60"
+  },
+  "redis": {
+   "url": "https://github.com/redis/redis",
+   "commit": "a69622cf98a9dc4a18629b7603360e4e1cab0ed8",
+   "skip": [
+    "deps/",
+    "tests/"
+   ]
+  },
+  "android-app": {
+   "url": "https://github.com/home-assistant/android",
+   "commit": "f0e71ae4e8d675ba8e4bcffa48b8d65c7e5eb2cc",
+   "folder": "app/src/main/kotlin/io/homeassistant/companion/android"
+  },
+  "aiohttp": {
+   "url": "https://github.com/aio-libs/aiohttp",
+   "commit": "740ddd53aee63d60461f283b81ecb309fb988937"
+  },
+  "hono": {
+   "url": "https://github.com/honojs/hono",
+   "commit": "e5918fd32b515eae9fdc6660b2213e301ff51aaf"
+  },
+  "caddy": {
+   "url": "https://github.com/caddyserver/caddy",
+   "commit": "63fe2f3ccfdd6c49650e3b7feb8528291bdd6023"
+  },
+  "axum": {
+   "url": "https://github.com/tokio-rs/axum",
+   "commit": "c53176cd714b21bbfe8abce95b2cfc029abd3151"
+  },
+  "jsoup": {
+   "url": "https://github.com/jhy/jsoup",
+   "commit": "d90d57521d931db7bf7ee464a4c0a1a9293db088"
+  },
+  "libuv": {
+   "url": "https://github.com/libuv/libuv",
+   "commit": "44a28327d156ae18ef3787ff6abae544d40c810b"
+  }
+ },
+ "tasks": [
+  {
+   "id": "py-flow",
+   "group": "old",
+   "tree": "ha-calendar",
+   "prompt": "The files of a Home Assistant calendar integration are in the current folder. A websocket client sends a message of type calendar/event/create with an entity_id and an event payload. Trace what happens to that message: which function handles it, what validates the event payload before anything is stored, and which method of the calendar entity is awaited. Do not change or run the code. Answer as three lines: HANDLER: <function> (<file>:<line>), VALIDATION: <name of the schema or validator> (<file>:<line>), METHOD: <entity method> (<file>:<line>).",
+   "expect": {
+    "all": [
+     "(?is)\\bHANDLER\\b(?:(?!\\bVALIDATION\\b).)*?handle_calendar_event_create",
+     "(?is)\\bHANDLER\\b(?:(?!\\bVALIDATION\\b).)*?(?<![\\w.-])__init__\\.py[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*(?:31[3-9]|32[01])(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)\\bVALIDATION\\b(?:(?!\\bMETHOD\\b).)*?WEBSOCKET_EVENT_SCHEMA",
+     "(?is)\\bVALIDATION\\b(?:(?!\\bMETHOD\\b).)*?(?<![\\w.-])__init__\\.py[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*(?:93|317)(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)\\bMETHOD\\b(?:(?!\\bHANDLER\\b).)*?async_create_event",
+     "(?is)\\bMETHOD\\b(?:(?!\\bHANDLER\\b).)*?(?:(?<![\\w.-])__init__\\.py[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*344(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))|(?<![\\w.-])entity\\.py[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*415(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z])))\\b"
+    ],
+    "none": [
+     "(?is)\\bHANDLER\\b\\W*[^\\n]*handle_calendar_event_(?:delete|update)"
+    ]
+   },
+   "scoring": "correct when the create handler with its line in __init__.py, WEBSOCKET_EVENT_SCHEMA with its line, and async_create_event with its awaited or defining line appear, and the handler is not the delete or update one",
+   "answer": {
+    "HANDLER": "handle_calendar_event_create (__init__.py:321; the decorator at :313-319 registers the websocket command calendar/event/create)",
+    "VALIDATION": "WEBSOCKET_EVENT_SCHEMA (__init__.py:93, module level; probatio.Schema with has_same_type, has_consistent_timezone, as_local_timezone, has_min_duration from helper.py); applied to msg[CONF_EVENT] by the websocket_command decorator",
+    "METHOD": "entity.async_create_event awaited at __init__.py:344; CalendarEntity.async_create_event defined entity.py:415-417 (base raises NotImplementedError)"
+   }
+  },
+  {
+   "id": "py-callers",
+   "group": "old",
+   "tree": "ha-calendar",
+   "prompt": "In the calendar integration in the current folder we want to add a parameter to the calendar entity's async_get_events method. Before we change its signature, list every place in this project that calls that method on an entity \u2014 file:line and the function the call sits in. Calls that go through the service layer do not count; only direct calls of the entity method. Do not change or run the code. Answer as one CALL: <file>:<line> (<enclosing function>) line per call, then a line COUNT: <n>.",
+   "expect": {
+    "all": [
+     "(?is)(?<![\\w.-])__init__\\.py[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*267(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)(?<![\\w.-])entity\\.py[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*391(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)(?<![\\w.-])services\\.py[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*201(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)(?<![\\w.-])trigger\\.py[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*203(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)COUNT:\\W*4\\b"
+    ],
+    "none": [
+     "(?is)COUNT:\\W*(?:[5-9]|\\d\\d)\\b",
+     "(?is)(?<![\\w.-])llm\\.py[: ]+\\d+ \\(.*async_get_events"
+    ]
+   },
+   "scoring": "correct when all four call sites with their lines appear, the count is 4, and no fifth site is invented",
+   "answer": {
+    "calls": [
+     "__init__.py:267 (CalendarEventView.get)",
+     "entity.py:391 (CalendarEntity._async_update_listeners)",
+     "services.py:201 (async_get_events_service)",
+     "trigger.py:203 (async_get_events, inner function of event_fetcher)"
+    ],
+    "count": 4,
+    "trap": "grep finds 11 mentions of async_get_events: definitions (entity.py:406, services.py:189, trigger.py:193, trigger.py:222), references (trigger.py:209, trigger.py:251, services.py:226) and the 4 calls; llm.py reaches events through the get_events service, not the entity method"
+   }
+  },
+  {
+   "id": "py-constant",
+   "group": "old",
+   "tree": "ha-calendar",
+   "prompt": "Somewhere in the calendar integration in the current folder a minimum duration for new events is defined as a module-level constant, outside any function. Where is it defined (file, line, value), and where is it used? Do not change or run the code. Answer as DEFINED: <file>:<line> = <value>, then one USED: <file>:<line> (<context>) line per use.",
+   "expect": {
+    "all": [
+     "(?is)(?<![\\w.-])helper\\.py[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*21(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)(?:timedelta\\(seconds=1\\)|=\\s*[`*]*1\\s*s(?:ec(?:ond)?s?)?\\b)",
+     "(?is)(?<![\\w.-])__init__\\.py[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*106(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)(?<![\\w.-])services\\.py[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*9[58](?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)(?<![\\w.-])services\\.py[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*10[03](?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))"
+    ],
+    "none": [
+     "(?is)(?<![\\w.-])helper\\.py[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*26(?!\\d)\\s*=\\s*dt\\.timedelta\\(seconds=1\\)"
+    ]
+   },
+   "scoring": "correct when the definition at helper.py:21 with value 1 second and the three use sites appear",
+   "answer": {
+    "DEFINED": "helper.py:21 = dt.timedelta(seconds=1) (MIN_NEW_EVENT_DURATION; MIN_EVENT_DURATION = 0 seconds at helper.py:26)",
+    "USED": [
+     "__init__.py:106 (has_min_duration in WEBSOCKET_EVENT_SCHEMA)",
+     "services.py:98 (has_min_duration, date pair, in CREATE_EVENT_SCHEMA)",
+     "services.py:103 (has_min_duration, datetime pair, in CREATE_EVENT_SCHEMA)"
+    ],
+    "imports": "__init__.py:72, services.py:32"
+   }
+  },
+  {
+   "id": "py-traceback",
+   "group": "old",
+   "tree": "ha-calendar",
+   "prompt": "A user of the calendar integration in the current folder gets this error when creating an event: HomeAssistantError: Failed to validate CalendarEvent: Expected minimum event duration ... The traceback's last frame is entity.py, line 111, in __post_init__. (1) Which schema raised the underlying validation error, and where is that schema defined (file:line)? (2) What does __post_init__ do when an all-day event has the same start and end? Do not change or run the code. Answer as SCHEMA: <name> (<file>:<line>) and ALLDAY: <what it does>.",
+   "expect": {
+    "all": [
+     "(?im)^\\W*SCHEMA\\b(?:(?!WEBSOCKET)[^\\n])*?\\bCALENDAR_EVENT_SCHEMA\\b",
+     "(?is)(?<![\\w.-])entity\\.py[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*48(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)\\bALLDAY\\b.*?(?:days\\s*=\\s*1\\b|\\+\\s*1\\s*day|\\bone[- ]day|\\b1[- ]day|\\b(?:a|one) day\\b|next day)"
+    ],
+    "none": [
+     "(?im)^\\W*SCHEMA\\b\\W*(?:the\\W+)?WEBSOCKET_EVENT_SCHEMA"
+    ]
+   },
+   "scoring": "correct when CALENDAR_EVENT_SCHEMA at entity.py:48 and the all-day one-day fix appear",
+   "answer": {
+    "SCHEMA": "CALENDAR_EVENT_SCHEMA, defined at entity.py:48 (module level); validates via has_min_duration with MIN_EVENT_DURATION (helper.py:26, 0 seconds); the raise HomeAssistantError is at entity.py:111 inside CalendarEvent.__post_init__ (entity.py:102-123)",
+    "ALLDAY": "when start and end are both dates (not datetimes) and equal, it sets self.end = self.start + dt.timedelta(days=1) (entity.py:117-123, assignment at 123), giving the event a one-day duration"
+   }
+  },
+  {
+   "id": "ts-flow",
+   "group": "old",
+   "tree": "acc",
+   "prompt": "This is the source of a Home Assistant dashboard card (TypeScript). When the card is added to a dashboard, Home Assistant calls the card's setConfig with the user's config. Trace what happens to that config from the card element to the parsed, validated config: which class receives it, how it is validated, and what error is thrown when the config is invalid. Do not change or run the code. Answer as lines: RECEIVER: <class.method> (<file>:<line>), VALIDATED_BY: <schema> (<file>:<line>), ERROR: <error class> (<file>:<line>).",
+   "expect": {
+    "all": [
+     "(?is)\\bRECEIVER\\b(?:(?!\\bVALIDATED_BY\\b).)*?ConfigManager\\W{0,3}setConfig",
+     "(?is)\\bRECEIVER\\b(?:(?!\\bVALIDATED_BY\\b).)*?(?<![\\w.-])config-manager\\.ts[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*1(?:0[2-9]|[1-5]\\d|6[0-3])(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)\\bVALIDATED_BY\\b(?:(?!\\bERROR:\\b).)*?advancedCameraCardConfigSchema",
+     "(?is)(?:(?<![\\w.-])types\\.ts[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*34(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))|(?<![\\w.-])config-manager\\.ts[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*107(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z])))\\b",
+     "(?is)\\bERROR\\b.*?ConfigParseError",
+     "(?is)(?:(?<![\\w.-])error\\.ts[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*5(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))|(?<![\\w.-])config-manager\\.ts[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*1(?:0[3459]|1\\d)(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z])))\\b"
+    ],
+    "none": [
+     "(?is)zod\\.object\\(\\)\\s*$"
+    ]
+   },
+   "scoring": "correct when ConfigManager.setConfig with its line, the zod schema advancedCameraCardConfigSchema with its definition or safeParse line, and ConfigParseError with its definition or throw line appear",
+   "answer": {
+    "RECEIVER": "ConfigManager.setConfig (src/card-controller/config/config-manager.ts:102), called from AdvancedCameraCard.setConfig (src/card.ts:193-194) via the controller's getConfigManager()",
+    "VALIDATED_BY": "advancedCameraCardConfigSchema.safeParse (config-manager.ts:107); schema defined at src/config/schema/types.ts:34 (zod z.object)",
+    "ERROR": "ConfigParseError (src/card-controller/config/error.ts:5, extends ConfigError extends AdvancedCameraCardError), thrown at config-manager.ts:105 (no config) and :113-118 (parse failed, with an upgrade hint when isConfigUpgradeable)"
+   }
+  },
+  {
+   "id": "ts-symptom",
+   "group": "old",
+   "tree": "acc",
+   "prompt": "The card in the current folder registers a custom icon set with Home Assistant. A user writes icon: advanced-camera-card:foo in their config and the browser console shows: Error: Unknown icon: advanced-camera-card:foo. Where is that error thrown (file:line, function), which icon names are valid, and how does the icon set get registered with Home Assistant? Do not change or run the code. Answer as THROWN: <file>:<line> (<function>), VALID: <comma-separated names>, REGISTERED_BY: <function> (<file>:<line>).",
+   "expect": {
+    "all": [
+     "(?is)(?<![\\w.-])custom-icons\\.ts[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*48(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)getIcon",
+     "(?is)frigate",
+     "(?is)iris",
+     "(?is)motioneye",
+     "(?is)reolink",
+     "(?is)tplink",
+     "(?is)registerCustomIconset"
+    ],
+    "none": [
+     "(?i)\\bTHROWN\\b[^\\n]*(?<![\\w.-])custom-icons\\.ts[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*3[0-9]\\b"
+    ]
+   },
+   "scoring": "correct when the throw site, all five valid names, and registerCustomIconset appear",
+   "answer": {
+    "THROWN": "src/ha/custom-icons.ts:48 inside getIcon (:45-51), when the name is not in ICONS",
+    "VALID": "frigate, iris, motioneye, reolink, tplink (ICONS at custom-icons.ts:35-41); prefix CUSTOM_ICONSET_PREFIX = 'advanced-camera-card' at :33",
+    "REGISTERED_BY": "registerCustomIconset (custom-icons.ts:61-64): window.customIcons[CUSTOM_ICONSET_PREFIX] ??= { getIcon, getIconList }"
+   }
+  },
+  {
+   "id": "ts-overview",
+   "group": "old",
+   "tree": "acc",
+   "prompt": "I have never worked on this card's action system (the code that runs when a user taps or holds the card). Give me an overview of the module that implements it: the main classes and interfaces, what each is for, and the path an action takes from a user interaction to execution. Do not change or run the code. Name the files you base this on.",
+   "expect": {
+    "all": [
+     "(?is)ActionsManager",
+     "(?is)ActionFactory",
+     "(?is)(?:actions-manager(?:\\.ts)?\\b|actions/[^\\n]{0,20}\\bthe manager\\b)",
+     "(?is)factory\\.ts",
+     "(?is)(BaseAction|Action\\b)",
+     "(?is)execute"
+    ],
+    "none": []
+   },
+   "scoring": "correct when the overview names ActionsManager, ActionFactory, the Action interface/BaseAction and the interaction-to-execution path, based on the actions module files",
+   "answer": {
+    "module": "src/card-controller/actions/",
+    "key_parts": {
+     "ActionsManager": "actions-manager.ts:31-190 \u2014 receives interaction events (handleInteractionEvent :70, handleCustomActionEvent :95), merges actions (getMergedActions :44), executes them (executeActions :143, _runActions :168)",
+     "ActionFactory": "factory.ts:69-215 \u2014 createAction (:70) turns an ActionConfig into an Action instance",
+     "Action interface": "types.ts:14-23 \u2014 prepare/execute/stop; ActionsExecutionRequest :25-29; ActionAbortError :41",
+     "BaseAction": "actions/base.ts:12-61 \u2014 base class; concrete actions in actions/*.ts (CallServiceAction call-service.ts:5-18, CameraSelectAction camera-select.ts:5-35, ...)"
+    },
+    "path": "user interaction event -> ActionsManager.handleInteractionEvent -> executeActions -> ActionFactory.createAction -> Action.execute(api)"
+   }
+  },
+  {
+   "id": "js-flow",
+   "group": "old",
+   "tree": "webpack",
+   "prompt": "This is webpack's library source (JavaScript). Trace what happens from compiler.run(callback) to the moment a Compilation object exists: name each method in order with file:line, and say where the Compilation class itself is defined. Do not change or run the code. Answer as one STEP: <Class.method> (<file>:<line>) line per step, then CLASS: <file>:<line>.",
+   "expect": {
+    "all": [
+     "(?is)Compiler\\.run|run\\(callback\\)",
+     "(?is)(?<![\\w.-])Compiler\\.js[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*746(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)\\bcompile\\b",
+     "(?is)(?<![\\w.-])Compiler\\.js[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*(?:2044|832|878)(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)newCompilation\\b",
+     "(?is)(?<![\\w.-])Compiler\\.js[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*(?:2002|2051)(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)createCompilation",
+     "(?is)(?<![\\w.-])Compiler\\.js[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*(?:1992|2003)(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)(?<![\\w.-])Compilation\\.js[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*946(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))"
+    ],
+    "none": [
+     "(?i)\\bSTEP\\b\\W*MultiCompiler"
+    ]
+   },
+   "scoring": "correct when the run->compile->newCompilation->createCompilation chain appears, each with its definition or call line in Compiler.js, and Compilation at Compilation.js:946",
+   "answer": {
+    "steps": [
+     "Compiler.run (lib/Compiler.js:746) \u2014 guards this.running, then calls this.compile(onCompiled) (:832/:878)",
+     "Compiler.compile (lib/Compiler.js:2044)",
+     "Compiler.newCompilationParams (lib/Compiler.js:2031) \u2014 creates the normal and context module factories",
+     "Compiler.newCompilation (lib/Compiler.js:2002) \u2014 calls createCompilation, sets name/records, calls hooks.thisCompilation and hooks.compilation",
+     "Compiler.createCompilation (lib/Compiler.js:1992) \u2014 new Compilation(this, params) at :1994-1995"
+    ],
+    "CLASS": "lib/Compilation.js:946 (class Compilation)"
+   }
+  },
+  {
+   "id": "js-symptom",
+   "group": "old",
+   "tree": "webpack",
+   "prompt": "Webpack fails with: ConcurrentCompilationError: You ran Webpack twice. Each instance only supports a single concurrent compilation at a time. (code ERR_WEBPACK_CONCURRENT_COMPILATION). Where is this error class defined, where is it raised, and what condition triggers it? Do not change or run the code. Answer as DEFINED: <file>, RAISED: <file>:<line> (<method>) lines, CONDITION: <one sentence>.",
+   "expect": {
+    "all": [
+     "(?is)ConcurrentCompilationError\\.js",
+     "(?is)(?<![\\w.-])Compiler\\.js[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*(?:\\d+(?:-\\d+)?(?:(?!\\.(?:js|kt)\\b)[^\\n]){0,60}?)??(?:72[34])(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)(?<![\\w.-])Compiler\\.js[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*(?:\\d+(?:-\\d+)?(?:(?!\\.(?:js|kt)\\b)[^\\n]){0,60}?)??(?:74[678])(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)(?<![\\w.-])MultiCompiler\\.js[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*(?:\\d+(?:-\\d+)?(?:(?!\\.(?:js|kt)\\b)[^\\n]){0,60}?)??(?:763)(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)(?<![\\w.-])MultiCompiler\\.js[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*(?:\\d+(?:-\\d+)?(?:(?!\\.(?:js|kt)\\b)[^\\n]){0,60}?)??(?:821)(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)running"
+    ],
+    "none": [
+     "(?is)(?<![\\w.-])Compilation\\.js[: ]+\\d+ \\(.*Concurrent"
+    ]
+   },
+   "scoring": "correct when the error file, all four raise sites (watch and run of Compiler and of MultiCompiler) and the this.running condition appear",
+   "answer": {
+    "DEFINED": "lib/errors/ConcurrentCompilationError.js \u2014 class ConcurrentCompilationError extends WebpackError; message 'You ran Webpack twice. Each instance only supports a single concurrent compilation at a time.'; name 'ConcurrentCompilationError'; code 'ERR_WEBPACK_CONCURRENT_COMPILATION'",
+    "RAISED": "lib/Compiler.js:724 in Compiler.watch (throw err when no handler) and lib/Compiler.js:748 in Compiler.run (callback(err)), both via getConcurrentCompilationError() (memoized require, Compiler.js:51-52); lib/MultiCompiler.js:763 in MultiCompiler.watch and lib/MultiCompiler.js:821 in MultiCompiler.run",
+    "CONDITION": "this.running is already true \u2014 a second run/watch while a compilation is in progress"
+   }
+  },
+  {
+   "id": "js-callers",
+   "group": "old",
+   "tree": "webpack",
+   "prompt": "In webpack's lib/ we want to change the signature of the cleverMerge utility. List every place in the project that calls cleverMerge \u2014 file:line and the enclosing function \u2014 including calls inside cleverMerge's own file. Do not change or run the code. Answer as one CALL: <file>:<line> (<function>) line per call, then COUNT: <n>.",
+   "expect": {
+    "all": [
+     "(?is)(?<![\\w.-])WebpackOptionsApply\\.js[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*1299(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)(?<![\\w.-])WebpackOptionsApply\\.js[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*1305(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)(?<![\\w.-])WebpackOptionsApply\\.js[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*1313(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)(?<![\\w.-])defaults\\.js[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*632(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)(?<![\\w.-])defaults\\.js[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*652(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)(?<![\\w.-])cleverMerge\\.js[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*429(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)(?<![\\w.-])cleverMerge\\.js[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*444(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)(?<![\\w.-])cleverMerge\\.js[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*667(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)COUNT:\\W*8\\b"
+    ],
+    "none": [
+     "(?is)COUNT:\\W*(?:[0-79]|\\d\\d)\\b"
+    ]
+   },
+   "scoring": "correct when all eight call sites appear and the count is 8",
+   "answer": {
+    "calls": [
+     "lib/config/WebpackOptionsApply.js:1299, :1305, :1313 (process functions)",
+     "lib/config/defaults.js:632, :652 (applyWebpackOptionsDefaults)",
+     "lib/util/cleverMerge.js:429 (_cleverMerge), :444 (newFn), :667 (mergeSingleValue) \u2014 internal recursion"
+    ],
+    "count": 8
+   }
+  },
+  {
+   "id": "go-flow",
+   "group": "old",
+   "tree": "fzf",
+   "prompt": "This is fzf (Go). Trace what happens from func main to the interactive finder running: which functions run, in which files, in what order \u2014 from argument parsing to the terminal, reader and matcher being created. Do not change or run the code. Answer as one STEP: <function> (<file>:<line>) line per step.",
+   "expect": {
+    "all": [
+     "(?is)(?<![\\w.-])main\\.go[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*5[78](?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)ParseOptions",
+     "(?is)(?<![\\w.-])options\\.go[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*3916(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)(?<![\\w.-])core\\.go[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*55(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)Run",
+     "(?is)NewTerminal",
+     "(?is)NewReader",
+     "(?is)NewMatcher"
+    ],
+    "none": [
+     "(?is)runTmux\\(.*\\) \\(main\\.go"
+    ]
+   },
+   "scoring": "correct when main -> ParseOptions -> Run with their file:line and the creation of the terminal, the reader and the matcher appear",
+   "answer": {
+    "steps": [
+     "main (main.go:57) \u2014 protector.Protect() :58",
+     "fzf.ParseOptions (main.go:60; defined src/options.go:3916)",
+     "fzf.Run (main.go:113-114; defined src/core.go:55)",
+     "postProcessOptions (src/core.go:69)",
+     "util.NewEventBox (src/core.go:86), NewChunkCache, NewChunkList (:157/:165)",
+     "NewTerminal (src/core.go:187), NewReader (:204/:274), NewMatcher (:258)"
+    ]
+   }
+  },
+  {
+   "id": "go-constant",
+   "group": "old",
+   "tree": "fzf",
+   "prompt": "fzf limits how long a pattern (or pasted text) can be. Where is that limit defined (file:line, value) and where is it applied? Do not change or run the code. Answer as DEFINED: <file>:<line> = <value> and APPLIED: <file>:<line> (<function>).",
+   "expect": {
+    "all": [
+     "(?is)(?<![\\w.-])constants\\.go[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*29(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)\\b1000\\b",
+     "(?is)(?<![\\w.-])terminal\\.go[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*7369(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))"
+    ],
+    "none": [
+     "(?is)(?<![\\w.-])constants\\.go[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*2[0-8](?!\\d)\\s*=\\s*1000"
+    ]
+   },
+   "scoring": "correct when the value 1000 at constants.go:29 and its use at terminal.go:7369 appear",
+   "answer": {
+    "DEFINED": "src/constants.go:29 = 1000 (maxPatternLength, inside the const group that starts at src/constants.go:10)",
+    "APPLIED": "src/terminal.go:7369 in limitedInput \u2014 pasted text is cut to min(len(t.input), maxPatternLength) runes"
+   }
+  },
+  {
+   "id": "go-callers",
+   "group": "old",
+   "tree": "fzf",
+   "prompt": "In fzf's src/ we want to change the signature of the Tokenize function. List every call of Tokenize in the non-test Go files \u2014 file:line and the enclosing function. Do not change or run the code. Answer as one CALL: <file>:<line> (<function>) line per call, then COUNT: <n>.",
+   "expect": {
+    "all": [
+     "(?is)(?<![\\w.-])core\\.go[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*123(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)(?<![\\w.-])item\\.go[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*56(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)(?<![\\w.-])pattern\\.go[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*523(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)(?<![\\w.-])terminal\\.go[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*4351(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)(?<![\\w.-])terminal\\.go[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*4371(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)(?<![\\w.-])terminal\\.go[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*5984(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)(?<![\\w.-])terminal\\.go[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*6447(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)(?<![\\w.-])terminal\\.go[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*6569(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)(?<![\\w.-])terminal\\.go[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*6617(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)COUNT:\\W*9\\b"
+    ],
+    "none": [
+     "(?is)COUNT:\\W*\\d\\d\\b",
+     "(?is)COUNT:\\W*[0-8]\\b"
+    ]
+   },
+   "scoring": "correct when all nine non-test call sites appear and the count is 9",
+   "answer": {
+    "calls": [
+     "src/core.go:123 (Run)",
+     "src/item.go:56 (acceptNth)",
+     "src/pattern.go:523 (transformInput)",
+     "src/terminal.go:4351 (printHighlighted)",
+     "src/terminal.go:4371 (printHighlighted)",
+     "src/terminal.go:5984 (replacePlaceholder)",
+     "src/terminal.go:6447 (trackKeyFor)",
+     "src/terminal.go:6569 (addClickHeaderWord)",
+     "src/terminal.go:6617 (addClickFooterWord)"
+    ],
+    "count": 9,
+    "note": "test files also call Tokenize (options_test.go:50,63,74; pattern_test.go:130; tokenizer_test.go:60,66,72,84,106) \u2014 out of scope per the prompt"
+   }
+  },
+  {
+   "id": "rs-flow",
+   "group": "old",
+   "tree": "ripgrep",
+   "prompt": "This is ripgrep (Rust). Trace what happens when you run rg PATTERN: from main to the code that walks files and searches them \u2014 name the functions and files in order, including how the CLI arguments are parsed and how single-threaded vs parallel search is chosen. Do not change or run the code. Answer as one STEP: <function> (<file>:<line>) line per step.",
+   "expect": {
+    "all": [
+     "(?is)(?<![\\w.-])main\\.rs[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*43(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)parse",
+     "(?is)(?<![\\w.-])main\\.rs[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*77(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)search_parallel",
+     "(?is)(?<![\\w.-])main\\.rs[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*107(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)walk_builder|build_parallel",
+     "(?is)threads"
+    ],
+    "none": [
+     "(?is)(?<![\\w.-])crates/searcher/src/lib\\.rs[: ]+\\d+ \\(.*fn main"
+    ]
+   },
+   "scoring": "correct when main -> flags::parse -> run -> search/search_parallel with file:line and the threads==1 choice appear",
+   "answer": {
+    "steps": [
+     "main (crates/core/main.rs:43) \u2014 run(flags::parse())",
+     "flags::parse (crates/core/flags/parse.rs:49) \u2014 parses CLI args into HiArgs",
+     "run (crates/core/main.rs:77) \u2014 matches args.mode(): Search with threads==1 -> search (:107), Search -> search_parallel (:164), Files -> files (:247)/files_parallel (:283), Types -> types (:341), Generate -> generate (:367)",
+     "search (crates/core/main.rs:107) \u2014 args.walk_builder()?.build() (ignore crate), args.search_worker(args.matcher()?, args.searcher()?, args.printer(...)), then searcher.search(&haystack) per file",
+     "search_parallel (crates/core/main.rs:164) \u2014 args.search_worker(...) and args.walk_builder()?.build_parallel().run(...)"
+    ]
+   }
+  },
+  {
+   "id": "rs-symptom",
+   "group": "old",
+   "tree": "ripgrep",
+   "prompt": "rg --engine foo fails with: error: unrecognized regex engine 'foo'. Where is that error produced (file:line), which values does --engine accept, and what does each accepted value select? Do not change or run the code. Answer as PRODUCED: <file>:<line>, ACCEPTS: <comma-separated>, and one line per value: <value> -> <what it selects>.",
+   "expect": {
+    "all": [
+     "(?is)(?<![\\w.-])defs\\.rs[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*1746(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?im)^\\W*default\\W*(?:->|\\u2192|=>|:)[^\\n]*(?:rust|EngineChoice::Default|regex crate|regex-automata|built-?in)",
+     "(?im)^\\W*pcre2\\W*(?:->|\\u2192|=>|:)[^\\n]*PCRE2",
+     "(?im)^\\W*auto\\W*(?:->|\\u2192|=>|:)[^\\n]*(?:hybrid|EngineChoice::Auto|(?:rust|default|regex)\\b[^\\n]*PCRE2|PCRE2[^\\n]*(?:fall|only|when|if)\\b)"
+    ],
+    "none": [
+     "(?is)(?<![\\w.-])lowargs\\.rs[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*532(?!\\d)\\s*->"
+    ]
+   },
+   "scoring": "correct when the bail site at defs.rs:1746 and one line for each of default, pcre2 and auto with what it selects appear",
+   "answer": {
+    "PRODUCED": "crates/core/flags/defs.rs:1746 \u2014 anyhow::bail!(\"unrecognized regex engine '{string}'\") inside update() of impl Flag for Engine (struct at :1695, name_long \"engine\" at :1702)",
+    "ACCEPTS": "default, pcre2, auto (doc_choices at defs.rs:1735-1737)",
+    "values": "default -> EngineChoice::Default; pcre2 -> EngineChoice::PCRE2; auto -> EngineChoice::Auto (match at defs.rs:1742-1745); EngineChoice enum at crates/core/flags/lowargs.rs:532"
+   }
+  },
+  {
+   "id": "rs-overview",
+   "group": "old",
+   "tree": "ripgrep",
+   "prompt": "I have never looked at ripgrep's grep-searcher crate (crates/searcher). Give me an overview: the main types (builder, searcher, sink, line buffer) and how a search runs through them. Do not change or run the code. Name the files you base this on.",
+   "expect": {
+    "all": [
+     "(?is)SearcherBuilder",
+     "(?is)Searcher",
+     "(?is)Sink",
+     "(?is)searcher/mod\\.rs|mod\\.rs",
+     "(?is)sink\\.rs",
+     "(?is)line_buffer"
+    ],
+    "none": [
+     "(?is)LineBufferBuilder\\s+at\\s+crates/core"
+    ]
+   },
+   "scoring": "correct when the overview names SearcherBuilder, Searcher, Sink and the line buffer with their files in crates/searcher",
+   "answer": {
+    "key_parts": {
+     "SearcherBuilder": "crates/searcher/src/searcher/mod.rs:301 \u2014 configures and builds a Searcher",
+     "Searcher": "crates/searcher/src/searcher/mod.rs:612 \u2014 search_path :658, search_file :680, search_reader :756, search_slice :823",
+     "Sink": "crates/searcher/src/sink.rs:102 (trait Sink; SinkError :18) \u2014 receives search results",
+     "line buffer": "crates/searcher/src/line_buffer.rs \u2014 LineBufferBuilder :109, LineBuffer, BinaryDetection :50, BufferAllocation :16",
+     "lib.rs": "crate-level docs and mod declarations only \u2014 readdef --outline reports 'no definitions found in crates/searcher/src/lib.rs' for it (mod declarations are not definitions)"
+    },
+    "flow": "SearcherBuilder -> Searcher -> reads bytes from a source, applies a Matcher (from the grep-matcher crate), reports matches to a Sink"
+   }
+  },
+  {
+   "id": "java-flow",
+   "group": "old",
+   "tree": "gson",
+   "prompt": "This is Gson (Java). Trace what happens when you call gson.fromJson(json, MyClass.class): which methods run, in which files, in what order, until the object is read from the JSON. Do not change or run the code. Answer as one STEP: <Class.method> (<file>:<line>) line per step.",
+   "expect": {
+    "all": [
+     "(?is)(?<![\\w.-])Gson\\.java[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*850(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)fromJson",
+     "(?is)(?<![\\w.-])Gson\\.java[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*909(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)(?<![\\w.-])Gson\\.java[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*1001(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)(?<![\\w.-])Gson\\.java[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*1087(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)getAdapter",
+     "(?is)(?<![\\w.-])Gson\\.java[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*(?:340|1102)(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)getAdapter.*?(?:Adapter(?:<[^>\\n]*>)?\\.read\\b|\\.read\\(|(?<![\\w.-])Gson\\.java[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*1103(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z])))"
+    ],
+    "none": [
+     "(?is)(?<![\\w.-])GsonBuilder\\.java[: ]+\\d+ \\(.*fromJson"
+    ]
+   },
+   "scoring": "correct when the fromJson overload chain at Gson.java:850/909/1001/1087, getAdapter (called at :1102 or defined at :340) and then the adapter's read appear",
+   "answer": {
+    "steps": [
+     "Gson.fromJson(String, Class) (Gson.java:850) \u2014 delegates to fromJson(json, TypeToken.get(classOfT))",
+     "Gson.fromJson(String, TypeToken) (Gson.java:909) \u2014 null json returns null; wraps in StringReader; calls fromJson(reader, typeOfT)",
+     "Gson.fromJson(Reader, TypeToken) (Gson.java:1001) \u2014 delegates to fromJson(jsonReader, typeOfT)",
+     "Gson.fromJson(JsonReader, TypeToken) (Gson.java:1087)",
+     "Gson.getAdapter(TypeToken) (Gson.java:1102 call; defined :340)",
+     "typeAdapter.read(reader) (Gson.java:1103) \u2014 the adapter reads the object"
+    ],
+    "class": "Gson at Gson.java:156; getAdapter(Class) at :407 delegates to getAdapter(TypeToken.get(type)); fromJson(JsonReader, Type) at :1046 is a sibling overload",
+    "finding": "asking for the dotted name Gson.fromJson matches all ~11 overloads and readdef's 24000-char cap prints only the first 2 ('2 of 11 definitions ... source not printed') \u2014 the overloads are best read by FILE:LINE"
+   }
+  },
+  {
+   "id": "java-callers",
+   "group": "old",
+   "tree": "gson",
+   "prompt": "In Gson we want to change the signature of Gson.getAdapter. List every file in the project that calls getAdapter, with the number of calls in each. Do not change or run the code. Answer as one FILE: <path> (<n> calls) line per file, then COUNT: <total files>.",
+   "expect": {
+    "all": [
+     "(?is)(?<![A-Za-z])JavaTimeTypeAdapterFactory\\.java\\W{0,6}7\\b",
+     "(?is)(?<![A-Za-z])Gson\\.java\\W{0,6}4\\b",
+     "(?is)MapTypeAdapterFactory\\.java",
+     "(?is)ArrayTypeAdapter\\.java",
+     "(?is)CollectionTypeAdapterFactory\\.java",
+     "(?is)ReflectiveTypeAdapterFactory\\.java",
+     "(?is)COUNT:\\W*32\\b",
+     "(?is)LegacyProtoTypeAdapterFactory\\.java\\W{0,6}4\\b",
+     "(?is)StreamingTypeAdaptersTest\\.java\\W{0,6}8\\b"
+    ],
+    "none": [
+     "(?is)COUNT:\\W*(?!32\\b)\\d"
+    ]
+   },
+   "scoring": "correct when the file count is 32 and the files include Gson (4 calls), JavaTimeTypeAdapterFactory (7), LegacyProtoTypeAdapterFactory (4), StreamingTypeAdaptersTest (8) and the other listed ones",
+   "answer": {
+    "files": {
+     "gson/src/main/java/com/google/gson/Gson.java": 4,
+     "gson/src/main/java/com/google/gson/internal/bind/JavaTimeTypeAdapterFactory.java": 7,
+     "gson/src/main/java/com/google/gson/internal/bind/MapTypeAdapterFactory.java": 2,
+     "gson/src/main/java/com/google/gson/internal/bind/ArrayTypeAdapter.java": 1,
+     "gson/src/main/java/com/google/gson/internal/bind/CollectionTypeAdapterFactory.java": 1,
+     "gson/src/main/java/com/google/gson/internal/bind/JdkOptionalTypeAdapters.java": 1,
+     "gson/src/main/java/com/google/gson/internal/bind/ObjectTypeAdapter.java": 1,
+     "gson/src/main/java/com/google/gson/internal/bind/ReflectiveTypeAdapterFactory.java": 1,
+     "gson/src/main/java/com/google/gson/internal/bind/TypeAdapterRuntimeTypeWrapper.java": 1,
+     "gson/src/main/java/com/google/gson/internal/sql/SqlTimestampTypeAdapter.java": 1,
+     "gson/src/test/java/com/google/gson/GsonBuilderTest.java": 2,
+     "gson/src/test/java/com/google/gson/GsonTest.java": 7,
+     "gson/src/test/java/com/google/gson/ObjectTypeAdapterParameterizedTest.java": 1,
+     "gson/src/test/java/com/google/gson/ObjectTypeAdapterTest.java": 1,
+     "gson/src/test/java/com/google/gson/functional/Java17RecordTest.java": 2,
+     "gson/src/test/java/com/google/gson/functional/JavaTimeTest.java": 1,
+     "gson/src/test/java/com/google/gson/functional/JdkOptionalTest.java": 1,
+     "gson/src/test/java/com/google/gson/functional/JsonAdapterAnnotationOnFieldsTest.java": 1,
+     "gson/src/test/java/com/google/gson/functional/NumberLimitsTest.java": 2,
+     "gson/src/test/java/com/google/gson/functional/ObjectTest.java": 2,
+     "gson/src/test/java/com/google/gson/functional/ReflectionAccessTest.java": 1,
+     "gson/src/test/java/com/google/gson/functional/StreamingTypeAdaptersTest.java": 8,
+     "gson/src/test/java/com/google/gson/functional/TreeTypeAdaptersTest.java": 3,
+     "gson/src/test/java/com/google/gson/internal/bind/Java17ReflectiveTypeAdapterFactoryTest.java": 2,
+     "gson/src/test/java/com/google/gson/internal/bind/RecursiveTypesResolveTest.java": 3,
+     "extras/src/main/java/com/google/gson/typeadapters/PriorityQueueTypeAdapterFactory.java": 1,
+     "extras/src/main/java/com/google/gson/typeadapters/RuntimeTypeAdapterFactory.java": 1,
+     "extras/src/test/java/com/google/gson/interceptors/InterceptorTest.java": 1,
+     "extras/src/test/java/com/google/gson/typeadapters/PriorityQueueTypeAdapterFactoryTest.java": 1,
+     "proto/src/main/java/com/google/gson/protobuf/LegacyProtoTypeAdapterFactory.java": 4,
+     "test-graal-native-image/src/test/java/com/google/gson/native_test/JavaTimeTest.java": 1,
+     "test-shrinker/src/main/java/com/example/Main.java": 2
+    },
+    "total_files": 32,
+    "total_calls": 68
+   }
+  },
+  {
+   "id": "java-symptom",
+   "group": "old",
+   "tree": "gson",
+   "prompt": "Gson fails with: Unable to invoke no-args constructor of class com.example.Foo; constructor is not accessible and ReflectionAccessFilter does not permit making it accessible... Where is that message built (file:line, method), what check leads to it, and what does the message suggest as fixes? Do not change or run the code. Answer as BUILT: <file>:<line> (<method>), CHECK: <one sentence>, FIXES: <comma-separated>.",
+   "expect": {
+    "all": [
+     "(?is)(?<![\\w.-])ConstructorConstructor\\.java[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*2[34]\\d(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)newDefaultConstructor",
+     "(?is)\\bCHECK\\b.*?(?:canAccess|filter|accessib)",
+     "(?is)InstanceCreator",
+     "(?is)TypeAdapter",
+     "(?is)\\bFIXES\\b.*?(?:visib|accessib|public)",
+     "(?is)\\bFIXES\\b.*?filter"
+    ],
+    "none": [
+     "(?is)(?<![\\w.-])Gson\\.java[: ]+\\d+ \\(.*no-args"
+    ]
+   },
+   "scoring": "correct when the message site in ConstructorConstructor.java (newDefaultConstructor), the accessibility check and the suggested fixes appear",
+   "answer": {
+    "BUILT": "gson/src/main/java/com/google/gson/internal/ConstructorConstructor.java:240-246 inside newDefaultConstructor(Class, FilterResult) (:217-285, private static)",
+    "CHECK": "rawType.getDeclaredConstructor() (:225-228) finds a no-args constructor, but canAccess is false \u2014 the ReflectionAccessFilter result does not allow making it accessible (with a leniency for public constructors under BLOCK_ALL)",
+    "FIXES": "register an InstanceCreator or a TypeAdapter for the type, change the visibility of the constructor, or adjust the access filter; the code returns a ThrowingObjectConstructor carrying the message"
+   }
+  },
+  {
+   "id": "kt-flow",
+   "group": "old",
+   "tree": "android-app",
+   "prompt": "This is the Home Assistant Android app (Kotlin). On the server settings screen the user can edit the internal connection URL. Trace what happens when they save it: which class acts as the preference data store, and what putString does with the key connection_internal \u2014 where does the value end up? Do not change or run the code. Answer as STORE: <class> (<file>:<line>), PUTSTRING: <file>:<line>, ENDS_UP: <one sentence with file:line>.",
+   "expect": {
+    "all": [
+     "(?is)\\bSTORE\\b\\W*[^\\n]*ServerSettingsPresenterImpl",
+     "(?is)\\bPUTSTRING\\b\\W*[^\\n]*?(?<![\\w.-])ServerSettingsPresenterImpl\\.kt[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*(?:6[4-9]|7\\d|8[0-7])(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)putString",
+     "(?is)connection_internal",
+     "(?is)updateServer",
+     "(?is)internalUrl"
+    ],
+    "none": [
+     "(?is)ServerChooser"
+    ]
+   },
+   "scoring": "correct when the presenter as data store, putString with its line and the connection_internal -> updateServer { internalUrl } path appear",
+   "answer": {
+    "STORE": "ServerSettingsPresenterImpl (settings/server/ServerSettingsPresenterImpl.kt:15) \u2014 the fragment sets preferenceManager.preferenceDataStore = presenter (ServerSettingsFragment.kt:77) after presenter.init(this, serverId) (:75) in onCreatePreferences (:71)",
+    "PUTSTRING": "ServerSettingsPresenterImpl.putString at ServerSettingsPresenterImpl.kt:64-87",
+    "ENDS_UP": "the connection_internal branch (:74-76) calls serverManager.updateServer(serverId) { connection { internalUrl = value } } \u2014 the URL is persisted on the server's connection via ServerManager"
+   }
+  },
+  {
+   "id": "kt-symptom",
+   "group": "old",
+   "tree": "android-app",
+   "prompt": "The app crashes with: IllegalArgumentException: No string found by this key: foo. Where is that thrown (file:line, functions), and which keys are accepted instead? Do not change or run the code. Answer as THROWN: <file>:<line> (<function>) lines, KEYS: <comma-separated>.",
+   "expect": {
+    "all": [
+     "(?is)(?<![\\w.-])SettingsPresenterImpl\\.kt[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*(?:\\d+(?:-\\d+)?(?:(?!\\.(?:js|kt)\\b)[^\\n]){0,60}?)??(?:116)(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)(?<![\\w.-])SettingsPresenterImpl\\.kt[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*(?:\\d+(?:-\\d+)?(?:(?!\\.(?:js|kt)\\b)[^\\n]){0,60}?)??(?:127)(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)(?<![\\w.-])ServerSettingsPresenterImpl\\.kt[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*(?:\\d+(?:-\\d+)?(?:(?!\\.(?:js|kt)\\b)[^\\n]){0,60}?)??(?:60)(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)(?<![\\w.-])ServerSettingsPresenterImpl\\.kt[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*(?:\\d+(?:-\\d+)?(?:(?!\\.(?:js|kt)\\b)[^\\n]){0,60}?)??(?:84)(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)\\bthemes\\b",
+     "(?is)\\blanguages\\b",
+     "(?is)\\bpage_zoom\\b",
+     "(?is)\\bscreen_orientation\\b",
+     "(?is)\\bserver_name\\b",
+     "(?is)\\bregistration_name\\b",
+     "(?is)\\bconnection_internal\\b",
+     "(?is)\\bsession_timeout\\b"
+    ],
+    "none": [
+     "(?is)(?<![\\w.-])ServerSettingsFragment\\.kt[: ]+\\d+ \\(.*No string"
+    ]
+   },
+   "scoring": "correct when all four throw sites (getString and putString of SettingsPresenterImpl and ServerSettingsPresenterImpl) and all eight accepted keys appear",
+   "answer": {
+    "THROWN": "settings/SettingsPresenterImpl.kt:116 (getString) and :127 (putString); settings/server/ServerSettingsPresenterImpl.kt:60 (getString) and :84 (putString) \u2014 the else branch of the when(key) in each",
+    "KEYS": "SettingsPresenterImpl: themes, languages, page_zoom, screen_orientation; ServerSettingsPresenterImpl: server_name, registration_name, connection_internal, session_timeout"
+   }
+  },
+  {
+   "id": "c-flow",
+   "group": "old",
+   "tree": "redis",
+   "prompt": "This is Redis (C). Trace what happens when a client sends a command: from processCommand to the command's implementation being executed \u2014 name the functions in order with file:line, including the command lookup and the arity/existence checks. Do not change or run the code. Answer as one STEP: <function> (<file>:<line>) line per step.",
+   "expect": {
+    "all": [
+     "(?is)(?<![\\w.-])server\\.c[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*4766(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)processCommand",
+     "(?is)lookupCommand",
+     "(?is)(?<![\\w.-])server\\.c[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*(?:3760|4729|480\\d|4810)(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)commandCheckExistence",
+     "(?is)(?<![\\w.-])server\\.c[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*(?:4635|4828)(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)commandCheckArity",
+     "(?is)(?<!\\d)(?:4675|4832)\\b",
+     "(?is)\\bcall\\b",
+     "(?is)(?<![\\w.-])server\\.c[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*(?:4228|5145)(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)commandCheckArity.*\\bproc\\b"
+    ],
+    "none": [
+     "(?is)(?<![\\w.-])acl\\.c[: ]+\\d+ \\(.*processCommand"
+    ]
+   },
+   "scoring": "correct when processCommand at server.c:4766, lookupCommand, the existence and the arity check, call and then the proc invocation appear, each with its definition or call line",
+   "answer": {
+    "steps": [
+     "processCommand (src/server.c:4766)",
+     "lookupCommand (src/server.c:4809 call; defined :3760, via lookupCommandLogic :3744)",
+     "commandCheckExistence (src/server.c:4828 call; defined :4635)",
+     "commandCheckArity (src/server.c:4832 call; defined :4675)",
+     "call (src/server.c:5145 call; defined :4228)",
+     "c->cmd->proc(c) (src/server.c:4327, inside call) \u2014 the command implementation runs"
+    ]
+   }
+  },
+  {
+   "id": "c-symptom",
+   "group": "old",
+   "tree": "redis",
+   "prompt": "A Redis client sends GET with two arguments and gets: ERR wrong number of arguments for 'get' command. Where is that error message built (file:line, function), and who calls that function? Do not change or run the code. Answer as BUILT: <file>:<line> (<function>), CALLED_BY: <file>:<line> (<function>).",
+   "expect": {
+    "all": [
+     "(?is)\\bBUILT\\b(?:(?!\\bCALLED_BY\\b).)*?(?<![\\w.-])server\\.c[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*4679(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)commandCheckArity",
+     "(?is)\\bCALLED_BY\\b(?:(?!\\bBUILT\\b).)*?(?<![\\w.-])server\\.c[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*4832(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)processCommand"
+    ],
+    "none": [
+     "(?is)(?<![\\w.-])config\\.c[: ]+\\d+ \\(.*commandCheckArity"
+    ]
+   },
+   "scoring": "correct when the message build at server.c:4679 in commandCheckArity and the call from processCommand at :4832 appear",
+   "answer": {
+    "BUILT": "src/server.c:4679 inside commandCheckArity(struct redisCommand *cmd, int argc, sds *err) (:4675) \u2014 sdscatprintf(*err, \"wrong number of arguments for '%s' command\", cmd->fullname)",
+    "CALLED_BY": "processCommand at src/server.c:4832 (if (!commandCheckArity(c->cmd, c->argc, &err)) { rejectCommandSds(c, err); ... })"
+   }
+  },
+  {
+   "id": "c-constant",
+   "group": "old",
+   "tree": "redis",
+   "prompt": "Redis reads client input into a buffer whose size is a #define. Where is PROTO_IOBUF_LEN defined (file:line, value) and which files use it? Do not change or run the code. Answer as DEFINED: <file>:<line> = <value>, USED_IN: <comma-separated files>.",
+   "expect": {
+    "all": [
+     "(?is)(?<![\\w.-])server\\.h[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*208(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)(?:1024\\s*\\*\\s*16|16\\s*\\*\\s*1024|\\b16[, ]?384\\b|\\b16\\s*Ki?B\\b)",
+     "(?is)networking\\.c",
+     "(?is)replication\\.c",
+     "(?is)rio\\.c"
+    ],
+    "none": [
+     "(?is)(?<![\\w.-])server\\.h[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*20[0-79]\\b.*PROTO_IOBUF_LEN",
+     "(?i)\\bUSED_IN\\b[^\\n]*\\b(?!(?:networking|replication|rio)\\.c\\b)[\\w-]+\\.c\\b"
+    ]
+   },
+   "scoring": "correct when the define at server.h:208 with value (1024*16) and the three using files appear",
+   "answer": {
+    "DEFINED": "src/server.h:208 = (1024*16) /* Generic I/O buffer size */",
+    "USED_IN": "src/networking.c (7 uses), src/replication.c (7 uses: :1826, :1859, :1937, :1941, :2346, :4301, :4321), src/rio.c (7 uses, incl. :321) \u2014 21 uses in 3 files"
+   }
+  },
+  {
+   "id": "conf-range",
+   "group": "old",
+   "tree": "redis",
+   "prompt": "This is the Redis repository. In redis.conf, what does the MEMORY MANAGEMENT section say about maxmemory: what is the default, what happens when the limit is reached, and what is the default eviction policy? Quote the line numbers you base this on. Do not change or run anything. Answer as DEFAULT: <...>, ON_LIMIT: <...>, POLICY: <...> (<file>:<lines>).",
+   "expect": {
+    "all": [
+     "(?is)redis\\.conf",
+     "(?is)\\b1261\\b",
+     "(?is)\\b(?:123[89]|124[0-5])\\b",
+     "(?is)\\b1299\\b",
+     "(?is)\\bDEFAULT\\b(?:(?!\\bON_LIMIT\\b).)*?(?:no limit|commented|not set|not stated|no (?:explicit |numeric )?default|unlimited|placeholder|\\b0\\b)",
+     "(?is)\\bPOLICY\\b\\W*(?:(?:the|default|is|maxmemory-policy)\\W+)*noeviction",
+     "(?is)(evict|remove)"
+    ],
+    "none": [
+     "(?is)(?<![\\w.-])redis\\.conf[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*1[01]\\d\\d\\b.*maxmemory <bytes>"
+    ]
+   },
+   "scoring": "correct when no set limit (the commented-out directive at :1261), the on-limit behavior with its lines (:1238-1245) and the noeviction default at :1299 appear",
+   "answer": {
+    "DEFAULT": "no limit \u2014 the directive is commented out: '# maxmemory <bytes>' at redis.conf:1261 (section header 'MEMORY MANAGEMENT' at :1236)",
+    "ON_LIMIT": "Redis tries to remove keys according to the eviction policy (maxmemory-policy); if it cannot, or the policy is noeviction, it replies with errors to commands that would use more memory (SET, LPUSH, ...) and keeps serving read-only commands like GET (redis.conf:1238-1246)",
+    "POLICY": "noeviction \u2014 '# maxmemory-policy noeviction' at redis.conf:1299 (commented = default); '# maxmemory-samples 5' at :1311",
+    "note": "redis.conf is not a file type readdef parses, so the way to read it is a line range (FILE:A-B) or a whole-file read"
+   }
+  },
+  {
+   "id": "cpp-flow",
+   "group": "old",
+   "tree": "leveldb",
+   "prompt": "This is leveldb (C++). Trace what happens when you call leveldb::DB::Open on a database path: which functions run, in which files, in what order, until the DB is ready (recovery, new log/memtable, manifest update). Do not change or run the code. Answer as one STEP: <function> (<file>:<line>) line per step.",
+   "expect": {
+    "all": [
+     "(?is)(?<![\\w.-])db_impl\\.cc[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*1503(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)DB::Open",
+     "(?is)(?:DBImpl::DBImpl|new DBImpl)",
+     "(?is)(?<![\\w.-])db_impl\\.cc[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*126(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)Recover",
+     "(?is)(?<![\\w.-])db_impl\\.cc[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*292(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)LogAndApply",
+     "(?is)(?<![\\w.-])version_set\\.cc[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*777(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)(?:DBImpl::DBImpl|new DBImpl).*\\bRecover\\b.*LogAndApply",
+     "(?is)mem_?table|\\bmem_\\b"
+    ],
+    "none": [
+     "(?is)(?<![\\w.-])c\\.cc[: ]+\\d+ \\(.*DB::Open"
+    ]
+   },
+   "scoring": "correct when DB::Open at db_impl.cc:1503, the DBImpl constructor, Recover at :292, and LogAndApply (version_set.cc:777) appear in order",
+   "answer": {
+    "steps": [
+     "DB::Open (db/db_impl.cc:1503) \u2014 *dbptr = nullptr; DBImpl* impl = new DBImpl(options, dbname) (:1506)",
+     "DBImpl::DBImpl (db/db_impl.cc:126; class DBImpl declared db/db_impl.h:29)",
+     "impl->Recover(&edit, &save_manifest) (db/db_impl.cc:1511; DBImpl::Recover defined :292-383 \u2014 handles create_if_missing / error_if_exists)",
+     "if mem_ == nullptr: create a new log file and MemTable (db/db_impl.cc:1513-1527)",
+     "impl->versions_->LogAndApply(&edit, &impl->mutex_) (db/db_impl.cc:1530; VersionSet::LogAndApply defined db/version_set.cc:777) \u2014 writes the manifest"
+    ]
+   }
+  },
+  {
+   "id": "bash-explain",
+   "group": "old",
+   "tree": "redis",
+   "prompt": "This is the Redis repository. The script scripts/run.sh starts redis-server with modules auto-loaded. Explain how it decides which modules to load from its arguments, and what happens differently when a module named explicitly on the command line is not built versus a module picked by a wildcard. Do not change or run anything. Answer as SELECTION: <how args map to modules>, EXPLICIT_MISSING: <what happens>, WILDCARD_MISSING: <what happens>.",
+   "expect": {
+    "all": [
+     "(?is)\\ball\\b",
+     "(?is)\\bnone\\b",
+     "(?is)explicit",
+     "(?is)\\bEXPLICIT_MISSING\\b(?:(?!\\bWILDCARD_MISSING\\b).)*?\\berror",
+     "(?is)\\bEXPLICIT_MISSING\\b(?:(?!\\bWILDCARD_MISSING\\b).)*?\\b(?:exit\\w*|abort\\w*|terminat\\w*|stops?)\\b",
+     "(?is)\\bWILDCARD_MISSING\\b.*?warn",
+     "(?is)\\bWILDCARD_MISSING\\b.*?(?:skip|continu)"
+    ],
+    "none": [
+     "(?is)(?<![\\w.-])build\\.sh[: ]+\\d+ \\(.*resolve_modules"
+    ]
+   },
+   "scoring": "correct when the all and none tokens, the error and exit for an explicitly named module and the warning-and-continue for a wildcard appear",
+   "answer": {
+    "SELECTION": "run.sh sources scripts/lib/manifest.sh (:24), gets the cloned modules via cloned_modules (:27, defined manifest.sh:171-180) and resolves the request with resolve_modules (:31, defined manifest.sh:188-244): no args / all / . / '*' load every cloned module, none (or core) loads none, explicit names load only those",
+    "EXPLICIT_MISSING": "the case at run.sh:38-39 sets explicit=1 for named modules; a missing .so then prints 'ERROR: <name> is not built ...' and exits 1 (:69-71)",
+    "WILDCARD_MISSING": "with explicit=0 a missing .so prints 'WARNING: no built <so> found under modules/<name>, skipping <name>' and continues (:73-74)",
+    "note": "run.sh defines no functions (readdef --outline reports 'no definitions found in scripts/run.sh' \u2014 expected); its logic is top-level statements, readable via FILE:LINE"
+   }
+  },
+  {
+   "id": "bash-constant",
+   "group": "old",
+   "tree": "redis",
+   "prompt": "In the Redis repository, the scripts under scripts/ share a library scripts/lib/manifest.sh. Where does the variable REPO_ROOT come from when run.sh sources that library (file:line, value), and what file does MODULES_MANIFEST_FILE point to? Do not change or run anything. Answer as REPO_ROOT: <file>:<line> = <value>, MANIFEST: <file>:<line> = <value>.",
+   "expect": {
+    "all": [
+     "(?is)\\bREPO_ROOT\\b\\W*:\\W*[^\\n]{0,80}?(?<![\\w.-])manifest\\.sh[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*83(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)REPO_ROOT",
+     "(?is)SCRIPT_DIR",
+     "(?is)(?<![\\w.-])manifest\\.sh[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*85(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)MODULES_MANIFEST_FILE",
+     "(?is)modules\\.yaml"
+    ],
+    "none": [
+     "(?is)(?<![\\w.-])run\\.sh[: ]+\\d+\\s*=\\s*REPO_ROOT"
+    ]
+   },
+   "scoring": "correct when REPO_ROOT's sourced assignment at manifest.sh:83 (SCRIPT_DIR-based) and MODULES_MANIFEST_FILE at :85 pointing at modules/modules.yaml appear",
+   "answer": {
+    "REPO_ROOT": "scripts/lib/manifest.sh:83 when sourced \u2014 REPO_ROOT=\"${REPO_ROOT:-$(cd -- \"${SCRIPT_DIR:?manifest.sh: set SCRIPT_DIR before sourcing}/..\" && pwd)}\" (run.sh sets SCRIPT_DIR at :23 before sourcing at :24); when the file is executed directly the assignment is at :79 (dirname $0/../..). readdef prints the first assignment and notes 'REPO_ROOT also assigned: scripts/lib/manifest.sh:83'",
+    "MANIFEST": "scripts/lib/manifest.sh:85 \u2014 MODULES_MANIFEST_FILE=\"${MODULES_MANIFEST_FILE:-$REPO_ROOT/modules/modules.yaml}\""
+   }
+  },
+  {
+   "id": "md-release",
+   "group": "old",
+   "tree": "fzf",
+   "prompt": "This is fzf. What changed in release 0.76.0? Summarize the release notes for that version and name at least three changes with their line numbers in CHANGELOG.md. Do not change or run anything. Answer as RELEASE: <version> (<file>:<lines>) then one CHANGE: <what> (<file>:<line>) line each.",
+   "expect": {
+    "all": [
+     "(?is)\\bRELEASE\\b\\W*v?0\\.76\\.0[^\\n]*?(?<![\\w.-])CHANGELOG\\.md[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*4[456](?![\\w]|\\.\\d|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+lines\\b)",
+     "(?ims)(?:^[\\W\\d]*CHANGE\\b[^\\n]*?(?::|\\bL|\\blines?\\s+)[`*]*(?:4[6-9]|[5-9]\\d|100)\\b.*?){3}"
+    ],
+    "none": [
+     "(?is)\\bRELEASE\\b\\W*v?0\\.76\\.1"
+    ]
+   },
+   "scoring": "correct when the 0.76.0 section (CHANGELOG.md:44-100) and at least three of its changes with line numbers appear",
+   "answer": {
+    "RELEASE": "0.76.0, CHANGELOG.md:44-100 (underlined heading at :44-45)",
+    "changes": [
+     "Added toggle-zoom action to switch between the --height area and full screen (CHANGELOG.md:46, bound to alt-z, uses the alternate screen)",
+     "Added --spinner=CHARS and --no-spinner (CHANGELOG.md:52)",
+     "A query term with a precomposed character now also matches its decomposed (NFD) form and vice versa (CHANGELOG.md:60, --literal disables it)",
+     "plus fixes, e.g. --info inline-right leaving part of the previous output (:67)"
+    ],
+    "outline": "readdef --outline CHANGELOG.md lists each release with its range (0.76.1: 4-42, 0.76.0: 44-100, 0.75.0: 102-143, ...)"
+   }
+  },
+  {
+   "id": "md-which",
+   "group": "old",
+   "tree": "fzf",
+   "prompt": "This is fzf. Which release introduced raw mode (the --raw option), and what does the changelog list as new in that release? Do not change or run anything. Answer as RELEASE: <version> (<file>:<line>) and NEW: <comma-separated items from that release's notes>.",
+   "expect": {
+    "all": [
+     "(?is)\\bRELEASE\\b\\W*v?0\\.66\\.0[^\\n]*?(?<![\\w.-])CHANGELOG\\.md[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*5(?:3\\d|4[0-5])(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))",
+     "(?is)\\bNEW\\b.*?--raw",
+     "(?is)\\bNEW\\b.*?(?:toggle-raw|gutter|up-match|down-match|nomatch|FZF_RAW|--listen|socket)"
+    ],
+    "none": [
+     "(?is)RELEASE:\\s*0\\.7"
+    ]
+   },
+   "scoring": "correct when the RELEASE line gives 0.66.0 with a line of its section head or table (CHANGELOG.md:530-545), and --raw and at least one more item of that release appear",
+   "answer": {
+    "RELEASE": "0.66.0 \u2014 CHANGELOG.md:530 (underlined heading); its '### Quick summary' at :533 says 'This version introduces many new features centered around the new \"raw\" mode'",
+    "NEW": "--raw (enable raw mode by default), --gutter CHAR, --gutter-raw CHAR, --listen SOCKET (Unix domain sockets), actions toggle-raw / enable-raw / disable-raw (table at CHANGELOG.md:536-545)",
+    "how_to_find": "search the changelog for the feature (-e 'raw mode' CHANGELOG.md prints the section around the hit), or outline CHANGELOG.md to see the releases with their ranges, then read the release by version"
+   }
+  },
+  {
+   "id": "aiohttp-value-keepalive",
+   "group": "fresh",
+   "tree": "aiohttp",
+   "kind": "value",
+   "difficulty": "easy",
+   "prompt": "I create aiohttp's TCPConnector without passing keepalive_timeout or force_close. For how many seconds is an idle pooled connection kept for reuse? Reply with the number and the file:line where that default is assigned.",
+   "expect": {
+    "all": [
+     "\\b15(?:\\.0+)?\\b",
+     "(?i)(?:(?<![\\w.-])connector\\.py[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*(?:\\d+\\s*[-\\u2013]\\s*)?327(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))|\\blines?\\s+[`*]*327[`*]*\\s+(?:of|in)\\s+[`*]*(?:[\\w.-]+/)*connector\\.py)"
+    ],
+    "none": []
+   },
+   "answer": "15 seconds. It is assigned in aiohttp/connector.py:327.",
+   "evidence": [
+    {
+     "path": "aiohttp/connector.py",
+     "line": 327,
+     "why": "default assigned when the sentinel is passed"
+    }
+   ]
+  },
+  {
+   "id": "aiohttp-vague-unread-upload",
+   "group": "fresh",
+   "tree": "aiohttp",
+   "kind": "vague",
+   "difficulty": "medium",
+   "prompt": "Our aiohttp server sometimes answers before it has read the whole upload. For how long does it keep reading and throwing away the rest before it gives up on the connection? Reply with the default in seconds, the name of the parameter that controls it, and the file:line that declares that default.",
+   "expect": {
+    "all": [
+     "\\b10(?:\\.0+)?\\b",
+     "\\blingering_time\\b",
+     "(?i)(?:(?<![\\w.-])web_protocol\\.py[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*(?:\\d+\\s*[-\\u2013]\\s*)?239(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))|\\blines?\\s+[`*]*239[`*]*\\s+(?:of|in)\\s+[`*]*(?:[\\w.-]+/)*web_protocol\\.py)"
+    ],
+    "none": []
+   },
+   "answer": "10 seconds, set by `lingering_time`, declared at aiohttp/web_protocol.py:239.",
+   "evidence": [
+    {
+     "path": "aiohttp/web_protocol.py",
+     "line": 239,
+     "why": "default value"
+    },
+    {
+     "path": "aiohttp/web_protocol.py",
+     "line": 828,
+     "why": "drain loop for an unread body"
+    }
+   ]
+  },
+  {
+   "id": "aiohttp-error-short-payload",
+   "group": "fresh",
+   "tree": "aiohttp",
+   "kind": "error",
+   "difficulty": "hard",
+   "prompt": "A client request fails with `ClientPayloadError: Response payload is not completed: <ContentLengthError: 400, message='Not enough data to satisfy content length header (received 1024 of 4096 bytes).'>`. aiohttp has two HTTP parser implementations that can raise the inner error: name both source files. Then name the method (and its file) that catches it and turns it into ClientPayloadError.",
+   "expect": {
+    "all": [
+     "(?<![A-Za-z0-9_])http_parser\\.py\\b",
+     "\\b_http_parser\\.pyx\\b",
+     "\\bconnection_lost\\b",
+     "\\bclient_proto\\.py\\b"
+    ],
+    "none": []
+   },
+   "answer": "The inner error is raised by aiohttp/http_parser.py (pure Python) and aiohttp/_http_parser.pyx (C parser). ResponseHandler.connection_lost in aiohttp/client_proto.py wraps it.",
+   "evidence": [
+    {
+     "path": "aiohttp/http_parser.py",
+     "line": 1014,
+     "why": "Python parser raises it"
+    },
+    {
+     "path": "aiohttp/_http_parser.pyx",
+     "line": 634,
+     "why": "C parser raises it"
+    },
+    {
+     "path": "aiohttp/client_proto.py",
+     "line": 118,
+     "why": "calls parser.feed_eof()"
+    },
+    {
+     "path": "aiohttp/client_proto.py",
+     "line": 156,
+     "why": "wraps the error"
+    }
+   ]
+  },
+  {
+   "id": "aiohttp-behaviour-redirect",
+   "group": "fresh",
+   "tree": "aiohttp",
+   "kind": "behaviour",
+   "difficulty": "hard",
+   "prompt": "With default settings, a ClientSession POST gets a 302 that points to a different host. What method is used for the follow-up request, which request headers does aiohttp remove because the origin changed, and what is the largest number of redirects it will actually follow before raising? Name the headers and the exception, and give the number followed.",
+   "expect": {
+    "all": [
+     "\\bGET\\b",
+     "(?i)(?<![-_\\w])authorization\\b",
+     "(?i)(?<![-_\\w])cookies?\\b",
+     "(?i)\\bproxy[-_ ]authorization\\b",
+     "\\bTooManyRedirects\\b",
+     "(?i)\\b(?:9|nine)\\b"
+    ],
+    "none": []
+   },
+   "answer": "The follow-up is a GET without the body. Authorization, Cookie and Proxy-Authorization are removed. max_redirects is 10 and the 10th redirect response raises TooManyRedirects, so at most 9 are followed.",
+   "evidence": [
+    {
+     "path": "aiohttp/client.py",
+     "line": 527,
+     "why": "default limit"
+    },
+    {
+     "path": "aiohttp/client.py",
+     "line": 835,
+     "why": "raises when the count reaches the limit"
+    },
+    {
+     "path": "aiohttp/client.py",
+     "line": 846,
+     "why": "302 after POST becomes GET"
+    },
+    {
+     "path": "aiohttp/client.py",
+     "line": 920,
+     "why": "headers dropped across origins"
+    },
+    {
+     "path": "tests/test_client_functional.py",
+     "line": 1753,
+     "why": "with max_redirects=2 the second redirect raises"
+    }
+   ]
+  },
+  {
+   "id": "hono-value-language",
+   "group": "fresh",
+   "tree": "hono",
+   "kind": "value",
+   "difficulty": "easy",
+   "prompt": "Hono's language-detection middleware, with default options: which query-string parameter does it read the language from, and for how long does the cookie that remembers the language stay valid? Give the parameter name and the lifetime.",
+   "expect": {
+    "all": [
+     "(?i)(?<![\\w-])lang(?![\\w-])",
+     "(?i)(?:365\\s*\\*\\s*24\\s*\\*\\s*60\\s*\\*\\s*60|31[,_ ]?536[,_ ]?000|\\b365[\\s-]*days?|\\b(?:one|1|a)[\\s-]+year\\b)"
+    ],
+    "none": []
+   },
+   "answer": "It reads `?lang=` and the cookie has maxAge 365 * 24 * 60 * 60 (365 days).",
+   "evidence": [
+    {
+     "path": "src/middleware/language/language.ts",
+     "line": 53,
+     "why": "query parameter"
+    },
+    {
+     "path": "src/middleware/language/language.ts",
+     "line": 64,
+     "why": "cookie lifetime"
+    }
+   ]
+  },
+  {
+   "id": "hono-vague-routing",
+   "group": "fresh",
+   "tree": "hono",
+   "kind": "vague",
+   "difficulty": "medium",
+   "prompt": "I just write `new Hono()` and add routes. Which code ends up doing the path matching, and how does Hono choose it? Reply with the class names involved, in the order they are tried, and the error class that makes it move on to the next one.",
+   "expect": {
+    "all": [
+     "\\bSmartRouter\\b",
+     "\\bRegExpRouter\\b",
+     "\\bTrieRouter\\b",
+     "\\bUnsupportedPathError\\b",
+     "(?s)RegExpRouter\\b.*TrieRouter\\b"
+    ],
+    "none": []
+   },
+   "answer": "new Hono() uses a SmartRouter. On the first match it tries RegExpRouter first, then TrieRouter; it moves on when one throws UnsupportedPathError and keeps the one that works.",
+   "evidence": [
+    {
+     "path": "src/hono.ts",
+     "line": 31,
+     "why": "default router and order"
+    },
+    {
+     "path": "src/router/smart-router/router.ts",
+     "line": 40,
+     "why": "fallback condition"
+    },
+    {
+     "path": "src/router/smart-router/router.ts",
+     "line": 46,
+     "why": "keeps the winner"
+    }
+   ]
+  },
+  {
+   "id": "hono-callers-splitroutingpath",
+   "group": "fresh",
+   "tree": "hono",
+   "kind": "callers",
+   "difficulty": "medium",
+   "prompt": "In Hono's src/ directory, which non-test files import and call splitRoutingPath()? List every one with its full path (do not count the file that defines it).",
+   "expect": {
+    "all": [
+     "\\bssg/utils(?:\\.ts)?\\b",
+     "\\btrie-router/node(?:\\.ts)?\\b",
+     "\\butils/mount(?:\\.ts)?\\b",
+     "\\bhelper/route(?:/index(?:\\.ts)?\\b|(?![\\w/-]))"
+    ],
+    "none": []
+   },
+   "answer": "src/helper/ssg/utils.ts, src/router/trie-router/node.ts, src/utils/mount.ts and src/helper/route/index.ts.",
+   "evidence": [
+    {
+     "path": "src/helper/ssg/utils.ts",
+     "line": 84,
+     "why": "caller"
+    },
+    {
+     "path": "src/router/trie-router/node.ts",
+     "line": 31,
+     "why": "caller"
+    },
+    {
+     "path": "src/utils/mount.ts",
+     "line": 23,
+     "why": "caller"
+    },
+    {
+     "path": "src/helper/route/index.ts",
+     "line": 120,
+     "why": "caller"
+    },
+    {
+     "path": "src/utils/url.ts",
+     "line": 16,
+     "why": "definition"
+    }
+   ]
+  },
+  {
+   "id": "hono-behaviour-thrown-string",
+   "group": "fresh",
+   "tree": "hono",
+   "kind": "behaviour",
+   "difficulty": "hard",
+   "prompt": "A Hono handler does `throw 'boom'`. What does the app.onError handler actually receive (its class, and what besides the message is set on it), and which function does that conversion (name and file)? That conversion is used both when only one handler matched and when there is a middleware chain: for the single-handler case, name the method and file that call it.",
+   "expect": {
+    "all": [
+     "(?<![A-Za-z])Error\\b",
+     "\\bcause\\b",
+     "\\btoError\\b",
+     "\\bcompose\\.ts\\b",
+     "\\bhandleError\\b",
+     "\\bhono-base(?:\\.ts)?\\b"
+    ],
+    "none": []
+   },
+   "answer": "onError receives an Error with message 'boom' and cause set to 'boom'. toError in src/compose.ts does it. With a single handler, #handleError in src/hono-base.ts calls it; in a chain compose's dispatch does.",
+   "evidence": [
+    {
+     "path": "src/compose.ts",
+     "line": 5,
+     "why": "conversion"
+    },
+    {
+     "path": "src/compose.ts",
+     "line": 60,
+     "why": "middleware chain path"
+    },
+    {
+     "path": "src/hono-base.ts",
+     "line": 336,
+     "why": "single handler path"
+    },
+    {
+     "path": "src/hono-base.ts",
+     "line": 377,
+     "why": "single handler catch"
+    }
+   ]
+  },
+  {
+   "id": "caddy-value-proxy-transport",
+   "group": "fresh",
+   "tree": "caddy",
+   "kind": "value",
+   "difficulty": "easy",
+   "prompt": "A Caddy reverse_proxy with no transport settings at all: what are the default dial timeout, the default idle keep-alive connection timeout, and the default maximum idle connections per upstream host? Give all three.",
+   "expect": {
+    "all": [
+     "(?i)(?:\\b3\\s*(?:s\\b|sec|seconds?\\b)|\\b3\\s*\\*\\s*time\\.Second|\\bthree\\s+seconds)",
+     "(?i)(?:\\b2\\s*(?:m\\b|m0s\\b|min|minutes?\\b)|\\b120\\s*(?:s\\b|sec|seconds?)|\\b2\\s*\\*\\s*time\\.Minute|\\btwo\\s+minutes)",
+     "\\b32\\b"
+    ],
+    "none": []
+   },
+   "answer": "Dial timeout 3s, idle connection timeout 2m, and 32 idle connections per host.",
+   "evidence": [
+    {
+     "path": "modules/caddyhttp/reverseproxy/httptransport.go",
+     "line": 216,
+     "why": "idle timeout"
+    },
+    {
+     "path": "modules/caddyhttp/reverseproxy/httptransport.go",
+     "line": 219,
+     "why": "per host"
+    },
+    {
+     "path": "modules/caddyhttp/reverseproxy/httptransport.go",
+     "line": 225,
+     "why": "dial timeout"
+    }
+   ]
+  },
+  {
+   "id": "caddy-error-if-match",
+   "group": "fresh",
+   "tree": "caddy",
+   "kind": "error",
+   "difficulty": "medium",
+   "prompt": "A script that PATCHes Caddy's admin API gets HTTP 412 with `If-Match header did not match current config hash`. Which function rejects the request, which HTTP handler function passes the header value to it, and which hash algorithm must the value in the header be built with? Give the two function names and the algorithm, and say what two parts the quoted header value consists of.",
+   "expect": {
+    "all": [
+     "\\bchangeConfig\\b",
+     "\\bhandleConfig\\b",
+     "(?i)xx[-_ ]?hash",
+     "(?is)\\bpath\\b.{0,80}?hash"
+    ],
+    "none": []
+   },
+   "answer": "changeConfig rejects it; handleConfig passes r.Header.Get(\"If-Match\") in. The hash is xxhash, and the quoted value is \"<path> <hash>\".",
+   "evidence": [
+    {
+     "path": "caddy.go",
+     "line": 181,
+     "why": "two fields"
+    },
+    {
+     "path": "caddy.go",
+     "line": 197,
+     "why": "comparison"
+    },
+    {
+     "path": "admin.go",
+     "line": 1033,
+     "why": "algorithm"
+    },
+    {
+     "path": "admin.go",
+     "line": 1112,
+     "why": "handleConfig passes the header"
+    }
+   ]
+  },
+  {
+   "id": "caddy-callers-status-class",
+   "group": "fresh",
+   "tree": "caddy",
+   "kind": "callers",
+   "difficulty": "medium",
+   "prompt": "Caddy lets a configured status of `5` stand for every 5xx response. I want to change that rule: which function implements the comparison, and which functions call it? Give the function names (all callers outside tests).",
+   "expect": {
+    "all": [
+     "\\bStatusCodeMatches\\b",
+     "\\bmatchStatusCode\\b",
+     "\\brecordUpstreamRoundTrip\\b",
+     "\\bdoActiveHealthCheck\\b"
+    ],
+    "none": []
+   },
+   "answer": "StatusCodeMatches implements it. It is called by ResponseMatcher.matchStatusCode, Handler.recordUpstreamRoundTrip and Handler.doActiveHealthCheck.",
+   "evidence": [
+    {
+     "path": "modules/caddyhttp/caddyhttp.go",
+     "line": 231,
+     "why": "implementation"
+    },
+    {
+     "path": "modules/caddyhttp/responsematchers.go",
+     "line": 52,
+     "why": "in matchStatusCode"
+    },
+    {
+     "path": "modules/caddyhttp/reverseproxy/reverseproxy.go",
+     "line": 1903,
+     "why": "in recordUpstreamRoundTrip"
+    },
+    {
+     "path": "modules/caddyhttp/reverseproxy/healthchecks.go",
+     "line": 537,
+     "why": "in doActiveHealthCheck"
+    }
+   ]
+  },
+  {
+   "id": "caddy-behaviour-same-config",
+   "group": "fresh",
+   "tree": "caddy",
+   "kind": "behaviour",
+   "difficulty": "medium",
+   "prompt": "I push a config to Caddy's admin API that is identical to what is already running. Is it reloaded? Which function decides that (name and file), and what exact request header and value force a reload anyway?",
+   "expect": {
+    "all": [
+     "(?i)(?:\\bno\\b|\\bnot\\s+(?:be\\s+)?reload|\\bskip|\\bno[- ]op\\b|\\bunchanged\\b)",
+     "\\bchangeConfig\\b",
+     "\\bcaddy\\.go\\b",
+     "(?i)\\bcache-control\\b",
+     "(?i)\\bmust-revalidate\\b"
+    ],
+    "none": [
+     "(?i)\\A\\W*yes\\b(?![^\\n]*?(?:no[- ]op\\b|\\bnot (?:be |actually )?reload|\\bskip))"
+    ]
+   },
+   "answer": "No: changeConfig in caddy.go sees the JSON is unchanged and returns early. Sending Cache-Control: must-revalidate forces the reload.",
+   "evidence": [
+    {
+     "path": "caddy.go",
+     "line": 220,
+     "why": "the decision"
+    },
+    {
+     "path": "admin.go",
+     "line": 1110,
+     "why": "header sets forceReload"
+    }
+   ]
+  },
+  {
+   "id": "axum-behaviour-body-limit",
+   "group": "fresh",
+   "tree": "axum",
+   "kind": "behaviour",
+   "difficulty": "hard",
+   "prompt": "An axum handler taking `Bytes` rejects a 3 MB upload. What is the exact default limit in bytes, which method (name and file) applies it, and how does adding DefaultBodyLimit::disable() or ::max(n) as a layer actually communicate with that method? Say what type is stored, and where.",
+   "expect": {
+    "all": [
+     "(?:\\b2[,_ ]?097[,_ ]?152|\\b2\\s*\\*\\s*1024\\s*\\*\\s*1024\\b)",
+     "\\bwith_limited_body\\b",
+     "\\bext_traits/request\\.rs\\b",
+     "(?i)\\bextensions?(?:\\b|_mut)",
+     "\\bDefaultBodyLimitKind\\b"
+    ],
+    "none": []
+   },
+   "answer": "2,097,152 bytes, applied by with_limited_body in axum-core/src/ext_traits/request.rs. The layer's service inserts a DefaultBodyLimitKind into the request extensions, which that method reads.",
+   "evidence": [
+    {
+     "path": "axum-core/src/ext_traits/request.rs",
+     "line": 319,
+     "why": "default limit"
+    },
+    {
+     "path": "axum-core/src/ext_traits/request.rs",
+     "line": 321,
+     "why": "reads the setting"
+    },
+    {
+     "path": "axum-core/src/extract/default_body_limit.rs",
+     "line": 226,
+     "why": "layer stores it"
+    }
+   ]
+  },
+  {
+   "id": "axum-vague-wrong-method",
+   "group": "fresh",
+   "tree": "axum",
+   "kind": "vague",
+   "difficulty": "medium",
+   "prompt": "A client sends DELETE to a path where I registered only `get(..).post(..)`. What exactly comes back (the status code and the full value of the header that says what is allowed), and which file and function actually put that header on the response?",
+   "expect": {
+    "all": [
+     "\\b405\\b",
+     "\\bGET[`*]*,\\s?[`*]*HEAD[`*]*,\\s?[`*]*POST\\b",
+     "(?<![\\w])route\\.rs\\b",
+     "\\b(?:set_allow_header|RouteFuture|poll)\\b"
+    ],
+    "none": []
+   },
+   "answer": "405 Method Not Allowed with `Allow: GET,HEAD,POST`. set_allow_header, called from RouteFuture::poll in axum/src/routing/route.rs, inserts it.",
+   "evidence": [
+    {
+     "path": "axum/src/routing/method_routing.rs",
+     "line": 924,
+     "why": "get also allows HEAD"
+    },
+    {
+     "path": "axum/src/routing/route.rs",
+     "line": 174,
+     "why": "only on 405"
+    },
+    {
+     "path": "axum/src/routing/route.rs",
+     "line": 192,
+     "why": "inserts the header"
+    }
+   ]
+  },
+  {
+   "id": "axum-error-upgrade-state",
+   "group": "fresh",
+   "tree": "axum",
+   "kind": "error",
+   "difficulty": "medium",
+   "prompt": "Our WebSocket endpoint answers some requests with `WebSocket request couldn't be upgraded since no upgrade state was present`. Which rejection type is that, which status code does it return, and what exactly is missing from the request when it happens (name the type that is looked up)?",
+   "expect": {
+    "all": [
+     "\\bConnectionNotUpgradable\\b",
+     "\\b426\\b",
+     "\\bOnUpgrade\\b"
+    ],
+    "none": []
+   },
+   "answer": "ConnectionNotUpgradable, 426 Upgrade Required: the request extensions have no hyper::upgrade::OnUpgrade.",
+   "evidence": [
+    {
+     "path": "axum/src/extract/ws.rs",
+     "line": 543,
+     "why": "lookup"
+    },
+    {
+     "path": "axum/src/extract/ws.rs",
+     "line": 544,
+     "why": "rejection"
+    },
+    {
+     "path": "axum/src/extract/ws.rs",
+     "line": 1057,
+     "why": "status"
+    }
+   ]
+  },
+  {
+   "id": "axum-callers-matched-path",
+   "group": "fresh",
+   "tree": "axum",
+   "kind": "callers",
+   "difficulty": "easy",
+   "prompt": "In axum, MatchedPath is stored on each request by a crate-internal function. Name that function, the method and file it is called from, and the Cargo feature that gates the call.",
+   "expect": {
+    "all": [
+     "\\bset_matched_path_for_request\\b",
+     "\\bpath_router\\.rs\\b",
+     "\\bcall_with_state\\b",
+     "\\bmatched-path\\b"
+    ],
+    "none": []
+   },
+   "answer": "set_matched_path_for_request, called from PathRouter::call_with_state in axum/src/routing/path_router.rs, behind the `matched-path` feature.",
+   "evidence": [
+    {
+     "path": "axum/src/routing/path_router.rs",
+     "line": 319,
+     "why": "calling method"
+    },
+    {
+     "path": "axum/src/routing/path_router.rs",
+     "line": 349,
+     "why": "feature gate"
+    },
+    {
+     "path": "axum/src/routing/path_router.rs",
+     "line": 350,
+     "why": "call"
+    },
+    {
+     "path": "axum/src/extract/matched_path.rs",
+     "line": 101,
+     "why": "definition"
+    }
+   ]
+  },
+  {
+   "id": "jsoup-value-max-depth",
+   "group": "fresh",
+   "tree": "jsoup",
+   "kind": "value",
+   "difficulty": "easy",
+   "prompt": "We parse hostile, extremely deeply nested HTML with jsoup. Is there a default cap on how deep the element tree may get? Give the default number, the Parser method that changes it, and the name of the method that enforces the cap on already open elements.",
+   "expect": {
+    "all": [
+     "\\b512\\b",
+     "\\bsetMaxDepth\\b",
+     "\\benforceStackDepthLimit\\b"
+    ],
+    "none": []
+   },
+   "answer": "Yes, 512. Change it with Parser.setMaxDepth. TreeBuilder.enforceStackDepthLimit pops the deepest open elements to make room.",
+   "evidence": [
+    {
+     "path": "src/main/java/org/jsoup/parser/TreeBuilder.java",
+     "line": 250,
+     "why": "default"
+    },
+    {
+     "path": "src/main/java/org/jsoup/parser/TreeBuilder.java",
+     "line": 230,
+     "why": "enforcement"
+    },
+    {
+     "path": "src/main/java/org/jsoup/parser/Parser.java",
+     "line": 227,
+     "why": "setter"
+    }
+   ]
+  },
+  {
+   "id": "jsoup-callers-resolve",
+   "group": "fresh",
+   "tree": "jsoup",
+   "kind": "callers",
+   "difficulty": "medium",
+   "prompt": "jsoup has a helper StringUtil.resolve(...) for making relative URLs absolute. Which methods outside StringUtil call it? List every calling method with its file.",
+   "expect": {
+    "all": [
+     "\\babsUrl\\b",
+     "\\bNode\\.java\\b",
+     "\\bexecute\\b",
+     "\\bHttpConnection(?:\\.java)?\\b",
+     "\\battributeValue\\b",
+     "\\bCssMatching(?:\\.java)?\\b"
+    ],
+    "none": []
+   },
+   "answer": "Node.absUrl (nodes/Node.java), HttpConnection.Response.execute (helper/HttpConnection.java, for redirects) and CssMatching.attributeValue (internal/CssMatching.java).",
+   "evidence": [
+    {
+     "path": "src/main/java/org/jsoup/nodes/Node.java",
+     "line": 265,
+     "why": "in absUrl"
+    },
+    {
+     "path": "src/main/java/org/jsoup/helper/HttpConnection.java",
+     "line": 943,
+     "why": "in execute"
+    },
+    {
+     "path": "src/main/java/org/jsoup/internal/CssMatching.java",
+     "line": 132,
+     "why": "in attributeValue"
+    }
+   ]
+  },
+  {
+   "id": "jsoup-vague-pre-whitespace",
+   "group": "fresh",
+   "tree": "jsoup",
+   "kind": "vague",
+   "difficulty": "medium",
+   "prompt": "With jsoup, text() of a span nested very deep inside a <pre> comes out with its line breaks collapsed, while a shallow one keeps them. How far up does jsoup look before deciding, and where? Reply with the number of levels, the method name and its file.",
+   "expect": {
+    "all": [
+     "\\bpreserveWhitespace\\b",
+     "\\bElement\\.java\\b",
+     "(?i)(?:\\b(?:five|5)\\b[^.\\n]{0,40}?\\b(?:levels?|ancestors?|parents?)\\b|\\b(?:six|6)\\b[^.\\n]{0,40}?\\b(?:levels?|elements?|nodes?)\\b|\\b(?:levels?|depth)\\b\\s*(?:is|of|:)\\s*\\**(?:5|6)\\b|\\bi\\s*<\\s*6\\b|\\A\\W*(?:5|6|five|six)\\b|\\blevels?\\b[^.\\n\\d]{0,30}?[:=]\\s*[`*]*(?:5|6)\\b)"
+    ],
+    "none": []
+   },
+   "answer": "It checks the element itself and five ancestors (6 levels) in preserveWhitespace in nodes/Element.java.",
+   "evidence": [
+    {
+     "path": "src/main/java/org/jsoup/nodes/Element.java",
+     "line": 1692,
+     "why": "used by text()"
+    },
+    {
+     "path": "src/main/java/org/jsoup/nodes/Element.java",
+     "line": 1708,
+     "why": "depth limit"
+    }
+   ]
+  },
+  {
+   "id": "jsoup-error-redirect-loop",
+   "group": "fresh",
+   "tree": "jsoup",
+   "kind": "error",
+   "difficulty": "medium",
+   "prompt": "Jsoup.connect(url).get() throws `java.io.IOException: Too many redirects occurred trying to load URL https://example.com/login`. How many redirects does it take to trigger this, which constant holds that number, which method throws (name and file), and can a caller change the limit?",
+   "expect": {
+    "all": [
+     "\\b20\\b",
+     "\\bMAX_REDIRECTS\\b",
+     "\\bprepareResponse\\b",
+     "\\bHttpConnection(?:\\.java)?\\b",
+     "(?i)(?:\\bno\\b|\\bcannot\\b|\\bcan't\\b|\\bcan not\\b|\\bnot\\s+(?:be\\s+)?(?:configur|chang|adjust)|\\bhard[- ]?coded\\b|\\bprivate\\s+static\\s+final\\b)"
+    ],
+    "none": []
+   },
+   "answer": "20 redirects, held in MAX_REDIRECTS. prepareResponse in helper/HttpConnection.java throws. No, it is a private static final constant.",
+   "evidence": [
+    {
+     "path": "src/main/java/org/jsoup/helper/HttpConnection.java",
+     "line": 833,
+     "why": "constant"
+    },
+    {
+     "path": "src/main/java/org/jsoup/helper/HttpConnection.java",
+     "line": 1189,
+     "why": "method"
+    },
+    {
+     "path": "src/main/java/org/jsoup/helper/HttpConnection.java",
+     "line": 1203,
+     "why": "check"
+    }
+   ]
+  },
+  {
+   "id": "libuv-vague-slow-dns",
+   "group": "fresh",
+   "tree": "libuv",
+   "kind": "vague",
+   "difficulty": "hard",
+   "prompt": "Our server does many slow DNS lookups through libuv, yet other thread pool work keeps making progress. Why? Reply with how many pool threads those lookups can occupy at once with default settings, the function that computes that limit and its exact formula, the work-kind constant that marks a lookup, and the Unix source file where forward lookups are submitted.",
+   "expect": {
+    "all": [
+     "(?i)(?:\\b(?:2|two)\\b[^.\\n]{0,60}?threads?|threads?[^.\\n]{0,40}?\\b(?:2|two)\\b|=\\s*\\**2\\b)",
+     "\\bslow_work_thread_threshold\\b",
+     "\\(\\s*nthreads\\s*\\+\\s*1\\s*\\)\\s*/\\s*2",
+     "\\bUV__WORK_SLOW_IO\\b",
+     "\\bgetaddrinfo\\.c\\b"
+    ],
+    "none": []
+   },
+   "answer": "At most 2 of the 4 threads. slow_work_thread_threshold returns (nthreads + 1) / 2. Lookups are submitted as UV__WORK_SLOW_IO from src/unix/getaddrinfo.c.",
+   "evidence": [
+    {
+     "path": "src/threadpool.c",
+     "line": 46,
+     "why": "limit"
+    },
+    {
+     "path": "src/threadpool.c",
+     "line": 39,
+     "why": "default pool size"
+    },
+    {
+     "path": "src/threadpool.c",
+     "line": 94,
+     "why": "enforced in worker"
+    },
+    {
+     "path": "src/unix/getaddrinfo.c",
+     "line": 213,
+     "why": "lookup marked slow"
+    }
+   ]
+  },
+  {
+   "id": "libuv-value-worker-stack",
+   "group": "fresh",
+   "tree": "libuv",
+   "kind": "value",
+   "difficulty": "medium",
+   "prompt": "How big a stack are libuv's thread pool workers created with, and what is the highest number of workers the pool can be raised to? Give both values and the file:line where the stack size is set.",
+   "expect": {
+    "all": [
+     "(?i)(?:\\b8\\s*(?:MB|MiB|M\\b|megabytes?)|\\b8u?\\s*<<\\s*20\\b|\\b8[,_ ]?388[,_ ]?608\\b)",
+     "\\b1024\\b",
+     "(?i)(?:(?<![\\w.-])threadpool\\.c[`*\\])]*(?:\\s*:\\s*|#L|,?(?:\\s*:|\\s*[-\\u2013\\u2014])?\\s*\\(?\\s*(?:at\\s+|on\\s+)?(?:lines?\\b\\s*:?\\s*|L)|,?\\s*\\(\\s*|,\\s*(?:at\\s+)?|\\s+at\\s+|\\s*\\|\\s*|[: ]+)[`*]*(?:\\d+\\s*[-\\u2013]\\s*)?241(?![\\w]|\\.\\d|,0\\d\\d(?!\\d)|-lines?\\b|(?<![:L]\\d)(?<![:L]\\d{2})(?<![:L]\\d{3})(?<![:L]\\d{4})(?<![:L]\\d{5})[ \\t]+(?:lines|line[ \\t]+file|LOC|bytes|times|callers|functions)\\b|[ \\t]+to[ \\t]+L?\\d|[`*]*[-\\u2013][`*]*L?\\d|[`*]*(?:[ \\t]+[-\\u2013][ \\t]*|[-\\u2013][ \\t]+)[`*]*L?\\d+(?!\\d|[ \\t]+(?!lines\\b)[A-Za-z]))|\\blines?\\s+[`*]*241[`*]*\\s+(?:of|in)\\s+[`*]*(?:[\\w.-]+/)*threadpool\\.c)"
+    ],
+    "none": []
+   },
+   "answer": "8 MB stacks, at most 1024 threads. The stack size is set at src/threadpool.c:241.",
+   "evidence": [
+    {
+     "path": "src/threadpool.c",
+     "line": 241,
+     "why": "stack size"
+    },
+    {
+     "path": "src/threadpool.c",
+     "line": 30,
+     "why": "cap"
+    }
+   ]
+  },
+  {
+   "id": "libuv-error-loop-busy",
+   "group": "fresh",
+   "tree": "libuv",
+   "kind": "error",
+   "difficulty": "medium",
+   "prompt": "uv_loop_close() keeps returning `resource busy or locked` right after we called uv_close() on every handle we own. In which source file is that decided, which field of the loop is it still finding our handles in, which internal function removes a closed handle from it, and what must we call before uv_loop_close so that happens?",
+   "expect": {
+    "all": [
+     "\\buv-common\\.c\\b",
+     "\\bhandle_queue\\b",
+     "\\buv__finish_close\\b",
+     "\\buv_run\\b"
+    ],
+    "none": []
+   },
+   "answer": "src/uv-common.c: uv_loop_close returns UV_EBUSY while handle_queue holds non-internal handles. uv__finish_close removes them, and it only runs from the loop, so call uv_run first.",
+   "evidence": [
+    {
+     "path": "src/uv-common.c",
+     "line": 474,
+     "why": "busy check"
+    },
+    {
+     "path": "src/unix/core.c",
+     "line": 362,
+     "why": "removal in uv__finish_close"
+    },
+    {
+     "path": "src/unix/core.c",
+     "line": 379,
+     "why": "run by uv__run_closing_handles"
+    },
+    {
+     "path": "src/unix/core.c",
+     "line": 477,
+     "why": "inside uv_run"
+    }
+   ]
+  },
+  {
+   "id": "libuv-behaviour-zero-timeout",
+   "group": "fresh",
+   "tree": "libuv",
+   "kind": "behaviour",
+   "difficulty": "hard",
+   "prompt": "On Unix, a libuv program has a timer due in 10 seconds, but uv_run(loop, UV_RUN_DEFAULT) polls for I/O with a zero timeout. Which internal function decides the poll timeout (name and file), and what are all the conditions in it that make it return 0 instead of the next timer's delay?",
+   "expect": {
+    "all": [
+     "\\buv__backend_timeout\\b",
+     "\\bcore\\.c\\b",
+     "(?i)\\bidle(?:\\b|_)",
+     "(?i)\\bpending(?:\\b|_)",
+     "(?i)\\bclosing(?:\\b|_)",
+     "(?i)(?:\\bstop(?:_flag\\b|ped\\b|\\b)|\\buv_stop\\b)",
+     "(?i)(?:REAP_CHILDREN|\\breap|\\bchild)",
+     "(?i)(?:\\bactive\\s+(?:or\\s+referenced\\s+)?(?:handles?|reqs?|requests?)|uv__has_active|\\balive\\b|\\breferenced\\b)"
+    ],
+    "none": []
+   },
+   "answer": "uv__backend_timeout in src/unix/core.c returns 0 if stop_flag is set, there are no active handles or requests, the pending queue is not empty, there are idle handles, UV_LOOP_REAP_CHILDREN is set, or there are closing handles.",
+   "evidence": [
+    {
+     "path": "src/unix/core.c",
+     "line": 403,
+     "why": "function"
+    },
+    {
+     "path": "src/unix/core.c",
+     "line": 409,
+     "why": "one of the conditions"
+    },
+    {
+     "path": "src/unix/core.c",
+     "line": 410,
+     "why": "one of the conditions"
+    },
+    {
+     "path": "src/unix/core.c",
+     "line": 458,
+     "why": "used by uv_run"
+    }
+   ]
+  }
+ ]
+}

@@ -133,7 +133,8 @@ def test_e_says_when_only_other_lines_of_a_file_have_hits(tmp_path):
     # No hit for a plain name: the near defined name a name lookup suggests for it follows.
     assert answer("-e", "NONE", "a.py:3-4", cwd=tmp_path) == (
         1,
-        "readdef: no hit: NONE\nreaddef: not found: NONE; near: one a.py:1\n",
+        "readdef: no hit: NONE\nreaddef: not found: NONE; near: one a.py:1\n"
+        + block("a.py", KEYS, 1, 2).replace("\n", " (not found: NONE; showing one)\n", 1),
     )
 
 
@@ -197,7 +198,11 @@ def test_a_pattern_is_a_case_sensitive_regex_taken_as_it_is(tmp_path):
         (("-e", "a\nb"), 'readdef: bad pattern: the literal "\\n" is not allowed in a regex\n'),
         (("-e",), None),
         (("-e", "a", "-e", "b"), None),
-        (("-e", "a", "plain"), "readdef: no such file or directory: plain\n"),
+        (
+            ("-e", "a", "plain"),
+            "readdef: no such file or directory: plain; names do not go with -e: give only files and folders after"
+            " PATTERN, or ask for a name without -e\n",
+        ),
         (("-e", "a", "no.py:1"), "readdef: no such file or directory: no.py\n"),
         (("-e", "a", "a.py:2-1"), None),
         (("-e", "a", "a.py:" + "1" * 19), "readdef: a line number has more than 18 digits\n"),
@@ -209,6 +214,37 @@ def test_a_bad_e_call_exits_2(tmp_path, args, output):
     done = readdef(*args, cwd=tmp_path)
     assert (done.returncode, done.stderr) == (2, "")
     assert done.stdout == output if output else done.stdout.startswith(USAGE)
+
+
+@pytest.mark.parametrize("name", ["load", "Store.load", "Store::load", "load,save"])
+def test_a_name_beside_the_files_of_e_is_refused_and_nothing_is_printed(tmp_path, name):
+    (tmp_path / "a.py").write_bytes(DEFINITION)
+    said = (
+        "readdef: no such file or directory: %s; names do not go with -e: give only files and folders after PATTERN,"
+        " or ask for a name without -e\n"
+    )
+    assert answer("-e", "def", name, "a.py", cwd=tmp_path) == (2, said % name)
+    assert answer("--names", "-e", "def", "a.py", name, cwd=tmp_path) == (2, said % name)
+
+
+@pytest.mark.parametrize(
+    ("asked", "said"),
+    [
+        ("no/load", "no/load"),
+        ("load.py", "load.py"),
+        ("no load", "no load"),
+        ("load:1", "load"),
+        ("load*", None),
+        ("Dockerfile", "Dockerfile; same name: sub/Dockerfile"),
+    ],
+    ids=["slash", "suffix", "space", "location", "glob", "a-file-elsewhere"],
+)
+def test_a_mistyped_path_beside_the_files_of_e_leaves_them_searched(tmp_path, asked, said):
+    (tmp_path / "a.txt").write_text("KEY\n")
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "Dockerfile").write_text("FROM x\n")
+    line = "readdef: no such file or directory: %s\n" % said if said else "readdef: no file matches: %s\n" % asked
+    assert answer("-e", "KEY", asked, "a.txt", cwd=tmp_path) == (0, line + "a.txt:1:KEY\n")
 
 
 @pytest.mark.parametrize("args", [("plain",), ("-e", "plain"), ("a.py:1",), ()])
@@ -366,7 +402,8 @@ def test_no_hit_for_a_plain_name_suggests_the_near_defined_names(tmp_path):
     (tmp_path / "a.py").write_text("def run_server():\n    pass\n")
     assert answer("-e", "run_sevrer", "a.py", cwd=tmp_path) == (
         1,
-        "readdef: no hit: run_sevrer\nreaddef: not found: run_sevrer; near: run_server a.py:1\n",
+        "readdef: no hit: run_sevrer\nreaddef: not found: run_sevrer; near: run_server a.py:1\n"
+        + "== a.py:1-2 (not found: run_sevrer; showing run_server)\n1:def run_server():\n2:    pass\n",
     )
 
 
@@ -375,12 +412,14 @@ def test_no_hit_suggests_for_each_plain_name_the_pattern_holds(tmp_path):
     # An escaped character separates the names; it is not part of one.
     assert answer("-e", r"run_sevrer\(", "a.py", cwd=tmp_path) == (
         1,
-        "readdef: no hit: run_sevrer\\(\nreaddef: not found: run_sevrer; near: run_server a.py:1\n",
+        "readdef: no hit: run_sevrer\\(\nreaddef: not found: run_sevrer; near: run_server a.py:1\n"
+        + "== a.py:1-2 (not found: run_sevrer; showing run_server)\n1:def run_server():\n2:    pass\n",
     )
     # Of two names, each with nothing to say gets no line.
     assert answer("-e", "run_sevrer|other", "a.py", cwd=tmp_path) == (
         1,
-        "readdef: no hit: run_sevrer|other\nreaddef: not found: run_sevrer; near: run_server a.py:1\n",
+        "readdef: no hit: run_sevrer|other\nreaddef: not found: run_sevrer; near: run_server a.py:1\n"
+        + "== a.py:1-2 (not found: run_sevrer; showing run_server)\n1:def run_server():\n2:    pass\n",
     )
 
 

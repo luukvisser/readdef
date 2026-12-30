@@ -30,8 +30,8 @@ def test_a_name_that_is_not_there_exits_1_with_one_line(tmp_path, name, hint):
     (tmp_path / "a.py").write_text(SOURCES["a.py"][0])
     done = readdef(name, "a.py", cwd=tmp_path)
     line = "readdef: not found: %s%s%s\n" % (name, hint, " a.py:1" if hint else "")
-    if hint:  # a misspelled name gets the full command with the suggestion in its place
-        line += "tip: readdef plain a.py\n"
+    if hint:  # the only definition near the name is printed with the miss
+        line += block("a.py", SOURCES["a.py"][0], 1, 2).replace("\n", f" (not found: {name}; showing plain)\n", 1)
     assert (done.returncode, done.stdout, done.stderr) == (1, line, "")
 
 

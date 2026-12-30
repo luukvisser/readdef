@@ -4,8 +4,8 @@ same for every tool. headline_report.py turns the output into the tables.
 A request asks for one sampled function of size.py by name, in its file ("file"), in the folder of the unit it is in
 ("area", AREA_RULES) and in its project ("folder"). No tool is told anything else about the answer. The rules:
 
-    interface   each tool as its authors set an agent up: tilth, serena and pitlane as MCP servers; readdef,
-                ast-outline, probe, cona and octocode as commands.
+    interface   each tool as its authors set an agent up: tilth, serena, octocode and pitlane as MCP servers (octocode's
+                calls through its command line); readdef, ast-outline, probe and cona as commands.
     cut         an agent gets what Claude Code passes on. Command output over 30,000 characters (10,000 when the
                 command fails) and MCP results over 50,000 characters or 25,000 tokens are cut or replaced by a path:
                 https://code.claude.com/docs/en/tools-reference and https://code.claude.com/docs/en/mcp (2026-12-29).
@@ -59,7 +59,7 @@ AREA_RULES = {
 MANIFESTS = {"java": ("pom.xml",), "kotlin": ("build.gradle", "build.gradle.kts")}
 # No special tool: Claude Code's own Grep and Read, simulated by plain() by these rules.
 PLAIN = ("no tool: Grep, Read a window", "no tool: Grep, Read the file")
-WINDOW = 80  # lines of one Read: the median block agents read, habits.json
+WINDOW = 80  # lines of one Read
 GREP_LINES = 250  # Grep's default head_limit
 READ_BYTES = 100_000  # Read's 25,000 tokens a call, at 4 bytes a token
 READ_FILE_BYTES = 256 * 1024  # a larger file cannot be read whole
@@ -218,9 +218,10 @@ class Source:
         language = "cpp" if language == "c" and file.endswith((".cc", ".cpp", ".hpp")) else language
         rule = f"{{id: x, language: {language}, rule: {{any: [{rule}]}}}}"
         command = ["ast-grep", "scan", "--inline-rules", rule, "--json=compact", "--", file]
-        scan = subprocess.run(command, capture_output=True, check=False)
+        # No match is exit 0 too: any other is a failed run, not a file without comments.
+        scan = subprocess.run(command, capture_output=True, check=True)
         inside = {}  # line: the bytes of it that are comment
-        for match in json.loads(scan.stdout or b"[]"):
+        for match in json.loads(scan.stdout):
             start, end = match["range"]["start"], match["range"]["end"]
             for i in range(start["line"], end["line"] + 1):
                 line = self.lines[i] if i < len(self.lines) else b""
@@ -432,7 +433,7 @@ def main():
     language, listing, out, *chosen = sys.argv[1:]
     files = [f for f in pathlib.Path(listing).read_bytes().decode().split("\0") if f and pathlib.Path(f).is_file()]
     items, total = size.drawn(language, files)
-    tools = Tools(language, chosen or [*TOOLS, *PLAIN])
+    tools = Tools(language, [*(chosen or TOOLS), *PLAIN])
     places = os.environ.get("BENCH_PLACES", ",".join(PLACES)).split(",")
     sizes = collections.Counter()  # folder: sampled files under it
     for file in files:

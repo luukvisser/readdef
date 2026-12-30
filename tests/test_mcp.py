@@ -9,7 +9,7 @@ import sys
 import tomllib
 
 import pytest
-from helpers import READDEF, ROOT, needs_scripts
+from helpers import READDEF, ROOT, block, needs_scripts
 
 pytestmark = needs_scripts
 
@@ -135,6 +135,9 @@ def test_initialize(client):
     assert result["serverInfo"] == {"name": "readdef", "version": "1"}
     assert result["protocolVersion"] == "2025-06-18"
     assert "tools" in result["capabilities"]
+    # Every session pays for it, also one that never uses the tool.
+    said = result["instructions"]
+    assert len(said) <= 250 and said.startswith("Reading code") and "search for the `read` tool" in said
 
 
 def test_tools_list(client):
@@ -215,8 +218,8 @@ def test_the_string_form_keeps_the_value_checks(client):
     assert failed and "NUL" in text
     text, failed = client.call({"names": "-x"})
     assert failed and "starts with '-'" in text
-    text, failed = client.call({"calls": "greet", "pattern": "x"})
-    assert failed and "does not go with" in text
+    text, failed = client.call({"calls": "-x", "pattern": "x"})
+    assert failed and "starts with '-'" in text
 
 
 def test_heading(client):
@@ -290,7 +293,6 @@ def test_outline_goes_without_calls_and_pattern(client):
     for arguments in (
         {"outline": ["sample.py"], "calls": ["greet"]},
         {"outline": ["sample.py"], "pattern": "x"},
-        {"outline": ["sample.py"], "paths": ["."]},
         {"outline": [""]},
         {"outline": ["-h"]},
     ):
@@ -349,6 +351,158 @@ def test_outline_takes_paths_that_only_repeat_its_files(client):
     assert (failed, text[:13]) == (False, "== sample.py\n"), text
     text, failed = client.call({"outline": ["sample.py"], "paths": ["notes.md"]})
     assert failed and "give names with it" in text, text
+
+
+def test_lines_of_a_printed_class_are_not_named_to_read_next(command, tree):
+    attributes = "".join(f"    a{n} = '{'x' * 40}'\n" for n in range(12))
+    source = "class C:\n" + attributes + "\n    def m(self):\n        pass\n"
+    (tree / "c.py").write_text(source)
+    whole = block("c.py", source, 1, 16)
+    client = Client(command, tree, {"READDEF_MAX_CHARS": str(len(whole) + 10)})
+    try:
+        for arguments in (
+            {"names": ["C", "m"], "paths": ["c.py"]},
+            {"names": ["C"], "paths": ["c.py"], "locations": ["c.py:15-16"]},
+        ):
+            assert client.call(arguments) == (whole, False), arguments
+    finally:
+        client.close()
+
+
+def test_paths_beside_locations_with_nothing_to_look_up_is_not_printed(client):
+    plain = client.call({"locations": ["sample.py:6"]})[0]
+    note = "readdef: paths ignored: with no name to look up there; give a file to print in locations\n"
+    for paths in (["other.py"], ["sample.py"], ["."]):
+        assert client.call({"locations": ["sample.py:6"], "paths": paths}) == (note + plain, False), paths
+
+
+def test_paths_is_not_printed_when_every_name_has_its_own_file(client, tree):
+    (tree / "other.py").write_text("def unrelated():\n    pass\n")
+    note = "readdef: paths ignored: with no name to look up there; give a file to print in locations\n"
+    for names in (["sample.py:greet"], ["sample.py:6"], ["sample.py:Greeter::greet"]):
+        plain = client.call({"names": names})[0]
+        assert "unrelated" not in plain, plain
+        assert client.call({"names": names, "paths": ["other.py"]}) == (note + plain, False), names
+    # A bare name beside it is looked up there, and a container before `::` is no file.
+    for names in (["sample.py:greet", "unrelated"], ["Greeter::unrelated"]):
+        text = client.call({"names": names, "paths": ["other.py"]})[0]
+        assert "unrelated" in text and "paths ignored" not in text, (names, text)
+
+
+def test_a_path_in_calls_with_nothing_to_look_up_is_said(client):
+    note = "readdef: paths ignored: with no name to look up there; give a file to print in locations\n"
+    plain = client.call({"locations": ["sample.py:6"]})[0]
+    assert client.call({"locations": ["sample.py:6"], "calls": ["./sample.py"]}) == (note + plain, False)
+
+
+def test_the_note_about_paths_is_within_the_output_limit(command, tree):
+    (tree / "big.py").write_text("def big():\n" + "    x = 1\n" * 200)
+    client = Client(command, tree, {"READDEF_MAX_CHARS": "1500"})
+    try:
+        text, failed = client.call({"locations": ["big.py"], "paths": ["."]})
+    finally:
+        client.close()
+    assert not failed and text.startswith("readdef: paths ignored") and len(text) <= 1500, (len(text), text)
+
+
+def test_calls_of_a_bare_folder_name_say_how_to_give_the_folder(client, tree):
+    (tree / "nodir").mkdir()
+    text = client.call({"calls": ["nodir"]})[0]
+    assert "nodir is also a folder: to search in it write ./nodir" in text, text
+
+
+def test_calls_that_are_all_files_name_the_mcp_argument(client):
+    text, failed = client.call({"calls": ["gone.py"]})
+    assert failed and '(MCP: "calls": ["target"])' in text, text
+
+
+def test_outline_takes_and_ignores_paths_that_are_folders_holding_its_files(client, tree):
+    (tree / "sub" / "deep").mkdir(parents=True)
+    (tree / "sub" / "deep" / "more.py").write_text("def more():\n    return 2\n")
+    for outline, paths in (
+        (["sample.py"], ["."]),
+        (["sample.py"], [str(tree)]),
+        ([str(tree / "sample.py")], ["./"]),
+        (["sample.py:6-13"], ["."]),
+        (["sub/deep/more.py"], ["sub"]),
+        (["sub/deep/more.py"], ["sub/deep/", str(tree / "sub")]),
+        (["sample.py", "sub/deep/more.py"], ["sub", "sample.py"]),
+    ):
+        plain, failed = client.call({"outline": outline})
+        assert not failed and "== " in plain, plain
+        assert client.call({"outline": outline, "paths": paths}) == (plain, False), (outline, paths)
+    # A location beside it is read from its own file, and the folder is not printed whole.
+    arguments = {"outline": ["sample.py"], "locations": ["notes.md:5-8"]}
+    assert client.call({**arguments, "paths": ["."]}) == client.call(arguments)
+
+
+def test_outline_takes_paths_that_hold_its_files_through_symlinks_or_as_written(client, tree):
+    (tree.parent / "out").mkdir()
+    (tree.parent / "out" / "o.py").write_text("def o():\n    return 1\n")
+    (tree / "src").mkdir()
+    (tree / "src" / "lo.py").symlink_to("../../out/o.py")
+    (tree / "linked").symlink_to("../out")
+    (tree.parent / "project_link").symlink_to(tree)
+    for outline, paths in (
+        (["src/lo.py"], ["src"]),
+        (["src/lo.py"], ["."]),
+        (["linked/o.py"], ["."]),
+        (["linked/o.py"], ["linked"]),
+        (["src/lo.py:1-2"], ["src"]),
+        (["sample.py"], [str(tree.parent / "project_link")]),  # the same folder only once symlinks are followed
+    ):
+        plain, failed = client.call({"outline": outline})
+        assert not failed and "== " in plain, plain
+        assert client.call({"outline": outline, "paths": paths}) == (plain, False), (outline, paths)
+
+
+def test_a_deleted_working_folder_refuses_relative_paths_and_keeps_the_server(command, tmp_path, tree):
+    (tmp_path / "gone").mkdir()
+    client = Client(command, tmp_path / "gone")
+    try:
+        assert client.request("ping")["result"] == {}
+        (tmp_path / "gone").rmdir()
+        for outline, paths in (([str(tree / "sample.py")], ["."]), (["sample.py"], [str(tree)])):
+            text, failed = client.call({"outline": outline, "paths": paths})
+            assert failed and "give names with it" in text and "Traceback" not in text, text
+        assert client.request("ping")["result"] == {}
+    finally:
+        client.close()
+
+
+def test_outline_refuses_paths_that_do_not_hold_its_files(client, tree):
+    (tree / "sub").mkdir()
+    (tree / "sub" / "extra.py").write_text("def extra():\n    return 1\n")
+    (tree / "sam").mkdir()
+    for outline, paths in (
+        (["sample.py"], ["sub"]),
+        (["sample.py"], [".", "sub"]),
+        (["sample.py"], [".", "notes.md"]),
+        (["sample.py"], ["sam"]),  # a folder whose name starts the file's
+        (["sample.py"], ["no_such_folder"]),
+        (["no_such.py"], ["."]),
+        (["sub/extra.py"], ["sample.py"]),
+    ):
+        text, failed = client.call({"outline": outline, "paths": paths})
+        assert failed and "give names with it" in text, (outline, paths, text)
+
+
+def test_a_folder_in_paths_beside_outline_still_limits_where_names_are_looked_up(client, tree):
+    (tree / "sub").mkdir()
+    (tree / "sub" / "extra.py").write_text("def greet():\n    return 1\n")
+    text, failed = client.call({"outline": ["sample.py"], "names": ["greet"], "paths": ["sub"]})
+    assert not failed
+    assert "== sub/extra.py:1-2\n" in text and "== sample.py:6-8\n" not in text, text
+
+
+def test_the_only_definition_of_a_name_is_an_answer_of_the_tool(client):
+    text, failed = client.call({"names": ["sample.Greeter"]})
+    assert not failed
+    assert text.startswith(
+        "readdef: not found: sample.Greeter; found: Greeter sample.py:11\n"
+        "== sample.py:11-13 (not found: sample.Greeter; showing Greeter)\n"
+        "11:class Greeter:\n"
+    ), text
 
 
 def test_the_location_the_outline_error_names_prints_the_lines(client):
@@ -501,7 +655,6 @@ def test_bad_input(client):
         {"names": ["greet"], "pattern": "x"},
         {"names": [""]},
         {"bogus": 1},
-        {"calls": ["greet"], "pattern": "x"},
         {"calls": [""]},
     ):
         text, failed = client.call(arguments)
@@ -512,9 +665,15 @@ def test_bad_input(client):
 def test_calls_errors_show_one_valid_example(client):
     text, failed = client.call({"calls": ["greet"], "outline": ["sample.py"]})
     assert failed and 'e.g. {"calls": ["async_load"]}' in text
-    text, failed = client.call({"calls": ["greet"], "pattern": "x"})
-    assert failed and 'e.g. {"calls": ["async_load"]}' in text
-    for value in ("sample.py:1", "no/such.py", 'sample.py:8:    return f"hello {name}"'):
+    for value in (
+        "sample.py:1",
+        "/q/repo/sample.py:6-8",
+        "no/such.py",
+        "/q/repo/sample.py:8:",
+        'sample.py:8:    return f"hello {name}"',
+        "/q/repo/x.py:534:await loader.load(hass)",
+        "/q/repo/x.py:load: await loader.load(hass)",
+    ):
         text, failed = client.call({"calls": [value]})
         assert failed, value
         assert "calls takes names" in text and 'e.g. "calls": ["async_load"]' in text
@@ -853,6 +1012,53 @@ def test_calls_takes_the_name_of_a_result_line(client, tree):
     assert not with_location[1] and up[0] in with_location[0] and "== app.py:1-2\n" in with_location[0]
 
 
+@pytest.mark.parametrize(
+    "value",
+    [
+        "/q/repo/app.py:1: build",
+        "/q/repo/app.py:1:build",
+        "/q/repo/app.py:load: build",
+        "/q/repo/app.py:1-200: build",
+        "HEAD:src/app.py:6: Loader.build",
+    ],
+)
+def test_calls_takes_the_name_after_its_place(client, tree, value):
+    (tree / "app.py").write_text(CALLERS_PY)
+    # The path of the value does not narrow the search: it is of no file here, and the calls are found.
+    assert client.call({"calls": [value]}) == ("app.py:6: load:     return build()\n", False)
+
+
+def test_calls_with_pattern_runs_both(client, tree):
+    (tree / "app.py").write_text(CALLERS_PY)
+    plain, failed = client.call({"pattern": "def main"})
+    calls, also_failed = client.call({"calls": ["build"]})
+    assert not failed and not also_failed
+    both, failed = client.call({"pattern": "def main", "calls": ["build"]})
+    assert not failed and plain.strip() in both and calls in both
+    assert both.index(plain.strip()) < both.index(calls)
+    assert client.call({"pattern": "def main", "calls": []}) == (plain, False)
+
+
+@pytest.mark.parametrize("asked", [{"names": ["build"]}, {"locations": ["app.py:1-2"]}, {"pattern": "return 1"}])
+def test_calls_does_not_print_a_candidate_again(client, tree, asked):
+    (tree / "app.py").write_text(CALLERS_PY)
+    text, failed = client.call({**asked, "calls": ["buil"], "paths": ["app.py"]})
+    assert not failed and "near: build " in text and text.count("return 1") == 1, text
+
+
+def test_a_path_in_calls_is_taken_as_one_of_paths(client, tree):
+    (tree / "app.py").write_text(CALLERS_PY)
+    (tree / "other").mkdir()
+    (tree / "other" / "more.py").write_text("def again():\n    return build()\n")
+    narrowed = client.call({"calls": ["build"], "paths": ["other"]})
+    assert not narrowed[1] and narrowed[0].startswith("other/more.py:2: again:     return build()\n")
+    assert "such as app.py (not printed)" in narrowed[0]
+    assert client.call({"calls": ["build", "other"]}) == narrowed
+    assert client.call({"calls": ["build", "other/more.py"]}) == narrowed
+    said, failed = client.call({"calls": ["other/more.py"]})
+    assert failed and "calls takes names" in said
+
+
 def test_the_tool_description_and_agents_text_name_patterns(client, command, tree):
     reply = client.request("tools/list")
     names = reply["result"]["tools"][0]["inputSchema"]["properties"]["names"]["description"]
@@ -893,3 +1099,92 @@ def test_style_code_leaves_comment_lines_out_of_the_source(client, tree):
     assert not failed and "# why" not in text and "--- outline ---\n== c.py\n1-3 def g():" in text, text
     text, failed = client.call({"outline": ["c.py"], "style": "code"})
     assert failed and "outline prints none" in text
+
+
+IGNORED = "readdef: paths ignored: with no name to look up there; give a file to print in locations\n"
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "my dir/gone.py:greet",
+        "my dir/*.py:greet",
+        "my dir/gone.py:12",
+        "my dir/gone:1-3",
+        "my dir/gone.py:Greeter::greet",
+        # The file is there and has no suffix readdef knows.
+        "my dir/script:greet",
+        # No space: a file, whether or not it is there.
+        "gone:greet",
+        # Spaces after the colon, but none in the FILE.
+        "gone.py:greet, other",
+        # Read as a path: nothing is looked up.
+        "my dir/gone.py: greet",
+        "my dir/*.py: greet",
+        "my dir/Makefile:greet",
+        "my dir/A.PY:greet",
+    ],
+)
+def test_a_name_with_its_own_file_is_not_looked_up_in_paths(client, tree, name):
+    (tree / "other.py").write_text("def unrelated():\n    pass\n")
+    (tree / "my dir").mkdir()
+    (tree / "my dir" / "script").write_text("text\n")
+    text = client.call({"names": [name], "paths": ["other.py"]})[0]
+    assert text.startswith(IGNORED) and "unrelated" not in text, text
+
+
+@pytest.mark.parametrize(
+    "name",
+    [
+        "Step 1: Install",
+        "Part two: the rest.py",
+        # A space only after the colon: a heading, also behind what ends as a file does.
+        "config.py: options",
+        "package.json: scripts",
+        "README.md: layout",
+        "docs/a.py: greet",
+        # A space in the FILE and after the colon.
+        "Read config.py: options",
+        "Use a.py:greet, other",
+        # Read as FILE:LINE or FILE:NAME of a file that is not there: the Markdown file is printed whole.
+        "Chapter 3:16",
+        "At 10:30",
+        "Use a.py:greet",
+    ],
+)
+def test_a_text_with_a_colon_and_spaces_is_looked_up_in_paths(client, tree, name):
+    (tree / "doc.md").write_text(f"# {name}\n\nbody of it\n")
+    text, failed = client.call({"names": [f"# {name}"], "paths": ["doc.md"]})
+    assert not failed and "body of it" in text and "paths ignored" not in text, text
+    text, failed = client.call({"names": [name], "paths": ["doc.md"]})
+    assert not failed and "body of it" in text and "paths ignored" not in text, text
+
+
+@pytest.mark.parametrize("name", ["Chapter 3:16", "At 10:30", "gone file.py:2", "gone file.py:greet", "Use a.py:greet"])
+@pytest.mark.parametrize("path", ["docs", "other.py"])
+def test_paths_without_markdown_are_left_out_beside_a_text_with_a_colon(client, tree, name, path):
+    (tree / "other.py").write_text("def unrelated():\n    pass\n")
+    (tree / "docs").mkdir()
+    (tree / "docs" / "a.py").write_text("def unrelated():\n    pass\n")
+    text = client.call({"names": [name], "paths": [path]})[0]
+    assert text.startswith(IGNORED) and "unrelated" not in text, text
+
+
+def test_paths_left_out_beside_an_outline_are_said(client, tree):
+    (tree / "other.py").write_text("def unrelated():\n    pass\n")
+    arguments = {"names": ["sample.py:greet"], "outline": ["sample.py"]}
+    plain = client.call(arguments)[0]
+    assert client.call({**arguments, "paths": ["other.py"]}) == (IGNORED + plain, False)
+    for paths in (["sample.py"], ["."]):
+        assert client.call({**arguments, "paths": paths}) == (plain, False), paths
+
+
+@pytest.mark.parametrize("variable", ["READDEF_NOTE", "READDEF_OUTLINE", "READDEF_CALLS"])
+@pytest.mark.parametrize("stay_alive", ["0", "1"])
+def test_variables_of_the_server_are_not_passed_on_to_readdef(command, tree, variable, stay_alive):
+    client = Client(command, tree, {variable: '["sample.py"]', "READDEF_STAY_ALIVE": stay_alive})
+    try:
+        text, failed = client.call({"names": ["CONSTANT"]})
+    finally:
+        client.close()
+    assert not failed and text == block("sample.py", SAMPLE_PY, 3, 3), text

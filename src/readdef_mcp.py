@@ -61,31 +61,27 @@ USAGE = (
 
 # What --agents prints; docs/agents.md shows the same text.
 AGENTS = (
-    "When reading code, use the `mcp__readdef__read` tool to print a whole function or class by name instead of Read "
-    "with line ranges; give all names you need in one call. For a definition whose name you know, use "
-    "`names`, not Grep. A name may hold `*` and `?` patterns, as in `*Backchannel` or `test_*`. Ask for a name rather "
-    "than a whole file or folder, which print everything in them.\n"
-    "To list where a name is called, give `calls`: one `path:line: name: text` line per call, naming the function "
-    "around it, not the code around each.\n"
-    "To see a file's or folder's definitions before printing one, give `outline`: a `== path` line per file, then "
-    "one line per definition with its line range (read it as FILE:A-B), without bodies; signatures for named files, "
-    "names for folders, and `style` forces either. Outline the folders you need, not the root. Give `names` and "
-    "`locations` you already know in the same call.\n"
-    "A file at a git revision is REF:path in `locations`, `paths` or `outline`, as in HEAD:src/a.py.\n"
-    "Use Grep to find where a word occurs. Give lines you already know as FILE:A-B in `locations`, in the same "
-    "call as the names. Use Read for a file you are about to edit, an image or PDF, or a long file you need whole. "
-    "Keep each call to a few definitions: its output counts against your context."
+    "When the task quotes an error message or text from the code, your first call is `mcp__readdef__read` with "
+    "`pattern` set to its fixed words (for `unknown mode 'x'` search `unknown mode`), not Grep.\n"
+    "To read code, use that tool instead of Read with line ranges, and give all you need in one call: `names` for "
+    "definitions you know, not Grep (`*Backchannel` or `test_*` match a family), `locations` for lines you know, "
+    "`calls` for where a name is called, `outline` only when you do not know the names.\n"
+    "Use Read for a file you are about to edit, an image or PDF, or a long file you need whole. "
+    "Ask for names rather than whole files or folders: output counts against your context."
+)
+
+# The initialize result's instructions: a harness that defers tools still shows these, so they say when to search for
+# the tool. Every session pays for them.
+INSTRUCTIONS = (
+    "Reading code or Markdown: definitions, sections, text hits or line ranges. "
+    "Before sed, cat, grep or Read for that, search for the `read` tool."
 )
 
 TOOL = {
     "name": "read",
     "description": (
-        "Print whole definitions (functions, classes, constants) and Markdown sections, with line numbers: by "
-        "name, by FILE:LINE or FILE:A-B range, or around each regex hit. Replaces Read with line ranges and sed -n. "
-        "For where a word occurs, use rg. "
-        "To see what a big file or folder holds, give `outline` first, then print only the parts you need as "
-        "FILE:A-B. To find where a name is called, give `calls`. For a name every component or plugin repeats, "
-        "pass its folder in `paths` first."
+        "Print whole definitions and Markdown sections, with line numbers, by name, line or regex. "
+        "Replaces Read with line ranges and sed -n."
     ),
     "inputSchema": {
         "type": "object",
@@ -94,58 +90,53 @@ TOOL = {
                 "type": "array",
                 "items": {"type": "string"},
                 "description": (
-                    "Definition names, Class.method, '# Heading' or a release like '1.2.3' or 'Unreleased'. "
-                    "FILE:NAME looks in that file only. "
-                    "`*`/`?` match a family, as in '*Backchannel' or 'test_*'."
+                    "Definitions, Class.method, '# Heading' or a changelog release ('1.2.3', 'Unreleased'). "
+                    "FILE:NAME looks in that file only. `*`/`?` match a family, as in '*Backchannel' or 'test_*'."
                 ),
             },
             "locations": {
                 "type": "array",
                 "items": {"type": "string"},
                 "description": (
-                    "FILE:LINE, FILE:A-B,C-D or FILE: the definition around the line, those lines, or the whole file."
-                    " A range runs on to the end of a function starting in it (to 250 lines). FILE may be a glob,"
-                    " a folder (files printed whole), or REF:path at a git revision."
+                    "FILE:LINE (the definition around it), FILE:A-B,C-D (those lines; a function starting in them is"
+                    " finished, to 250 lines) or FILE (whole). FILE may be a glob, a folder or REF:path at a git"
+                    " revision (HEAD:src/a.py; also in paths and outline)."
                 ),
             },
             "pattern": {
                 "type": "string",
-                "description": (
-                    'Regex: the function or Markdown section around each hit; with style "names", one line'
-                    " per hit. Not with names."
-                ),
+                "description": "Regex: the function or section around each hit. Not with names.",
             },
             "calls": {
                 "type": "array",
                 "items": {"type": "string"},
                 "description": (
-                    'Names to list the calls of, e.g. ["async_load"] (Class.method matches the last name), one'
-                    " path:line: name: text line per call, with the function around it named. With names and"
-                    " locations; not with pattern."
+                    "Bare names, no file (narrow with paths): one path:line: caller: text line per call."
+                    " Class.method matches the last name."
                 ),
             },
             "outline": {
                 "type": "array",
                 "items": {"type": "string"},
                 "description": (
-                    'Files, FILE:A-B or folders to outline, e.g. ["src/a.py"]: definitions with line ranges, no'
-                    " bodies; signatures for named files, names for folders. Not with calls or pattern."
+                    "Files, FILE:A-B or folders (not the root): definitions with line ranges, no bodies; signatures"
+                    " for files, names for folders. Not with calls or pattern."
                 ),
             },
             "style": {
                 "type": "string",
                 "enum": ["names", "signatures", "code"],
                 "description": (
-                    'With outline: "names" or "signatures" forces that style; with pattern, "names" gives one line'
-                    ' per hit. "code" drops comment lines.'
+                    '"names" or "signatures" forces the outline style; "names" with pattern: one line per hit.'
+                    ' "code" drops comment lines.'
                 ),
             },
             "paths": {
                 "type": "array",
                 "items": {"type": "string"},
                 "description": (
-                    "Files, folders or globs to look in; default: the current folder. Hidden files"
-                    " too, gitignored ones not."
+                    "Files, folders or globs where names, calls and pattern are looked up; default: the current"
+                    " folder, gitignored files skipped. For a name every component or plugin repeats, give its folder."
                 ),
             },
         },
@@ -163,11 +154,16 @@ DOTTED = rf"{IDENT.pattern}(?:(?:{SEPARATOR.pattern}){IDENT.pattern})*"
 # The start of a result line of `calls`, "path:line: name: text", given back as a value of `calls`: the name in it, of
 # the function around that call, is the one asked. A path holds one colon at most, as REF:path does.
 RESULT_LINE = re.compile(rf"(?:[^:]+:)?[^:]+:\d+: ({DOTTED}): ")
+# A name after its place, "path:line: name", "path:A-B: name" or "path:name: name": the last name is the one asked. The
+# path does not narrow the search: it says where the name is, and its calls can be in any file.
+PLACED_NAME = re.compile(rf"(?:[^:]+:)?[^:]+:(?:\d+(?:-\d+)?: ?|{DOTTED}: )({DOTTED})")
 # Between the arguments for definitions and those of what follows them, the outline or the calls: no value holds a NUL.
 OUTLINE = "\0outline"
 CALLS = "\0calls"
-# The variable that gives readdef the arguments after each of the two.
-FOLLOWING = {OUTLINE: "READDEF_OUTLINE", CALLS: "READDEF_CALLS"}
+# Before a line that readdef prints first, so that it is within the output limit.
+NOTE = "\0note"
+# The variable that gives readdef the arguments after each marker; NOTE's comes last, so it is taken off first.
+FOLLOWING = {NOTE: "READDEF_NOTE", OUTLINE: "READDEF_OUTLINE", CALLS: "READDEF_CALLS"}
 OUTLINE_LINES = re.compile(r":-?\d[-\d,:]*$")  # the lines of a FILE:A-B
 
 
@@ -180,19 +176,92 @@ def timeout_s() -> float:
     return value if 0 < value <= LONGEST_S else TIMEOUT_S  # no nan: it compares false
 
 
+def says_where(path: str, outline: list[str]) -> bool:
+    """Whether `path` is one of the files of `outline`, or a folder that holds one, by the paths as written or with
+    their symlinks followed. Relative ones are of the current folder, which is readdef's too; False when that folder
+    is gone and one cannot be resolved.
+    """
+    outlined = [OUTLINE_LINES.sub("", value) for value in outline]
+    for resolve in (os.path.abspath, os.path.realpath):
+        try:
+            target = resolve(path)
+            files = [resolve(value) for value in outlined]
+        except OSError:  # getcwd() of a relative path
+            return False
+        inside = os.path.join(target, "")
+        if target in files or any(file.startswith(inside) and os.path.exists(file) for file in files):
+            return True
+    return False
+
+
+def is_path(value: str) -> bool:
+    """Whether a value of `calls` is a path and no name: it has a `/` and no line, or names a file or folder and is
+    not spelled as a bare name, which a folder can share.
+    """
+    if "/" in value:
+        return not OUTLINE_LINES.search(value)
+    return not IDENT.fullmatch(value) and "\0" not in value and os.path.exists(value)
+
+
+def call_name(value: str) -> str:
+    """A value of `calls`, or the name in it when it is a result line or a name after its place."""
+    m = RESULT_LINE.match(value) or PLACED_NAME.fullmatch(value)
+    return m[1] if m else value
+
+
+def core_module() -> ModuleType:
+    """readdef_core of the file beside this one."""
+    folder = os.path.dirname(os.path.realpath(__file__))
+    if folder not in sys.path:
+        sys.path.append(folder)  # last: no file beside this one stands for a module of Python's
+    import readdef_core  # noqa: PLC0415 - here: only when a call or the stay-alive backend needs it
+
+    return readdef_core
+
+
+def looked_names(names: list[str], others: list[str]) -> list[str]:
+    """Those of `names` that readdef looks up in `paths`, as its core reads each: not a FILE:NAME, a FILE:LINE or a
+    path, which say where themselves. `others` are the other values that are arguments of the same run.
+    """
+    core = core_module()
+    markdown = any(value.lower().endswith(core.MARKDOWN) and os.path.isfile(value) for value in [*names, *others])
+    return [name for name in names if "\0" not in name and core.looked_up(name, markdown=markdown)]
+
+
+def paths_note(args: dict) -> str:
+    """The line for a path of `paths`, or one in `calls`, that check() leaves out because nothing is looked up there;
+    none for paths that only say where the files of `outline` are.
+    """
+    values = {key: args.get(key) or [] for key in ("names", "locations", "calls", "paths", "outline")}
+    values = {key: [value] if isinstance(value, str) else value for key, value in values.items()}
+    calls = [call_name(value) for value in values["calls"]]
+    if (
+        not (values["paths"] or any(map(is_path, calls)))
+        or (values["outline"] and all(says_where(path, values["outline"]) for path in values["paths"]))
+        or args.get("pattern") is not None
+        or not all(map(is_path, calls))
+        or looked_names(values["names"], [*values["locations"], *values["paths"]])
+    ):
+        return ""
+    return "readdef: paths ignored: with no name to look up there; give a file to print in locations"
+
+
 def check(args: object) -> list[str]:
     """The readdef arguments for the tool's arguments, or ValueError saying what is wrong.
 
     No name, location or path may start with "-": readdef reads a leading dash as its own option ("-e" switches
     the whole call to pattern search, "--near" is stripped, "-h" prints its usage and exits 0), never as a name.
     A file whose name starts with "-" is named "./name". A pattern is safe: it stands directly after "-e",
-    which takes it as its argument. A `calls` value must be a bare name, not a path or a FILE:LINE; of a result line
-    of `calls` the name is taken. `calls` goes with `names` and `locations`, not with `outline` or `pattern`; with
-    `locations`, CALLS and the names and paths for --call-lines follow the others. An `outline` value is a file, a
+    which takes it as its argument. A `calls` value must be a name or a path, not a FILE:LINE; of a result line
+    of `calls`, or of a name after its place, the name is taken, and a path in `calls` goes to `paths`. `calls` goes
+    with `names`, `locations` and `pattern`, not with `outline`; with `locations` or `pattern`, CALLS and the names
+    and paths for --call-lines follow the others. An `outline` value is a file, a
     FILE:A-B or a folder; `style` forces the outline style; "names" and "signatures" are ignored without `outline`
     or `pattern`. `outline` goes with `names` and `locations`, not with `calls` or `pattern`; then OUTLINE and the
     arguments of --outline follow the others. `paths` says where names are looked up; without names it may only
-    repeat files of `outline`, or say where `calls` looks.
+    repeat files of `outline` or name folders that hold them, which is then left out, or say where `calls` looks.
+    With nothing to look up there (no calls or pattern, and no name without its own file) it is ignored, as
+    paths_note() says.
     One non-empty string given for `names`, `locations`, `paths`, `calls` or `outline` is read as a list of
     that one string, not split; every check below applies to it as to a list element.
     """
@@ -237,22 +306,17 @@ def check(args: object) -> list[str]:
         raise ValueError('style "signatures" goes with outline only; with pattern give "names" or no style')
     if not names and not locations and not calls and not outline and pattern is None:
         raise ValueError("give at least one of names, locations, calls, outline or pattern")
-    if calls and (outline or pattern is not None):
-        raise ValueError('calls does not go with outline or pattern; e.g. {"calls": ["async_load"]}')
-    if outline and (calls or pattern is not None):
+    if outline and (args.get("calls") or pattern is not None):
         raise ValueError(
             "outline does not go with calls or pattern; give those in a call of their own,"
             ' e.g. {"calls": ["async_load"]}'
         )
-    if outline and paths and not names:
-        outlined = {os.path.normpath(OUTLINE_LINES.sub("", v)) for v in outline}
-        if any(os.path.normpath(path) not in outlined for path in paths):
-            raise ValueError(
-                "paths says where names are looked up, so give names with it, or give the path in outline, e.g."
-                ' {"outline": ["src/a.py"]}'
-            )
-        paths = []  # they only repeat what is outlined, and as a path alone would be printed whole
-    calls = [line[1] if (line := RESULT_LINE.match(value)) else value for value in calls]
+    calls = [call_name(value) for value in calls]
+    if where := [value for value in calls if is_path(value)]:
+        calls = [value for value in calls if value not in where]
+        paths = list(dict.fromkeys([*paths, *where]))
+        if not (calls or names or locations or outline or pattern is not None):
+            raise ValueError(f'calls takes names; give the name with {where[0]!r}, e.g. "calls": ["async_load"]')
     for value in calls:
         if not all(IDENT.fullmatch(part) for part in SEPARATOR.split(value)):
             raise ValueError(f'calls takes names, not {value!r}; e.g. "calls": ["async_load"]')
@@ -260,13 +324,24 @@ def check(args: object) -> list[str]:
         raise ValueError("names and pattern do not go together")
     if any(UNSENDABLE.search(v) for v in [*names, *locations, *paths, *calls, *outline, pattern or ""]):
         raise ValueError("a name, location, pattern, path or outline file holds a NUL or a lone surrogate")
+    if outline and paths and not names:
+        if not all(says_where(path, outline) for path in paths):
+            raise ValueError(
+                "paths says where names are looked up, so give names with it, or give the path in outline, e.g."
+                ' {"outline": ["src/a.py"]}'
+            )
+        paths = []  # they only say where the outlined files are, and as a path alone would be printed whole
+    looked = looked_names(names, [*locations, *paths]) if paths else []
+    if not looked and not calls and pattern is None:
+        paths = []  # nothing is looked up in them, and beside locations readdef would print them whole
     code = ["--code"] if style == "code" else []  # for what prints source; an outline keeps its own style
     if pattern is not None:
-        return ["-e", pattern, *(["--names"] if style == "names" else []), *code, *locations, *paths]
+        found = ["-e", pattern, *(["--names"] if style == "names" else []), *code, *locations, *paths]
+        return [*found, CALLS, *calls, *paths] if calls else found
     if calls:
         if locations:
             # Not as `--call-lines` on the command line, which takes a file before it as a limit and does not print it.
-            return [*code, *names, *locations, *(paths if names else []), CALLS, *calls, *paths]
+            return [*code, *names, *locations, *(paths if looked else []), CALLS, *calls, *paths]
         return [*code, *names, "--call-lines", *calls, *paths]
     if outline:
         files = [*([f"--{style}"] if style in ("names", "signatures") else []), *outline]
@@ -350,11 +425,7 @@ def _preload() -> ModuleType:
         # A module this Python cannot import stays lazy: the worker imports it then, as the command does.
         with contextlib.suppress(Exception):
             importlib.import_module(name)
-    folder = os.path.dirname(os.path.realpath(__file__))
-    if folder not in sys.path:
-        sys.path.append(folder)  # last: no file beside this one stands for a module of Python's
-    import readdef_core  # noqa: PLC0415 - here: only when the stay-alive backend is chosen
-
+    readdef_core = core_module()
     for value in vars(readdef_core).values():
         if type(value) is readdef_core.Lazy:
             value.pattern  # noqa: B018 - the access compiles the pattern, which re's cache and the instance keep
@@ -658,10 +729,14 @@ def _tool_call(ident: object, params: dict) -> dict | _Start:
     """The read call to run, its argument error as a tool result, or the unknown-tool error."""
     if params.get("name") != TOOL["name"]:
         return error(ident, -32602, "unknown tool")
+    args = params.get("arguments", {})
     try:
-        return _Start(ident, check(params.get("arguments", {})))
+        argv = check(args)
     except ValueError as e:
         return _result(ident, str(e), True)
+    if note := paths_note(args):
+        argv = [*argv, NOTE, note]
+    return _Start(ident, argv)
 
 
 def handle(message: object) -> dict | _Start | None:
@@ -681,6 +756,7 @@ def handle(message: object) -> dict | _Start | None:
             "protocolVersion": version if version in VERSIONS else VERSIONS[-1],
             "capabilities": {"tools": {}},
             "serverInfo": {"name": "readdef", "version": "1"},
+            "instructions": INSTRUCTIONS,
         }
     elif method == "ping":
         result = {}

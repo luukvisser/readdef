@@ -83,6 +83,7 @@ def speed(new, old, chosen):
 
 def context(new, old, chosen):
     """The same for context.py."""
+    same("context project", old["project"], new["project"])
     carried = kept(old["tools"], chosen)
     new["tools"].update(carried)
     return new, sorted(carried)
@@ -100,7 +101,9 @@ def headline(new, old, chosen, where):
         carried = kept(found, chosen)
         row["tools"].update(carried)
         taken.update(carried)
-    new["summary"]["tools"] = [tool for tool in TOOLS if tool in {*new["summary"]["tools"], *taken}]
+    listed = new["summary"]["tools"]  # also the lines with no special tool, which are never carried
+    new["summary"]["tools"] = [tool for tool in TOOLS if tool in {*listed, *taken}]
+    new["summary"]["tools"] += [tool for tool in listed if tool not in TOOLS]
     return new, sorted(taken)
 
 

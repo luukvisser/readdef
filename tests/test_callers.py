@@ -1,7 +1,7 @@
 """readdef --callers NAME... [PATH...]: the function around each call of a name, matched by its last name."""
 
 import pytest
-from helpers import USAGE, answer, capped
+from helpers import USAGE, answer, block, capped
 
 PYTHON = """\
 import os
@@ -97,7 +97,7 @@ def test_bad_use(tmp_path):
     # A path where a NAME belongs gets one line with an example, not the whole usage.
     assert answer("--callers", "a.py", cwd=tmp_path) == (
         2,
-        "readdef: --callers needs a NAME, e.g. readdef --callers target a.py\n",
+        'readdef: --callers needs a NAME, e.g. readdef --callers target a.py (MCP: "calls": ["target"])\n',
     )
     # A qualified name is taken as its last name: the match is by last name only.
     assert answer("--callers", "Thing.method", "a.py", cwd=tmp_path) == (0, CALLER)
@@ -105,7 +105,8 @@ def test_bad_use(tmp_path):
     # Right after -e, --callers is the pattern, as any other word; the plain name it holds gets a suggestion.
     assert answer("-e", "--callers", "a.py", cwd=tmp_path) == (
         1,
-        "readdef: no hit: --callers\nreaddef: not found: callers; near: caller a.py:13\n",
+        "readdef: no hit: --callers\nreaddef: not found: callers; near: caller a.py:13\n"
+        + block("a.py", PYTHON, 13, 22).replace("\n", " (not found: callers; showing caller)\n", 1),
     )
 
 
@@ -438,7 +439,8 @@ def test_call_lines_suggests_the_near_defined_names_for_a_name_without_a_call(tm
     # A name that is not defined gets what a name lookup suggests for it.
     assert answer("--call-lines", "targett", "a.py", cwd=tmp_path) == (
         1,
-        "readdef: no call found: targett; near: target a.py:4\n",
+        "readdef: no call found: targett; near: target a.py:4\n"
+        + block("a.py", PYTHON, 4, 5).replace("\n", " (not found: targett; showing target)\n", 1),
     )
     # A name that is defined but never called gets the plain line, as --callers prints it.
     said = "readdef: no call found: caller; defined at a.py:13, not called or referenced in the searched files\n"
@@ -481,7 +483,7 @@ def test_call_lines_bad_use(tmp_path):
     assert answer("--call-lines", cwd=tmp_path) == (2, USAGE)
     assert answer("--call-lines", "a.py", cwd=tmp_path) == (
         2,
-        "readdef: --call-lines needs a NAME, e.g. readdef --call-lines target a.py\n",
+        'readdef: --call-lines needs a NAME, e.g. readdef --call-lines target a.py (MCP: "calls": ["target"])\n',
     )
     # A qualified name is taken as its last name: the match is by last name only.
     assert answer("--call-lines", "Thing.method", "a.py", cwd=tmp_path) == (

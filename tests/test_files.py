@@ -72,6 +72,7 @@ def test_a_name_finds_a_heading_of_a_folder_only_in_the_same_case(tmp_path):
     assert (done.returncode, done.stdout) == (0, "== docs/a.md:1-2\n1:# Hello\n2:text\n")
     done = readdef("hellO", cwd=tmp_path)
     said = "readdef: not found: hellO; near: Hello docs/a.md:1\n"
+    said += "== docs/a.md:1-2 (not found: hellO; showing Hello)\n1:# Hello\n2:text\n"
     assert (done.returncode, done.stdout) == (1, said)
 
 

@@ -33,7 +33,7 @@ from tools import adapters, serena_mcp
 READDEF = ["python3", "-I", "/readdef/readdef"]
 TOOLS = ("readdef", "ast-outline", "probe", "tilth", "serena", *adapters.TOOLS)
 PROJECT_TOOLS = ("readdef", "ast-outline", "probe", "tilth", *adapters.TOOLS)  # looked up in a whole project too
-BLOCKS = (45, 160)  # lines per `sed -n` block: the median and about the 90 % point of those counted
+BLOCKS = (45, 160)  # lines per `sed -n` block
 # Not run but simulated, by an agent that knows where the function ends.
 SIMULATED = ("rg", *(f"sed{block}" for block in BLOCKS), "file")
 LENGTHS = ("1-5", "6-10", "11-17", "18-22", "23-40", "41-80", ">80")  # function lengths in lines

@@ -93,6 +93,8 @@ that one only.
 A NAME with several definitions in files found in folders that together have more than 250 lines has the smallest
 printed while they fit, its variables chosen last, and at most 50 of the others listed by line numbers, without their
 source. When only one would be listed, it is printed too if together they have at most 500 lines.
+A Class.name whose name has one definition, not in Class, gets the line that names it, and that definition under a
+header that says so.
 A NAME that is not found gets one line: defined
 names close to it in spelling or words and where the word occurs; also files with the word whose
 language is not read, such as .rb or .php, and where its repository defines it. Up to 5 lines with the word in code
@@ -176,8 +178,9 @@ not chained with `;`.
 long ones in part.
   - Known line, range or file: `readdef FILE:LINE`, `readdef FILE:A-B,C-D` or `readdef FILE`.
   - A file at a git revision: readdef REF:path reads it at that revision (REF:./path from the current folder).
-  - A file's shape first: `readdef --outline FILE` lists each definition's signature with its line range, \
-without the body; a folder lists names only, and `--names`/`--signatures` force a style. Outline the folders \
+  - Only when you do not know the names: `readdef --outline FILE` lists each definition's signature \
+with its line range, without the body; a folder lists names only, and `--names`/`--signatures` force a style. \
+Outline the folders \
 you need, not the root.
   - Prefer a name over a whole file or folder: those print everything in them, which costs context.
   - Only where or which, or readdef finds nothing: `rg -n`. Do not print code too."""
@@ -417,6 +420,17 @@ OVER_CHARS = 29_000
 # many bytes together: that keeps a miss within about 100 ms of what it costs otherwise.
 # shortcut: a common name gets no place then; search it in parts if that is missed.
 ELSEWHERE_BYTES = 800_000
+# The one candidate of a name that is not found is printed too (only_candidates()): at most ONLY_EACH characters of
+# source for one, and ONLY_TOTAL over the call; a larger one is only named. Small, so that a candidate that is not
+# wanted costs little next to the call it saves when it is.
+ONLY_EACH = 2_000
+ONLY_TOTAL = 4_000
+# The most characters that further requests add to the header of a block shown for several of them.
+LABEL_CHARS = 200
+# The blocks only_candidates() chose with the characters of each, and where in the output those not asked for were
+# printed: they do not make a call that found nothing succeed.
+CHOSEN: dict[tuple[str, int, int], int] = {}
+UNASKED: list[tuple[int, int]] = []
 # The searches outside the given paths are only hints, and read the whole working folder or repository: a file above
 # ELSEWHERE_BYTES is not parsed, and ripgrep is stopped after this many seconds. Either leaves a line that says so.
 OUTSIDE_SECONDS = 2
@@ -3398,6 +3412,37 @@ def scoped_in(arg: str) -> tuple[str, list[str], list[str]] | None:
     return (file, list(dict.fromkeys(names)), lines) if names else None
 
 
+def name_list(arg: str) -> tuple[list[str], bool]:
+    """The words of `arg` as names, and whether it is a list of names."""
+    names = [RAW_PREFIX.sub("", part) for part in NAME_WORDS.findall(arg)]
+    valid = bool(names) and all(valid_name(name) for name in names)
+    # Words with spaces between them, as `read-only mode`, are names only when each is an identifier.
+    if valid and len(names) > 1 and len(arg.split()) > 1:
+        parts = [part for name in names for part in SEPARATOR.split(name) if part[:1] != "`"]
+        valid = all(IDENT.fullmatch(part) for part in parts)
+    return names, valid
+
+
+def looked_up(arg: str, *, markdown: bool) -> bool:
+    """Whether arguments() looks `arg` up in the paths, as a name or a heading: the MCP tool leaves out paths that
+    nothing is looked up in. `markdown`: a Markdown file is among the arguments.
+    """
+    if arg.startswith("#"):
+        return True
+    m = FILE_NAMES.fullmatch(arg) or LOCATION.fullmatch(arg)
+    if m and re.search(r"\s", m[1]) and not (os.path.exists(m[1]) or "/" in m[1] or os.sep in m[1]):
+        # A heading such as `Chapter 3:16` reads as a FILE:LINE. Only beside a Markdown file is it one to look up:
+        # with other paths kept, the files among them are printed whole.
+        return markdown
+    if several_file_names(arg) or scoped_in(arg) or LOCATION.fullmatch(arg):
+        return False
+    # What is spelled as a path is one, but for words that a Markdown file makes a heading.
+    if looks_like_path(arg):
+        return markdown and len(arg.split()) > 1 and not os.path.exists(arg)
+    # A name, a heading or a release; anything else is taken for a path.
+    return len(arg.split()) > 1 or name_list(arg)[1] or bool(release_key(plain_title(arg)))
+
+
 def file_ranges(argv: list[str]) -> list[str]:
     """`FILE A B` as `FILE:A-B`: two line numbers after an existing file are its range, unless files so named exist."""
     out: list[str] = []
@@ -3496,12 +3541,7 @@ def arguments(
         elif arg in REV_ERRORS:
             paths.append(arg)  # resolve_rev_args() says why it is not read
         else:
-            names = [RAW_PREFIX.sub("", part) for part in NAME_WORDS.findall(arg)]
-            valid = bool(names) and all(valid_name(name) for name in names)
-            # Words with spaces between them, as `read-only mode`, are names only when each is an identifier.
-            if valid and len(names) > 1 and len(arg.split()) > 1:
-                parts = [part for name in names for part in SEPARATOR.split(name) if part[:1] != "`"]
-                valid = all(IDENT.fullmatch(part) for part in parts)
+            names, valid = name_list(arg)
             # A quoted argument with a space: names, unless a Markdown file is named or it is no list of names.
             if arg[:1] != "-" and len(arg.split()) > 1 and (markdown or not (valid or pathlike)):
                 headings.append(arg)
@@ -5022,15 +5062,17 @@ def short_answer(
 
 def in_containers(
     requests: list[str], found: dict[str, set[tuple[str, int, int]]], at: dict[tuple[str, str], list[tuple[int, int]]]
-) -> tuple[dict[str, set[tuple[str, int, int]]], dict[str, str], bool, set[str]] | None:
+) -> tuple[dict[str, set[tuple[str, int, int]]], dict[str, str], bool, set[str], dict[str, tuple[set, str]]] | None:
     """The definitions of each request; for each request with none, though its name is defined, what to say of that;
-    whether the second search of C and C++ failed; and the files that ast-grep crashed on. `found` and `at` are from
-    definitions() and places().
+    whether the second search of C and C++ failed; the files that ast-grep crashed on; and for each request whose
+    name has one definition, which is not in the containers asked for: that definition, and its name with the
+    containers it is in. `found` and `at` are from definitions() and places().
 
     None when ast-grep fails.
     """
     wanted: dict[str, set[tuple[str, int, int]]] = {}
     elsewhere: dict[str, str] = {}
+    only: dict[str, tuple[set, str]] = {}
     parts = [SEPARATOR.split(request) for request in requests]
     held = sorted({span[0] for *outer, name in parts if outer for span in found.get(name, ())})
     outlined = outline(held) if held else ({}, False, set(), set(), set())
@@ -5067,11 +5109,15 @@ def in_containers(
             else:
                 joint = SEPARATOR.search(request)
                 assert joint is not None
-                others.append(f"{joint[0].join([*bare, name])} {path}:{first}")
+                others.append((joint[0].join([*bare, name]), f"{path}:{first}"))
         if not wanted[request]:
+            listed = ", ".join(f"{said} {place}" for said, place in others[:5])
             more = f", +{len(others) - 5} more" if len(others) > 5 else ""
-            elsewhere[request] = f"; found: {', '.join(others[:5])}{more}" if others else ""
-    return wanted, elsewhere, cut, unread
+            elsewhere[request] = f"; found: {listed}{more}" if others else ""
+            # One definition in all: a second one that could not be read, and so is not listed, counts too.
+            if others and len(spans) == 1:
+                only[request] = set(spans), others[0][0]
+    return wanted, elsewhere, cut, unread, only
 
 
 # Before a name on its line, when the name is that of a type whose header may give parents.
@@ -5407,12 +5453,14 @@ def hints(
     firsts: dict[str, str | tuple],
     reads: list[list[dict]],
     known: Container[str] = (),
+    counts: dict[str, int] | None = None,
 ) -> dict[str, str] | None:
     """What to say about each of `names`, which have no definition. `stderr` and `candidates` are find()'s, `seen` is
     rg_words()'s, `broke` the files that ast-grep crashed on, `titles` the headings that differ from a name in case.
 
     Puts the first suggestion for each name into `firsts`, a word or one of `titles`, and into `reads` the matches
-    and cleaned matches that hold the definitions of the words.
+    and cleaned matches that hold the definitions of the words. `counts` gets how many definitions and headings are
+    suggested for each.
 
     Where the word occurs is left out for the names in `known`, whose definition the caller says.
 
@@ -5503,6 +5551,8 @@ def hints(
     for name, near in close.items():
         words = [word for word in near if word in found]
         headed = titles.get(name, [])
+        if counts is not None:
+            counts[name] = len(headed) + sum(len(found[word]) for word in words)
         if headed or words:
             firsts[name] = (headed or words)[0]
         defined = [f"{quoted(title)} {quoted(as_argument(path) + ':' + str(line))}" for title, path, line in headed]
@@ -5526,9 +5576,12 @@ def hints(
     return said
 
 
-def defined_elsewhere(names: list[str], paths: list[str]) -> tuple[dict[str, str], str]:
+def defined_elsewhere(
+    names: list[str], paths: list[str], spans_of: dict[str, set[tuple[str, int, int]]] | None = None
+) -> tuple[dict[str, str], str]:
     """Where the projects of `paths` (search_area()) define each of `names`, which are not defined under `paths`,
     outside them: at most three places. With it, why that search was skipped or stopped (within_bytes()), else "".
+    `spans_of` gets every definition found, when the search left nothing out.
 
     Names that are no valid name (a pattern's captured names can hold parentheses) are left out: in rules() they
     would make an invalid regex and fail the search.
@@ -5553,6 +5606,8 @@ def defined_elsewhere(names: list[str], paths: list[str]) -> tuple[dict[str, str
         return {}, "; ".join(filter(None, ("the search failed", unread)))
     one_spelling(matches, [])
     found, variables, _ = definitions(matches, [])
+    if spans_of is not None and not why:  # what was skipped may hold another
+        spans_of.update(found)
     said = {}
     for name, spans in found.items():
         first = sorted(spans, key=lambda span: ((name, *span) in variables, span))[:3]
@@ -5576,11 +5631,11 @@ def say_unsearched(why: str, names: list[str], away: dict[str, str]) -> None:
         print(f"readdef: not searched outside the paths: {why}")
 
 
-def not_found_hints(names: list[str], paths: list[str]) -> dict[str, str]:
+def not_found_hints(names: list[str], paths: list[str], only: dict[str, tuple] | None = None) -> dict[str, str]:
     """For each of `names` that has no definition under `paths`, what a not-found line of a name lookup says after
     the name: the defined names close to it in spelling or words and where the word occurs, and where its
     repository defines it. Nothing for a name that is defined or has nothing to say, and nothing when ast-grep
-    fails."""
+    fails. `only` gets, for each name with one candidate, what print_only() prints of it."""
     code = [path for path in paths if not (path.lower().endswith(MARKDOWN) and os.path.isfile(path))]
     result = find(names, code) if names else None
     if result is None:
@@ -5593,14 +5648,30 @@ def not_found_hints(names: list[str], paths: list[str]) -> dict[str, str]:
     seen = rg_words(missed, paths)
     firsts: dict[str, str | tuple] = {}
     reads: list[list[dict]] = []
-    away, why = defined_elsewhere(missed, paths)
+    outside: dict[str, set[tuple[str, int, int]]] = {}
+    counts: dict[str, int] = {}
+    away, why = defined_elsewhere(missed, paths, outside)
     say_unsearched(why, missed, away)
     broke = not_read(lost)
     said = hints(
-        missed, paths, stderr, candidates, seen, broke=broke, titles={}, firsts=firsts, reads=reads, known=away
-    )
+        missed, paths, stderr, candidates, seen,
+        broke=broke, titles={}, firsts=firsts, reads=reads, known=away, counts=counts,
+    )  # fmt: skip
     if said is None:
         return {}
+    if only is not None and not broke:
+        headers: dict[tuple[str, int, int], dict] = {}  # the labels each block is printed under
+        for name in missed:
+            before = set(CHOSEN)
+            blocks, notes, labels, doubt, _ = only_candidates(
+                {name: name}, counts, outside, firsts, reads, requests=missed
+            )
+            for span, label in labels.items():
+                if span not in before:  # printed once, also for a candidate of several names
+                    headers[span] = {span: (label, True)}
+                    only[name] = blocks, notes, doubt, headers[span]
+                elif span in headers:  # whose header names this one too
+                    headers[span][span] = (*headers[span][span][0], *label), True
     out = {}
     for name in missed:
         hint, _, _ = said.get(name, "").partition("\n")
@@ -5611,11 +5682,18 @@ def not_found_hints(names: list[str], paths: list[str]) -> dict[str, str]:
     return out
 
 
+def print_only(found: tuple) -> None:
+    """Print the one candidate not_found_hints() found for a name, under its not-found line."""
+    blocks, notes, doubt, labels = found
+    print_blocks(blocks, notes, doubt, labels=labels)
+
+
 def first_suggestions(
     asked: dict[str, str], firsts: dict[str, str | tuple], reads: list[list[dict]], named: set[str], requests: list[str]
-) -> tuple[dict[tuple[str, int, int], bool], dict, dict[tuple[str, int, int], str], set]:
+) -> tuple[dict[tuple[str, int, int], bool], dict, dict[tuple[str, int, int], tuple[str, ...]], set]:
     """For --near: the blocks of the first suggestion for each request in `asked`, whose value is its name, with the
-    lines under them, the label of each, and definitions()'s doubtful ends. `firsts` and `reads` are of hints().
+    lines under them, the labels of each, one per request, and definitions()'s doubtful ends. `firsts` and `reads`
+    are of hints().
     """
     matches, cleaned = reads or ([], [])
     found, variables, doubt = definitions(matches, cleaned)
@@ -5639,13 +5717,112 @@ def first_suggestions(
     variables = {(name, *with_comment((path, a, b))) for name, path, a, b in variables}
     labels = {}
     for word, spans in wanted.items():
-        label = "; ".join(f"not found: {request}; showing {word}" for request in askers[word])
+        label = tuple(f"not found: {request}; showing {word}" for request in askers[word])
         labels.update(dict.fromkeys(spans, label))
     # A word that was asked for itself has its blocks, and what is said of them, already.
     words = [word for word in wanted if word not in requests]
     blocks = choose(words, wanted, variables, named, (found, places(matches + cleaned), None))
     notes = {with_comment(span): tail for span, tail in notes.items()}
     return blocks, notes, labels, {with_comment(span) for span in doubt}
+
+
+def block_chars(span: tuple[str, int, int], label: str) -> int | None:
+    """The characters of the block of `span` as printed, its header with `label` and its numbered lines, None when
+    its file cannot be read.
+    """
+    path, a, b = span
+    try:
+        lines = read_lines(path)[a - 1 : b]
+    except (OSError, MemoryError):
+        return None
+    header = len(f"== {as_argument(rev_display(path))}:{a}-{b} ({label})\n")
+    return header + sum(len(f"{i}:{line}\n") for i, line in enumerate(lines, a))
+
+
+def take_candidate(span: tuple[str, int, int], label: str) -> bool:
+    """Whether the block of `span`, a candidate that was not asked for, is printed: it fits ONLY_EACH and what is left
+    of ONLY_TOTAL. One that fits is added to CHOSEN and counted once.
+    """
+    if span in CHOSEN:
+        return True
+    size = block_chars(span, label)
+    if size is None or size > ONLY_EACH or sum(CHOSEN.values()) + size > ONLY_TOTAL:
+        return False
+    CHOSEN[span] = size
+    return True
+
+
+def shared_label(labels: tuple[str, ...], room: int) -> str:
+    """The first of `labels`, as many of the others as add at most `room` characters, and how many are left out when
+    there is room to say so.
+    """
+    first, *others = labels
+    # No label is under 20 characters.
+    for count in range(min(len(others), max(room, 0) // 20), -1, -1):
+        added = "".join(f"; {label}" for label in others[:count])
+        if left := len(others) - count:
+            added += f"; and {left} more"
+        if len(added) <= room:
+            return first + added
+    return first
+
+
+def header_label(span: tuple[str, int, int], labels: tuple[str, ...]) -> str:
+    """The text on the header of the block of `span`, shown for the requests of `labels`, one each: within
+    LABEL_CHARS and, for a candidate, within ONLY_EACH and ONLY_TOTAL. Their not-found lines name them all.
+    """
+    room = LABEL_CHARS
+    if span in CHOSEN:
+        room = min(room, ONLY_EACH - CHOSEN[span], ONLY_TOTAL - sum(CHOSEN.values()))
+    text = shared_label(labels, room)
+    if span in CHOSEN:
+        CHOSEN[span] += len(text) - len(labels[0])
+    return text
+
+
+def only_candidates(
+    asked: dict[str, str],
+    counts: dict[str, int],
+    outside: dict[str, set[tuple[str, int, int]]],
+    firsts: dict[str, str | tuple],
+    reads: list[list[dict]],
+    *,
+    requests: list[str],
+) -> tuple[dict[tuple[str, int, int], bool], dict, dict[tuple[str, int, int], tuple[str, ...]], set, set[str]]:
+    """For each request in `asked`, whose value is its name, that has exactly one candidate, a suggestion of
+    hints() (`counts`, `firsts`, `reads`) or a definition outside the given paths (`outside`): its block, as
+    first_suggestions() gives them, when take_candidate() takes it; and the requests that got one.
+    """
+    blocks: dict[tuple[str, int, int], bool] = {}
+    notes: dict = {}
+    labels: dict[tuple[str, int, int], tuple[str, ...]] = {}
+    doubt: set = set()
+    printed: set[str] = set()
+    for request, name in asked.items():
+        away = outside.get(name, set())
+        if counts.get(name, 0) + len(away) != 1:
+            continue
+        # A container asked for has to hold the candidate: of one outside the paths that is not known.
+        if name != request and (away or not correction(request, str(firsts.get(name, "")), reads)):
+            continue
+        if away:
+            path, first, last = next(iter(away))
+            span = with_comment((path, first, last))
+            more, more_notes, more_doubt = {span: True}, {}, set()
+            said = {span: (f"not found: {request}; showing {name}, outside the given paths",)}
+        else:
+            more, more_notes, said, more_doubt = first_suggestions({request: name}, firsts, reads, set(), requests)
+        if len(more) != 1:  # a heading with several sections
+            continue
+        span, source = next(iter(more.items()))
+        if not source or not take_candidate(span, said[span][0]):
+            continue
+        blocks[span] = True
+        notes.update(more_notes)
+        labels[span] = labels.get(span, ()) + said[span]
+        doubt |= more_doubt
+        printed.add(request)
+    return blocks, notes, labels, doubt, printed
 
 
 def hidden_by_syntax(name: str, seen: dict[str, set[tuple[str, int]]]) -> str:
@@ -5733,6 +5910,7 @@ def lookup(
             at = places(matches + cleaned)
             if all(is_module(define(at, name, span), read_lines(span[0])) for span in found[name]):
                 del found[name]
+    typed = set(requests)
     requests = expanded(requests, found)  # a pattern becomes one request per name it matches
     unwalked = [
         path for path in candidates or [] if os.path.splitext(path)[1][1:] not in WALKED and not script_suffix(path)
@@ -5741,7 +5919,7 @@ def lookup(
     inside = in_containers(requests, found, places(matches + cleaned))
     if inside is None:
         return None
-    wanted, elsewhere, cut, crashed_inside = inside
+    wanted, elsewhere, cut, crashed_inside, only = inside
     inherited = from_parents(list(elsewhere), found, places(matches + cleaned), code)
     if inherited is None:
         return None
@@ -5774,6 +5952,19 @@ def lookup(
     for request, (spans, _) in inherited.items():
         wanted[request] = spans
         del elsewhere[request]
+    # A name asked for in a container it is not in, with one definition elsewhere: that one is printed too, and the
+    # not-found line stays. Not for a name a pattern gave, which was not asked for, nor where the request is a
+    # heading, or a file or folder that is printed instead: a folder is not when other PATHs are given.
+    instead = {
+        request: only[request]
+        for request in elsewhere
+        if request in only
+        and request in typed
+        and request not in sections
+        and request not in (file_of or {})
+        and not (folder_of and request in folder_of and (folder_of[request] in paths or not given))
+    }
+    wanted |= {request: spans for request, (spans, _) in instead.items()}
     notes = notes_for(matches, wanted)
     for spans, said in inherited.values():
         for span in spans:
@@ -5814,14 +6005,16 @@ def lookup(
     firsts: dict[str, str | tuple] = {}
     reads: list[list[dict]] = []
     fixes: dict[str, str] = {}
+    counts: dict[str, int] = {}
+    outside: dict[str, set[tuple[str, int, int]]] = {}
     if nowhere:
         missed = list(dict.fromkeys(SEPARATOR.split(r)[-1] for r in nowhere))
         titles = {SEPARATOR.split(r)[-1]: other_case[r] for r in nowhere if r in other_case}
         # With `broke`, the place can be in what was not searched under the paths.
-        away, why = ({}, "") if broke else defined_elsewhere(missed, given)
+        away, why = ({}, "") if broke else defined_elsewhere(missed, given, outside)
         said = hints(
             missed, paths, stderr, candidates, seen,
-            broke=broke, titles=titles, firsts=firsts, reads=reads, known=away,
+            broke=broke, titles=titles, firsts=firsts, reads=reads, known=away, counts=counts,
         )  # fmt: skip
         if said is None:
             return None
@@ -5866,12 +6059,35 @@ def lookup(
         if why and any(name not in away for name in missed):
             missing.append(f"readdef: not searched outside the paths: {why}")
     missing += [f"readdef: not found: {heading}" for heading in headings if heading not in sections]
+    labels: dict[tuple[str, int, int], tuple[tuple[str, ...], bool]] = {}
+    asked_for = {span for request, spans in wanted.items() if request not in instead for span in spans}
+    for request, (_, shown_as) in instead.items():
+        label = f"not found: {request}; showing {shown_as}"
+        # The definition of a name that is elsewhere only is a candidate like any other: of a limited size, after
+        # what was asked for, and no reason for exit code 0.
+        for span in list(wanted[request]):
+            if span not in asked_for and not take_candidate(span, label):
+                wanted[request].discard(span)
+                continue
+            # True: not asked for, so it comes after what was and the size limit leaves it out first.
+            labels[span] = (*labels.get(span, ((), False))[0], label), span not in asked_for
+        if not wanted[request]:
+            del wanted[request]
     blocks = choose(queries, wanted, variables, named, (found, places(matches + cleaned), given))
-    labels: dict[tuple[str, int, int], tuple[str, bool]] = {}
+    more, more_notes, said_for, more_doubt = {}, {}, {}, set()
+    asked = {r: SEPARATOR.split(r)[-1] for r in nowhere}
     if near:
-        asked = {r: SEPARATOR.split(r)[-1] for r in nowhere}
         more, more_notes, said_for, more_doubt = first_suggestions(asked, firsts, reads, named, requests)
-        labels = {span: (label, span not in blocks) for span, label in said_for.items()}
+    elif nowhere and not broke:  # with `broke`, there may be another candidate in what was not searched
+        more, more_notes, said_for, more_doubt, printed = only_candidates(
+            asked, counts, outside, firsts, reads, requests=requests
+        )
+        if printed.issuperset(fixes):  # no tip for a command that would print what is printed
+            fixes = {}
+    if more or said_for:
+        for span, label in said_for.items():
+            said, guess = labels.get(span, ((), span not in blocks))
+            labels[span] = said + label, guess
         for span, source in more.items():
             blocks[span] = blocks.get(span, False) or source
         for span, tail in more_notes.items():
@@ -6897,7 +7113,7 @@ def print_blocks(
     given: tuple[str, ...] = (),
     *,
     excerpts: dict[tuple[str, int, int], list[tuple[int, int]]] | None = None,
-    labels: dict[tuple[str, int, int], tuple[str, bool]] | None = None,
+    labels: dict[tuple[str, int, int], tuple[tuple[str, ...], bool]] | None = None,
     code_first: bool = False,
 ) -> bool:
     """Print the blocks, those of `blocks` that are True with their source; True when a file could not be read.
@@ -6907,8 +7123,8 @@ def print_blocks(
     A block in `excerpts` is printed in part: only those runs of its lines, with `...` where lines are left out.
     With `given`, the real paths of all blocks, their files come in that order instead of by name. Without it,
     those of files that are set_apart() come last, and with `code_first` they come by code_rank() first.
-    A block in `labels` has that text on its header; when True goes with it, the block was not asked for and comes
-    after the others, so that a small cap leaves it out first.
+    A block in `labels` has those texts on its header, as header_label() joins them; when True goes with them, the
+    block was not asked for and comes after the others, so that a small cap leaves it out first.
     """
     failed = False
     braces: dict[str, tuple[list[str], set[int]]] = {}  # C and C++ file -> its code, the lines left out
@@ -6927,7 +7143,7 @@ def print_blocks(
     if CODE_ONLY:
         leave_out_comments(path for (path, _, _), source in blocks.items() if source)
     for (path, a, b), source in sorted(blocks.items(), key=place):
-        label = f" ({labels[path, a, b][0]})" if (path, a, b) in labels else ""
+        label = f" ({header_label((path, a, b), labels[path, a, b][0])})" if (path, a, b) in labels else ""
         if not source:
             HITS[sys.stdout.tell()] = rev_display(path), a, b, 0
             said = f" ({QUALIFIED[path, a, b]})" if (path, a, b) in QUALIFIED else ""
@@ -6941,6 +7157,8 @@ def print_blocks(
         except (OSError, MemoryError) as e:
             print(f"readdef: cannot read {rev_display(path)}: {cannot_read(e)}")
             failed = True
+            continue
+        if printed_already((path, a, b), guess=labels.get((path, a, b), ("", False))[1]):
             continue
         start = sys.stdout.tell()
         runs_shown = (excerpts or {}).get((path, a, b))
@@ -6996,6 +7214,8 @@ def print_blocks(
         members = sys.stdout.tell() if listed else 0  # FILE:LINE prints that list again
         for t in tail:
             print(t)
+        if (path, a, b) in CHOSEN and labels.get((path, a, b), ("", False))[1]:
+            UNASKED.append((start, sys.stdout.tell()))
         below = alone(shown_path, f"{shown_path}:{a}-{b}", tail)
         SOURCES.append(
             Source(
@@ -7015,6 +7235,28 @@ def print_blocks(
             )
         )
     return failed
+
+
+def printed_already(span: tuple[str, int, int], *, guess: bool) -> bool:
+    """Whether the block of `span`, a candidate or a block asked for that was also one, is printed already: a
+    candidate (`guess`) when a source holds all its lines, a block asked for when it was printed as the candidate,
+    which then counts as asked for.
+    """
+    if span not in CHOSEN:
+        return False
+    path, a, b = span
+    real = os.path.realpath(rev_display(path))
+    for i, source in enumerate(SOURCES):
+        if source.excerpt or os.path.realpath(source.path) != real:
+            continue
+        if guess and source.first <= a and b <= source.last:
+            return True
+        if not guess and source.guess and (source.first, source.last) == (a, b):
+            SOURCES[i] = source._replace(guess=False)
+            if (source.start, source.end) in UNASKED:
+                UNASKED.remove((source.start, source.end))
+            return True
+    return False
 
 
 def shown(text: str) -> str:
@@ -7404,12 +7646,12 @@ def sections_around(
 
 def has_part(*selectors: str) -> str:
     """The rule part that sets $B, and $A, to the children that `selectors` name."""
-    parts = [f"{{has: {{{child}, pattern: ${name}}}}}" for name, child in zip("BA", selectors, strict=False)]
+    parts = [f"{{has: {{{child}, pattern: $${name}}}}}" for name, child in zip("BA", selectors, strict=False)]
     return f"all: [{', '.join(parts)}]"
 
 
 # By language, the statements whose header decides whether a line inside them runs, and `try`, whose `else` needs
-# it; each with how to find its body, "" for one whose header is its first line or ends at a word of HEADER_ENDS.
+# it; each with how to find its body, nothing for one whose header is its first line.
 _C_BLOCKS = {
     "if_statement": ("field: consequence", "field: alternative"),
     "for_statement": ("field: body",),
@@ -7437,19 +7679,18 @@ DECIDING = {
         "match_statement": ("field: body",),
         "case_clause": ("field: consequence",),
     },
-    "bash": dict.fromkeys(
-        (
-            "if_statement",
-            "elif_clause",
-            "else_clause",
-            "for_statement",
-            "c_style_for_statement",
-            "while_statement",
-            "case_statement",
-            "case_item",
-        ),
-        (),
-    ),
+    # Of bash the body is `then`, `in` or what starts with `do`, as the parser finds it: each of those words can also
+    # be one of the condition.
+    "bash": {
+        "if_statement": ("regex: '^then$'",),
+        "elif_clause": ("regex: '^then$'",),
+        "else_clause": (),
+        "for_statement": ("field: body",),
+        "c_style_for_statement": ("field: body",),
+        "while_statement": ("field: body",),
+        "case_statement": ("regex: '^in$', not: {kind: word}",),  # not the word of `case in in`
+        "case_item": (),
+    },
     "javascript": _JS_BLOCKS,
     "typescript": _JS_BLOCKS,
     "tsx": _JS_BLOCKS,
@@ -7493,16 +7734,14 @@ DECIDING = {
 }
 # The arms that a line with nothing but a label, right before, also leads into.
 ARMS = frozenset(("case_statement", "switch_case", "switch_default"))
-# Where the header of a statement ends that has no body to end it at.
-HEADER_ENDS = {
-    "if_statement": r"\bthen\b",
-    "elif_clause": r"\bthen\b",
-    "for_statement": r"\bdo\b",
-    "c_style_for_statement": r"\bdo\b",
-    "while_statement": r"\bdo\b",
-    "case_statement": r"\bin\b",
-}
-COMMENT_LINE = lazy(r"\s*(?://|#|/\*|\*|$)")
+
+
+def without_comments(lines: list[str], path: str, language: str) -> list[str]:
+    """`lines` of the file `path` with its comments as spaces, as its language reads them: a `/*` in a string or in a
+    `//` comment opens none.
+    """
+    text = "\n".join(lines)
+    return blank_spans(text, comment_spans(text, path, language)[0]).split("\n")
 
 
 def deciding_rules(languages: set[str]) -> str:
@@ -7533,17 +7772,16 @@ class Statement:
         return self.first <= line <= self.last
 
     def header(self, lines: list[str]) -> tuple[int, int]:
-        """Its first line up to where its body starts, at most HEADER lines."""
+        """Its first line up to where its body starts, at most HEADER lines; `lines` are of without_comments()."""
         last = self.first
         if self.body:
             at = self.body["start"]
             last = at["line"] + 1
-            if not lines[last - 1][: at["column"]].strip():
+            # In bash the line of the keyword that starts the body is part of the header.
+            if self.language != "bash" and not lines[last - 1][: at["column"]].strip():
                 last -= 1
-                while last > self.first and COMMENT_LINE.match(lines[last - 1]):
+                while last > self.first and not lines[last - 1].strip():
                     last -= 1
-        elif (ends := HEADER_ENDS.get(self.kind)) and (self.language == "bash"):
-            last = next((n for n in range(self.first, self.last + 1) if re.search(ends, lines[n - 1])), self.first)
         return self.first, max(self.first, min(last, self.first + HEADER - 1))
 
     def else_line(self, lines: list[str]) -> int:
@@ -7629,6 +7867,7 @@ def deciding_lines(
     if not rules_text:
         return {}
     statements: dict[str, list[Statement]] = {}
+    code: dict[str, list[str]] = {}  # file -> its lines of without_comments()
 
     def found(matches: list[dict], _: list[dict]) -> None:
         for match in matches:
@@ -7641,11 +7880,12 @@ def deciding_lines(
         if not inside:
             continue
         try:
-            lines = read_lines(path)
-        except OSError:
+            if path not in code:
+                code[path] = without_comments(read_lines(path), path, inside[0].language)
+        except (OSError, MemoryError):
             continue  # print_blocks() says so
         near = [n for other, n, _ in hits if other == path and a <= n <= b]
-        more[path, a, b] = [run for n in near for run in deciding(inside, n, lines)]
+        more[path, a, b] = [run for n in near for run in deciding(inside, n, code[path])]
     return more
 
 
@@ -8027,6 +8267,17 @@ def present(
     return 2 if failed else 0
 
 
+def stray_name(arg: str) -> bool:
+    """Whether `arg`, which is no file or folder, is a name given to a form that takes paths alone, and no mistyped
+    path: it is spelled as names are and not as a path or a glob, and no file has it as its base name. A mistyped
+    path spelled that way, as a folder without a `/`, cannot be told apart from a name.
+    """
+    if os.path.lexists(arg) or looks_like_path(arg) or has_glob(arg) or arg.split() != [arg] or arg in REV_ERRORS:
+        return False
+    parts = [RAW_PREFIX.sub("", part) for part in NAME_WORDS.findall(arg)]
+    return bool(parts) and all(valid_name(part) for part in parts) and not same_names([arg])[arg]
+
+
 def pattern_search(argv: list[str]) -> int:
     """`readdef -e PATTERN [PATH...] [FILE:A-B...]`: print the function or method around each line that PATTERN
     finds, or when no line is in one, the section around each line in a Markdown file. With `--names`, one line
@@ -8044,11 +8295,18 @@ def pattern_search(argv: list[str]) -> int:
         if scoped := next((a for a in args if not os.path.exists(a) and scoped_in(a)), None):
             raise BadUse(f"readdef: FILE:NAME does not go with -e: {scoped}; give the file alone")
         paths, files = asked_lines(args or ["."])
+        gone = missing_path(paths)
+        # A name beside the paths makes the call bad use: nothing is searched. Only an argument as typed can be one,
+        # not the FILE of a FILE:A-B.
+        if strays := [path for path in gone if path in args and stray_name(path)]:
+            raise BadUse(
+                f"readdef: no such file or directory: {', '.join(said_path(name) for name in strays)}; names do not go"
+                " with -e: give only files and folders after PATTERN, or ask for a name without -e"
+            )
     except BadUse as e:
         print(e)
         return 2
     pattern = argv[at + 1]
-    gone = missing_path(paths)
     paths = [path for path in paths if path not in gone]
     name_paths(paths)
     whole = {os.path.realpath(path) for path in paths if os.path.isfile(path)}
@@ -8075,8 +8333,11 @@ def pattern_search(argv: list[str]) -> int:
         if not elsewhere:
             print(f"readdef: no hit: {pattern}")
             # A plain name the pattern holds may be misspelled: say what a name lookup suggests for it.
-            for name, hint in not_found_hints(plain_names(pattern), paths).items():
+            only: dict[str, tuple] = {}
+            for name, hint in not_found_hints(plain_names(pattern), paths, only).items():
                 print(f"readdef: not found: {name}; {hint}")
+                if name in only:
+                    print_only(only[name])
         return 2 if errors or gone else 1
     ranks = {path: code_rank(path) for path in {hit[0] for hit in hits}}
     hits.sort(key=lambda hit: ranks[hit[0]])  # stable: by file and line within a rank
@@ -8167,7 +8428,8 @@ def call_args(argv: list[str], mode: str) -> tuple[list[str], list[str]]:
             rest.append(arg)
     if not names:
         # No name was given, or every argument was a path: one line with an example, not the whole usage.
-        raise BadUse(USAGE if not argv else f"readdef: {mode} needs a NAME, e.g. readdef {mode} target a.py")
+        need = f'readdef: {mode} needs a NAME, e.g. readdef {mode} target a.py (MCP: "calls": ["target"])'
+        raise BadUse(USAGE if not argv else need)
     return list(dict.fromkeys(names)), rest
 
 
@@ -8176,10 +8438,11 @@ def call_args(argv: list[str], mode: str) -> tuple[list[str], list[str]]:
 IMPORT = lazy(r"\s*(?:from\s[^=]*\bimport\b|import\b|export\s*(?:type\s*)?[{*]|(?:pub\s+)?use\s|#\s*include\b)")
 
 
-def why_no_call(names: list[str], paths: list[str], files: dict) -> dict[str, str]:
+def why_no_call(names: list[str], paths: list[str], files: dict, only: dict[str, tuple]) -> dict[str, str]:
     """For each of `names` without a call under `paths` (in the lines of `files`, as of asked_lines()), why, where
     that can be said: the first line that refers to it without calling it, as one that passes a callback does, or
-    else where it is defined. A name with neither gets the near names of a name lookup, when there are any.
+    else where it is defined. A name with neither gets the near names of a name lookup, when there are any, and
+    `only` what not_found_hints() gives it.
     """
     found = find(names, paths)
     matches = found[0] + found[3] if found else []
@@ -8227,7 +8490,7 @@ def why_no_call(names: list[str], paths: list[str], files: dict) -> dict[str, st
         elif name in defined:
             said[name] = f"defined at {defined[name]}, not called or referenced in the searched files"
     other = [name for name in names if name not in said]
-    return {**(not_found_hints(other, paths) if other else {}), **said}
+    return {**(not_found_hints(other, paths, only) if other else {}), **said}
 
 
 def callers(argv: list[str], *, lines: bool = False) -> int:
@@ -8283,9 +8546,13 @@ def callers(argv: list[str], *, lines: bool = False) -> int:
     for line in elsewhere:
         print(line)
     missing = [name for name in names if name not in called]
-    said = why_no_call(missing, paths, files) if missing else {}
+    only: dict[str, tuple] = {}
+    said = why_no_call(missing, paths, files, only) if missing else {}
     for name in missing:
-        print(f"readdef: no call found: {name}" + (f"; {said[name]}" if name in said else ""))
+        folder = f"; {name} is also a folder: to search in it write ./{name}" if os.path.isdir(name) else ""
+        print(f"readdef: no call found: {name}" + (f"; {said[name]}" if name in said else "") + folder)
+        if name in only:
+            print_only(only[name])
     if lines:
         # One line per call, with the name of the innermost function or method that holds it, as --callers chooses
         # it; a call in no function, at module or class level or in a field initializer, keeps the bare
@@ -8429,12 +8696,26 @@ def notes_of(sources: list[Source]) -> list[str]:
     return [note for s in sources for note in (*s.above, *s.below)]
 
 
-def not_printed(cap: int, sources: list[Source]) -> str:
-    """What is said of the sources that are not printed, then the line that names them, or ""."""
+def not_inside(sources: list[Source], whole: list[Source]) -> list[Source]:
+    """Those of `sources` with lines that are in none of `whole`, whose lines from the first to the last are printed
+    or named to read next. An excerpt has only some of them.
+    """
+    spans: dict[str, list[tuple[int, int]]] = {}
+    for s in whole:
+        if not s.excerpt:
+            spans.setdefault(normalized(s.path), []).append((s.first, s.last))
+    return [s for s in sources if not any(a <= s.first and s.last <= b for a, b in spans.get(normalized(s.path), ()))]
+
+
+def not_printed(cap: int, sources: list[Source], printed: list[Source]) -> str:
+    """What is said of the sources that are not printed, then the line that names them, or "". Lines that a block of
+    `printed` has are not named.
+    """
     if not sources:
         return ""
-    said = [f"readdef: over {cap} characters; {binary_lines(s.path, s.first, s.last)}" for s in sources if s.binary]
-    if refs := [ref(s) for s in sources if not s.binary]:
+    left = not_inside(sources, printed)
+    said = [f"readdef: over {cap} characters; {binary_lines(s.path, s.first, s.last)}" for s in left if s.binary]
+    if refs := [ref(s) for s in left if not s.binary]:
         calls = some_of_next_call(refs, naming_room(cap))
         said.append(f"readdef: over {cap} characters; not printed, read next: {calls}")
     return some_notes(notes_of(sources), cap) + "".join(f"{line}\n" for line in said)
@@ -8606,8 +8887,10 @@ def cut_source(text: str, source: Source, others: list[Source], cap: int, room: 
     unprinted(source.body + sum(len(line) + 1 for line in lines[:n]), source.end)  # only a cut first line is longer
     if lines and shown(lines[0]) == lines[0]:  # the cut can take the replaced characters
         REPLACED.pop(source.body, None)
-    refs = [ref(s) for s in others if not s.binary]
-    unread = [binary_lines(s.path, s.first, s.last) for s in others if s.binary]
+    # What is in this block is above, or in the lines of it that are named to read next.
+    beside = not_inside(others, [source])
+    refs = [ref(s) for s in beside if not s.binary]
+    unread = [binary_lines(s.path, s.first, s.last) for s in beside if s.binary]
     if n < count:
         what.append(f"cut after line {number(n - 1)}")
         # A plain range prints every line, so it starts at the first one that is not printed here.
@@ -8651,6 +8934,7 @@ def capped(text: str, sources: list[Source], cap: int, over: int = 0) -> str:
     room = cap - sum(map(len, messages)) - len(rest) - sum(len(note_of(path, *of)) for path, of in noted.items())
     printed = [""] * len(sources)
     left: list[Source] = []
+    whole: list[Source] = []  # those printed
     short = False  # a block that was asked for is left out: then no guess takes its room
     crossed = False  # a source was printed past `cap`: nothing follows it
     # The size and the length of the name of a block that did not fit since one was last printed: one as large with a
@@ -8666,11 +8950,12 @@ def capped(text: str, sources: list[Source], cap: int, over: int = 0) -> str:
             may_fit = bool(source.binary or source.above or source.below)  # said in other words than the refused one
         fits = over_cap = False
         if may_fit:
-            needed = size + len(not_printed(cap, left + sources[i + 1 :]))
+            needed = size + len(not_printed(cap, left + sources[i + 1 :], [*whole, source]))
             over_cap = needed > room
             fits = not over_cap or (room > 0 and needed <= room + extra and not source.guess)
         if fits:
             printed[i] = text[source.start : source.end]
+            whole.append(source)
             room -= size
             note_added(noted, added)
             crossed = over_cap
@@ -8680,7 +8965,7 @@ def capped(text: str, sources: list[Source], cap: int, over: int = 0) -> str:
             short = short or not source.guess
             if may_fit and not source.guess:
                 refused = (size, named)
-    said = not_printed(cap, left)
+    said = not_printed(cap, left, whole)
     if sources and not any(printed):
         printed[0], said = cut_source(text, sources[0], sources[1:], cap, room, noted=noted)
     for source, block in zip(sources, printed, strict=True):
@@ -8738,7 +9023,7 @@ def look_in_files(
     missing: list[str],
     spelled: dict[tuple[str, int, int], tuple[str, int, int]],
     doubt: set[tuple[str, int, int]],
-    labels: dict[tuple[str, int, int], tuple[str, bool]],
+    labels: dict[tuple[str, int, int], tuple[tuple[str, ...], bool]],
     unfound: set[str],
 ) -> bool | None:
     """lookup() of the names of each FILE:NAME in its file alone, added to what the other arguments gave; `spelled`
@@ -8753,15 +9038,21 @@ def look_in_files(
         more, more_tails, more_missing, more_failed, more_doubt, more_labels, *_ = looked_up
         for (path, a, b), source in more.items():
             key = spelled.setdefault((os.path.realpath(path), a, b), (path, a, b))
+            asked = key in blocks and not labels.get(key, ("", False))[1]
             blocks[key] = blocks.get(key, False) or source
             if tail := more_tails.get((path, a, b)):
                 tails[key] = list(dict.fromkeys(tails.get(key, []) + tail))
+            label, guess = more_labels.get((path, a, b), ((), False))
+            if label:
+                earlier = labels.get(key, ((), False))[0]
+                labels[key] = (*earlier, *(one for one in label if one not in earlier)), guess and not asked
+            elif key in labels:  # asked for here
+                labels[key] = labels[key][0], False
         missing += [line.replace("not found: ", f"not found: {said_path(file)}:", 1) for line in more_missing]
         failed |= more_failed
         if more_missing or not more:
             unfound.add(os.path.realpath(file))
         doubt |= more_doubt
-        labels |= more_labels
     return failed
 
 
@@ -8831,7 +9122,7 @@ def main(argv: list[str]) -> int:
     missing: list[str] = []
     failed = False
     doubt: set[tuple[str, int, int]] = set()
-    labels: dict[tuple[str, int, int], tuple[str, bool]] = {}
+    labels: dict[tuple[str, int, int], tuple[tuple[str, ...], bool]] = {}
     fixes: dict[str, str] = {}
     if requests or headings:
         # A folder named first with a name after it is looked up as a name too: a real definition wins, and only
@@ -8915,6 +9206,8 @@ def main(argv: list[str]) -> int:
         key = spelled.setdefault((os.path.realpath(path), a, b), (path, a, b))
         blocks[key] = True
         tails[key] = list(dict.fromkeys(tails.get(key, []) + tail))  # both what the name and what the range say
+        if key in labels:
+            labels[key] = labels[key][0], False
     # Before the blocks: the end of a long output is what a caller cuts off.
     for line in missing + located[1]:
         print(line)
@@ -9090,16 +9383,47 @@ def calls(before: list[str], after: list[str], rest: list[str], *, lines: bool) 
     return max(code, callers([*after, *given], lines=lines))
 
 
+def following(variable: str) -> list[str] | None:
+    """The words of the variable `variable` of readdef-mcp, which is taken out; None when it is unset or not a JSON list
+    of strings that can be arguments, as one set by hand may be.
+    """
+    value = os.environ.pop(variable, None)
+    if value is None:
+        return None
+    try:
+        words = json.loads(value)
+        if isinstance(words, list) and all(isinstance(word, str) and "\0" not in word for word in words):
+            " ".join(words).encode("utf-8", "surrogateescape")  # fails on a surrogate that stands for no byte
+            return words
+    except (ValueError, RecursionError):
+        pass
+    return None
+
+
 def held(argv: list[str], cap: int) -> int:
     """answer() for a `cap` that holds; the temporary files of revisions are removed by the caller."""
     # What readdef-mcp asks to have outlined, or to have the calls of listed, after the definitions of the same call:
     # a JSON list of the arguments of --outline or of --call-lines. Not set by users.
-    outline_too = os.environ.pop("READDEF_OUTLINE", None)
-    calls_too = os.environ.pop("READDEF_CALLS", None)
+    outline_too = following("READDEF_OUTLINE")
+    note = following("READDEF_NOTE")  # a line of readdef-mcp, printed first so it is within the limit
+    calls_too = following("READDEF_CALLS")
+    # So is one without the words readdef-mcp writes: a file to outline; a name to find the calls of, before any path.
+    if outline_too is not None:
+        files = [word for word in outline_too if word not in ("--names", "--signatures")]
+        if not files or any(word[:1] in ("", "-") for word in files):
+            outline_too = None
+    if calls_too is not None:
+        first = calls_too[0] if calls_too else ""
+        if (
+            not all(IDENT.fullmatch(part) for part in SEPARATOR.split(first))
+            or (not IDENT.fullmatch(first) and os.path.lexists(first))
+            or any(word[:1] in ("", "-") for word in calls_too)
+        ):
+            calls_too = None
     try:
         argv = resolve_rev_args(argv)
-        outline_also = None if outline_too is None else resolve_rev_args(json.loads(outline_too))
-        calls_also = None if calls_too is None else resolve_rev_args(json.loads(calls_too))
+        outline_also = None if outline_too is None else resolve_rev_args(outline_too)
+        calls_also = None if calls_too is None else resolve_rev_args(calls_too)
     except BadUse as e:
         print(e)
         return 2
@@ -9113,6 +9437,8 @@ def held(argv: list[str], cap: int) -> int:
     OUTLINE_LIMIT.clear()
     CODE_ONLY.clear()
     LEFT_OUT.clear()
+    CHOSEN.clear()
+    UNASKED.clear()
     # Taken out here, for every form of call; right after -e it is the text to search for.
     previous = ["", *argv]
     if any(arg == "--code" and before != "-e" for before, arg in zip(previous, argv, strict=False)):
@@ -9121,8 +9447,12 @@ def held(argv: list[str], cap: int) -> int:
     over = over_chars(cap)
     out = Printed()
     code = 2
+    noted = 0  # the characters of the note, which is no result
     try:
         with contextlib.redirect_stdout(out):
+            if note:
+                print(*note)
+                noted = out.tell()
             # Right after -e it is the text to search for. With -e elsewhere, outlined() reports the bad use.
             # A style flag without --outline is a bad use too; --signatures always brings --outline with it.
             asked = [arg for before, arg in zip(["", *argv], argv, strict=False) if before != "-e"]
@@ -9184,6 +9514,9 @@ def held(argv: list[str], cap: int) -> int:
     # A call that printed something useful succeeded for its caller, also when a name or file was not found, which
     # its line says. The same notion as the MCP server's: a line that is neither a message of readdef nor a tip.
     printed = out.getvalue()
+    for start, end in sorted(UNASKED, reverse=True):
+        printed = printed[:start] + printed[end:]
+    printed = printed[noted:]
     for said in SCAN_ERRORS:
         printed = printed.replace(said, "")
     # A line break in an argument splits its message into lines that would pass for results.

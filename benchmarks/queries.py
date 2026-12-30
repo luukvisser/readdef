@@ -57,7 +57,6 @@ CALLERS_LINE = "  - To list the calls of a function: `readdef --callers NAME PAT
 NOT_THERE = (
     " instead of Read with line ranges",
     ", not Grep",
-    "Use Grep to find where a word occurs. ",
     "Use Read for a file you are about to edit, an image or PDF, or a long file you need whole. ",
 )
 ROUNDS = 3
@@ -940,13 +939,14 @@ def digest(*parts):
 
 def forced_agents(text):
     for part in NOT_THERE:
-        if text.count(part) != 1:
+        if part not in text:
             sys.exit(f"the server's --agents no longer holds {part!r}: see NOT_THERE")
         text = text.replace(part, "")
     return text
 
 
-def prepared(options):
+def base_setup(options):
+    """What every run needs, whatever it asks: the programs, readdef, its instructions and the versions."""
     for program in ("bwrap", "rg", "git"):
         if not shutil.which(program):
             sys.exit(f"{program} is not on PATH")
@@ -956,7 +956,6 @@ def prepared(options):
     if os.path.isdir("/etc/claude-code"):
         sys.exit("/etc/claude-code holds managed settings, which would reach every run")
     readdef = pathlib.Path(options.readdef).resolve()
-    files, asked, sites = modules(tomllib.loads((BENCH / "repos.toml").read_text()))
     raw = pathlib.Path(options.raw).resolve()
     setup = {
         "raw": raw,
@@ -966,18 +965,11 @@ def prepared(options):
         "ast_grep": pathlib.Path(ast_grep).resolve(),
         "readdef": readdef,
         "agents": output(sys.executable, "-I", "-B", readdef / "readdef", "--agents") + "\n",
-        "files": files,
     }
     if set(SERVED) & set(options.arm or []):
         call = "import sys; sys.path.append(sys.argv.pop(1)); import readdef_start; sys.exit(readdef_start.mcp())"
         setup["agents_mcp"] = output(sys.executable, "-I", "-B", "-c", call, readdef, "--agents") + "\n"
         setup["agents_forced"] = forced_agents(setup["agents_mcp"])
-    other = pathlib.Path(options.callers_readdef or readdef).resolve()  # of the side callers
-    if "callers" in (options.arm or []):
-        setup["callers_readdef"] = other
-        setup["agents_callers"] = (
-            output(sys.executable, "-I", "-B", other / "readdef", "--agents") + f"\n{CALLERS_LINE}\n"
-        )
     version = tomllib.loads((ROOT / "pyproject.toml").read_text())["project"]["version"]
     setup["versions"] = {
         "model": options.model,
@@ -985,9 +977,25 @@ def prepared(options):
         "readdef": version,
         "readdef_sha256": digest(*((readdef / name).read_bytes() for name in ("readdef", "readdef_core.py"))),
         "ast-grep": output(ast_grep, "--version").split()[-1],
-        "questions_sha256": digest(json.dumps(asked, sort_keys=True).encode()),
-        "call_sites_sha256": digest(json.dumps(sites, sort_keys=True).encode()),
     }
+    pinned = tomllib.loads((BENCH / "versions.toml").read_text())["queries"]["claude"]
+    if setup["versions"]["claude"] != pinned:
+        print(f"note: claude {setup['versions']['claude']}, not {pinned} as in versions.toml", flush=True)
+    return setup
+
+
+def prepared(options):
+    setup = base_setup(options)
+    files, asked, sites = modules(tomllib.loads((BENCH / "repos.toml").read_text()))
+    setup["files"] = files
+    other = pathlib.Path(options.callers_readdef or setup["readdef"]).resolve()  # of the side callers
+    if "callers" in (options.arm or []):
+        setup["callers_readdef"] = other
+        setup["agents_callers"] = (
+            output(sys.executable, "-I", "-B", other / "readdef", "--agents") + f"\n{CALLERS_LINE}\n"
+        )
+    setup["versions"]["questions_sha256"] = digest(json.dumps(asked, sort_keys=True).encode())
+    setup["versions"]["call_sites_sha256"] = digest(json.dumps(sites, sort_keys=True).encode())
     if "callers" in (options.arm or []):
         setup["versions"]["callers_readdef_sha256"] = digest(
             *((other / name).read_bytes() for name in ("readdef", "readdef_core.py"))
@@ -1035,6 +1043,55 @@ def checked(setup, arms):
     shutil.rmtree(folder)
 
 
+def measured(setup, wanted, arms, rounds):
+    """The records of `rounds` runs of each question of `wanted` on each side of `arms`, kept in the raw folder; adds
+    to the versions what only the runs tell.
+    """
+    setup["raw"].mkdir(parents=True, exist_ok=True)
+    stamp = setup["raw"] / "versions.json"
+    recorded = json.loads(stamp.read_text()) if stamp.exists() else {}
+    if any(setup["versions"].get(key, value) != value for key, value in recorded.items()):
+        sys.exit(f"the runs in {setup['raw']} were made with other versions or questions: give another --raw")
+    stamp.write_text(json.dumps(recorded | setup["versions"], indent=1) + "\n")
+    checked(setup, arms)
+
+    def sides(question):
+        only = {"near": question.get("typo"), "callers": question.get("type") == "call sites"}
+        return [arm for arm in arms if only.get(arm, True)]
+
+    def missing(arm):
+        names = (f"{q['id']}-{arm}-{rnd}.json" for q in wanted for rnd in range(1, rounds + 1) if arm in sides(q))
+        return not all((setup["raw"] / name).exists() for name in names)
+
+    if any(missing(arm) for arm in arms if arm not in SERVED):
+        warm_up(setup, wanted[0], ARMS[0])
+    for arm in SERVED:
+        if arm in arms and missing(arm):
+            warm_up(setup, wanted[0], arm)
+    runs = []
+    with concurrent.futures.ThreadPoolExecutor(len(ARMS)) as pool:
+        for rnd in range(1, rounds + 1):
+            for number, question in enumerate(wanted):
+                # Two at the same moment; which side starts first alternates.
+                order = sides(question)[:: 1 if (number + rnd) % 2 else -1]
+                done = list(pool.map(functools.partial(one, setup, question, rnd=rnd), order))
+                for arm, record in zip(order, done, strict=True):
+                    if record is None:
+                        sys.exit(f"{question['id']} {arm} {rnd}: the API did not answer; see {setup['raw']}")
+                    used = (record["tokens"] or {}).get("weighted")
+                    print(
+                        f"{question['id']} {arm} {rnd}: {used} weighted, {record['tool_calls']} calls, "
+                        f"{'right' if record['correct'] else 'wrong'}, {record['seconds']} s",
+                        flush=True,
+                    )
+                runs += done
+    setup["versions"]["model_id"] = sorted({model for r in runs for model in r["model"]})
+    if set(SERVED) & set(arms):
+        files = ("readdef_mcp.py", "readdef_start.py")
+        setup["versions"]["readdef_mcp_sha256"] = digest(*((setup["readdef"] / name).read_bytes() for name in files))
+    return runs
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
     pins = tomllib.loads((BENCH / "versions.toml").read_text())["queries"]
@@ -1059,61 +1116,16 @@ def main():
     options = parser.parse_args()
     setup, asked, sites = prepared(options)
     questioned = [*asked, *sites]
-    if setup["versions"]["claude"] != pins["claude"]:
-        print(f"note: claude {setup['versions']['claude']}, not {pins['claude']} as in versions.toml", flush=True)
     if options.list:
         for q in questioned:
             print(f"{q['id']} ({q['module']}, {q['lines']} lines, {q['function']})")
             print(f"  {q['prompt']}\n  -> {q['expected']}")
         return
     wanted = [q for q in questioned if not options.only or q["id"] in options.only]
-    setup["raw"].mkdir(parents=True, exist_ok=True)
-    stamp = setup["raw"] / "versions.json"
-    recorded = json.loads(stamp.read_text()) if stamp.exists() else {}
-    if any(setup["versions"].get(key, value) != value for key, value in recorded.items()):
-        sys.exit(f"the runs in {setup['raw']} were made with other versions or questions: give another --raw")
-    stamp.write_text(json.dumps(recorded | setup["versions"], indent=1) + "\n")
     arms = [*ARMS, *(arm for arm in EXTRA if arm in (options.arm or []))]
-    checked(setup, arms)
-
-    def sides(question):
-        only = {"near": question["typo"], "callers": question["type"] == "call sites"}
-        return [arm for arm in arms if only.get(arm, True)]
-
-    def missing(arm):
-        names = (
-            f"{q['id']}-{arm}-{rnd}.json" for q in wanted for rnd in range(1, options.rounds + 1) if arm in sides(q)
-        )
-        return not all((setup["raw"] / name).exists() for name in names)
-
-    if any(missing(arm) for arm in arms if arm not in SERVED):
-        warm_up(setup, wanted[0], ARMS[0])
-    for arm in SERVED:
-        if arm in arms and missing(arm):
-            warm_up(setup, wanted[0], arm)
-    runs = []
-    with concurrent.futures.ThreadPoolExecutor(len(ARMS)) as pool:
-        for rnd in range(1, options.rounds + 1):
-            for number, question in enumerate(wanted):
-                # Two at the same moment; which side starts first alternates.
-                order = sides(question)[:: 1 if (number + rnd) % 2 else -1]
-                done = list(pool.map(functools.partial(one, setup, question, rnd=rnd), order))
-                for arm, record in zip(order, done, strict=True):
-                    if record is None:
-                        sys.exit(f"{question['id']} {arm} {rnd}: the API did not answer; see {setup['raw']}")
-                    used = (record["tokens"] or {}).get("weighted")
-                    print(
-                        f"{question['id']} {arm} {rnd}: {used} weighted, {record['tool_calls']} calls, "
-                        f"{'right' if record['correct'] else 'wrong'}, {record['seconds']} s",
-                        flush=True,
-                    )
-                runs += done
+    runs = measured(setup, wanted, arms, options.rounds)
     if options.only or options.rounds != ROUNDS:
         return
-    setup["versions"]["model_id"] = sorted({model for r in runs for model in r["model"]})
-    if set(SERVED) & set(arms):
-        files = ("readdef_mcp.py", "readdef_start.py")
-        setup["versions"]["readdef_mcp_sha256"] = digest(*((setup["readdef"] / name).read_bytes() for name in files))
     tools = {arm: sorted({tool for r in runs if r["arm"] == arm for tool in r["offered"]}) for arm in arms}
     shown = ("id", "type", "module", "lines", "typo", "function", "asked", "calls")
     result = {

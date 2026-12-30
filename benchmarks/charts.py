@@ -1,17 +1,23 @@
 #!/usr/bin/env python3
-"""Draw docs/assets/{tasks,size,speed,multi,queries}.svg from the result files: `python3 benchmarks/charts.py [FOLDER]`.
+"""Draw docs/assets/{tasks,size,speed,multi,queries,trace-*}.svg from results: `python3 benchmarks/charts.py [FOLDER]`.
 
-tasks.svg comes from results/tasks.json, each other chart from the newest results/<date>-<version>/ folder that has its
+tasks.svg comes from the newest tasks.json and tasks-harder.json, each other chart from the newest
+results/<date>-<version>/ folder that has its
 result. With FOLDER, only the charts whose result is in that folder are drawn, from it. Without results, a chart says
 that it is not measured yet. Each SVG has its own warm background, so it reads the same on a light and a dark page. Also
 prints the tables of benchmarks/README.md by function length and by number of names.
 Without FOLDER it also draws the three diagrams, architecture.svg, benchmark-setup.svg and agents.svg.
+The trace-*.svg charts are drawn only from a traces.json; without one they stay as they are.
 """
 
 import argparse
 import json
 import math
 import pathlib
+import re
+import statistics
+import sys
+import textwrap
 from xml.sax.saxutils import escape
 
 BENCH = pathlib.Path(__file__).resolve().parent
@@ -47,6 +53,22 @@ TOOLS = {
     "file": "whole file",
 }
 HABITS = ("sed45", "sed160", "file")  # simulated like rg + read; not in the per-language cells
+TRACES = {  # the cases of traces.py, from simple to complex
+    "one-function": "one function in one file",
+    "several-definitions": "three definitions in three files",
+    "error-message": "an error message traced to its cause",
+}
+TRACE_ARMS = ("without", "mcp")  # left and right in a trace
+WITH = "With readdef (MCP)"  # the right side's name
+RATE = 1.0677  # USD per euro, ECB reference rate of 28-12-2026
+# List price in USD per million tokens by model family; a run's tokens at these prices add up to the cost the CLI logs.
+PRICES = {"haiku": {"input": 0.10, "cache_write_5m": 0.125, "cache_write_1h": 0.20, "cache_read": 0.01, "output": 0.50}}
+KINDS = (  # the rows of a trace's token table
+    ("Input tokens, not cached", ("input",)),
+    ("Input tokens written to the cache", ("cache_write_1h", "cache_write_5m")),
+    ("Input tokens read from the cache", ("cache_read",)),
+    ("Output tokens", ("output",)),
+)
 LONGEST = 5  # the ratio at which a bar of the size chart ends
 PLACES = {"one": "in one file", "spread": "in {} files"}  # where the names of a request of multi.py are
 HOTTEST = 4  # the ratio from which a cell of a heat table is fully red
@@ -87,37 +109,56 @@ def placeholder(title):
     return svg(760, 90, f"{title}: not measured yet", parts)
 
 
-TASKS_TITLE = "Change in an agent's task with readdef, in % per task (below zero is better)"
+TASKS_TITLE = "Whole tasks with readdef's MCP server: change in % (below zero is better)"
 
 
-def tasks_chart(data):
+def tasks_chart(sets):
+    """`sets` is the stored results of tasks.py: tasks.json and, when measured, tasks-harder.json."""
     title = TASKS_TITLE
-    columns = (("time", "Total time", 420), ("cost", "Cost", 600), ("calls", "Tool calls", 780))
+    columns = (("cost", "Cost", 270), ("turns", "Model turns", 430), ("tool_calls", "Tool calls", 590))
     scale = 1.4  # pixels per percent
     parts = [text(20, 28, title, "head")]
-    top, step = 100, 22
-    height = top + step * len(data["tasks"]) + 16
-    for key, label, zero in columns:
-        total = data["overall"][key]
-        low, high = total["interval"]
-        parts.append(text(zero, 52, label, "head", "middle"))
-        parts.append(text(zero, 68, f"{total['change']:+g} % [{low:+g}, {high:+g}]", "muted", "middle"))
-        parts.append(line(zero, 76, zero, height - 12, "axis"))
-        parts.append(line(zero + low * scale, 82, zero + high * scale, 82, "range"))
-        parts.append(f'<circle cx="{zero + total["change"] * scale:g}" cy="82" r="4" class="dot"/>')
-    parts.append(text(20, 86, f"All {len(data['tasks'])} tasks, 95 % interval", "head"))
-    parts.append(line(20, 92, 850, 92, "rule"))
-    for row, task in enumerate(data["tasks"]):
-        y = top + step * row
-        parts.append(text(20, y + 11, task["task"]))
-        for key, _, zero in columns:
-            change = round((task[key] - 1) * 100)
-            width = abs(change) * scale
-            left = zero - width if change < 0 else zero
-            parts.append(bar(left, y, width, 13, "less" if change < 0 else "more"))
-            anchor, x = ("end", left - 4) if change < 0 else ("start", zero + width + 4)
-            parts.append(text(x, y + 11, f"{change:+d}", "muted", anchor))
-    return svg(870, height, title, parts)
+    for _, label, zero in columns:
+        parts.append(text(zero, 54, label, "head", "middle"))
+    parts.append(text(860, 54, "Right, without → with", "head", "end"))
+    y = 66
+    short = []
+    for data in sets:
+        for model, groups in data["summary"].items():
+            found = groups["all"]
+            parts.append(line(20, y + 2, 860, y + 2, "rule"))
+            name = "Claude " + model.removeprefix("claude-").split("-")[0].capitalize()
+            kind = "harder tasks" if "hard" in {task["group"] for task in data["tasks"]} else "tasks"
+            label = f"{found['tasks']} {kind}, {name}"
+            if planned := data.get("planned_rounds", {}).get(model):
+                label += " *"
+                of = f"{data['rounds'][model]} of {planned}"
+                short.append(
+                    f"* {of} planned rounds: the run of {name} on the {found['tasks']} {kind} was stopped early."
+                )
+            parts.append(text(20, y + 24, label))
+            for key, _, zero in columns:
+                ratio = found["ratios"][key]
+                value = 100 * (ratio["mean"] - 1)
+                low, high = (100 * (end - 1) * scale for end in ratio["interval"])
+                width = abs(value) * scale
+                left = zero - width if value < 0 else zero
+                parts.append(bar(left, y + 13, width, 13, "less" if value < 0 else "more"))
+                parts.append(line(zero + low, y + 19.5, zero + high, y + 19.5, "range"))
+                parts.append(
+                    text(zero, y + 42, f"{value:+.0f} [{low / scale:+.0f}, {high / scale:+.0f}]", "muted", "middle")
+                )
+            right = " → ".join("{}/{}".format(*found["correct"][side]) for side in ("without", "mcp"))
+            parts.append(text(860, y + 24, right, "muted", "end"))
+            y += 52
+    parts += [line(zero, 62, zero, y - 4, "axis") for *_, zero in columns]
+    notes = [
+        "Each row is against the same tasks without readdef; a line is a 95 % interval.",
+        "Public repositories; the tasks and their checks are the maintainers', the checks revised after the runs.",
+        *short,
+    ]
+    parts += [text(20, y + 18 + 18 * number, note, "muted") for number, note in enumerate(notes)]
+    return svg(880, y + 18 * len(notes) + 16, title, parts)
 
 
 def queries_chart(data):
@@ -304,11 +345,7 @@ def setup_picture():
     parts.append(panel(20, 490, 860, 84))
     parts.append(words(34, 515, "Each run records what it ran with", size=15, colour=DARK, weight=700))
     parts.append(words(34, 536, "Versions go into versions.json; a run with other versions gets a folder of its own."))
-    parts.append(
-        words(
-            34, 555, "The figures of the 16 editing tasks are in results/tasks.json; these scripts do not repeat them."
-        )
-    )
+    parts.append(words(34, 555, "tasks.py and traces.py, which run Claude too, write to the same kind of folder."))
     title = "How readdef's benchmarks are run"
     description = (
         "run.py and queries.py measure repositories at pinned commits and write numbers and versions to a results "
@@ -351,6 +388,528 @@ def agents_picture():
         "files. Calls made at the same time run side by side; none waits for another."
     )
     return card(900, 656, title, description, parts)
+
+
+def priced(run, start, price):
+    """A traced run as if the agent was already running: its first `start` tokens are read from the cache, everything
+    else it sent for the first time is written. Per kind (tokens, euro), the total in euro, and the total as logged.
+    None for a run without its token counts.
+    """
+    if not run["tokens"] or not run["first"] or run["usd"] is None:
+        return None
+    moved = run["first"]["cache_read"] - start
+    tokens = dict(run["tokens"])
+    tokens["cache_write_1h"] += moved
+    tokens["cache_read"] -= moved
+    kinds = [
+        (sum(tokens[key] for key in keys), sum(tokens[key] * price[key] for key in keys) / 1e6 / RATE)
+        for _, keys in KINDS
+    ]
+    return {"kinds": kinds, "euro": sum(euro for _, euro in kinds), "logged": run["usd"] / RATE}
+
+
+def median_run(runs, cost):
+    """The run in the middle by cost(run), the cheaper of the two middle ones; a run without a cost counts as the
+    dearest.
+    """
+    ordered = sorted(runs, key=lambda run: (cost(run) is None, cost(run) or 0))
+    return ordered[(len(ordered) - 1) // 2]
+
+
+def flow(parts, x, y, content, cls, *, chars, step=15):
+    """`content` in lines of at most `chars` characters from y down; returns the y of the next line."""
+    for row in textwrap.wrap(str(content), chars):
+        parts.append(text(x, y, row, cls))
+        y += step
+    return y
+
+
+def block(x, y, width, height, fill, *, stroke="none", thick=1, radius=4):
+    look = f'rx="{radius}" fill="{fill}" stroke="{stroke}" stroke-width="{thick}"'
+    return f'<rect x="{x:.1f}" y="{y:.1f}" width="{width:.1f}" height="{height:g}" {look}/>'
+
+
+def change(before, after):
+    return f"{100 * (after / before - 1):+.0f}%" if before else "-"
+
+
+def size_of(chars):
+    return f"{chars} chars" if chars < 100 else f"{chars / 1000:.1f}k"
+
+
+def span(first, last):
+    return str(first) if first == last else f"{first}-{last}"
+
+
+def listed(value):
+    """A readdef argument as a list: a model also sends a single item as a bare string."""
+    return [value] if isinstance(value, str) else value or []
+
+
+def lines_in(found):
+    """{file: ranges} as a count of lines and the first ranges of the first files."""
+    total = sum(last - first + 1 for ranges in found.values() for first, last in ranges)
+    files = []
+    for path, ranges in list(found.items())[:4]:
+        more = f" +{len(ranges) - 5} more" if len(ranges) > 5 else ""
+        files.append(f"{path} {', '.join(span(*one) for one in ranges[:5])}{more}")
+    more = f"; +{len(found) - 4} more files" if len(found) > 4 else ""
+    plural = "" if total == 1 else "s"
+    return f"{total} line{plural} in {len(found)} file{'' if len(found) == 1 else 's'}: {'; '.join(files)}{more}"
+
+
+def grouped(reads):
+    found = {}
+    for path, first, last in reads:
+        found.setdefault(path, []).append((first, last))
+    return found
+
+
+def described_readdef(step):
+    """The head and detail lines of a readdef call."""
+    asked, reads = step["asked"], step["reads"]
+    names, locations = listed(asked.get("names")), listed(asked.get("locations"))
+    outline, calls, pattern = listed(asked.get("outline")), listed(asked.get("calls")), asked.get("pattern")
+    paths = listed(asked.get("paths"))
+    details = []
+    if names or calls or pattern:
+        inside = f"searched only: {', '.join(paths)}" if paths not in ([], ["."]) else "searched the whole folder"
+        details.append(("m", inside))
+    if calls:
+        head = "readdef (MCP): find calls"
+        details += [("c", f"calls of {name}") for name in calls]
+    elif outline:
+        head = f"readdef (MCP): list what is in {len(outline)} file{'s' if len(outline) > 1 else ''}"
+    elif names:
+        head = f"readdef (MCP): print {len(names)} definition{'s' if len(names) > 1 else ''} by name"
+    elif locations:
+        head = f"readdef (MCP): print the code at {'these places' if len(locations) > 1 else 'this place'}"
+    else:
+        head = f"readdef (MCP): search for {pattern}" if pattern else "readdef (MCP)"
+    used = []
+    for name in names:
+        ranges = step.get("found", {}).get(name, [])
+        used += ranges
+        where = "; ".join(f"{path} lines {span(a, b)} ({b - a + 1} lines)" for path, a, b in ranges)
+        details.append(("c", f"{name} → {where or 'no block of its own told apart'}"))
+    rest = [one for one in reads if one not in used]
+    if names and rest:
+        details.append(("m", "also printed: " + ", ".join(f"{path}:{span(a, b)}" for path, a, b in rest)))
+    for item in locations:
+        place = re.fullmatch(r"(.+?):(\d+)(?:-(\d+))?", item)
+        if not place:
+            continue
+        file, first, last = place[1], int(place[2]), int(place[3] or place[2])
+        got = [(a, b) for path, a, b in reads if path.endswith("/" + file) and a <= last and b >= first]
+        ranges = ", ".join(span(*one) for one in got)
+        if not got:
+            details.append(("c", f"{item}: nothing printed"))
+        elif got == [(first, last)]:
+            details.append(("c", f"{item} → got exactly those lines"))
+        else:
+            details.append(("c", f"{item}: got {ranges}"))
+    if pattern and reads:
+        details.append(("m", "printed " + lines_in(grouped(reads))))
+    if outline and step["hits"]:
+        details.append(("m", f"{sum(map(len, step['hits'].values()))} definitions listed, without their code"))
+    return head, details
+
+
+def described(step, lengths):
+    """What one call asked and what came back: its head, detail lines (class, text) and tags (colour, text).
+    `lengths` is {file: its number of lines}.
+    """
+    tool, asked, reads = step["tool"], step["asked"], step["reads"]
+    head, details, tags = tool, [], []
+    hits = {path: [] for path in step["hits"]}
+    for path, numbers in step["hits"].items():
+        for number in numbers:
+            if hits[path] and number == hits[path][-1][1] + 1:
+                hits[path][-1][1] = number
+            else:
+                hits[path].append([number, number])
+    failed = step.get("error") or step.get("denied")
+    if tool == "Read":
+        file, offset, limit = asked.get("file_path", ""), asked.get("offset"), asked.get("limit")
+        first = offset or 1
+        wanted = (first, first + limit - 1) if limit else None
+        if wanted:
+            head = f"Read {file}:{span(*wanted)}"
+        else:
+            head = f"Read {file} from line {offset}" if offset else f"Read {file} (no range asked)"
+        if reads:
+            path, a, b = reads[0]
+            if wanted and wanted != (a, b):
+                details.append(("m", f"asked {span(*wanted)}, got {span(a, b)}"))
+            elif not wanted:
+                whole = " (the whole file)" if a == 1 and b >= lengths[path] else f" of {lengths[path]}"
+                details.append(("m", f"got lines {span(a, b)}{whole}"))
+    elif tool in ("Grep", "Glob"):
+        head = f"{tool} {asked.get('pattern', '')}"
+        where = [f"in {asked['path']}" if asked.get("path") not in (None, ".") else "in all files"]
+        where += [f"files {asked['glob']}"] if asked.get("glob") else []
+        where += [f"{flag} {asked[flag]}" for flag in ("-A", "-B", "-C") if asked.get(flag)]
+        details.append(("m", " · ".join(where)))
+        found = hits or grouped(reads)
+        if found:
+            details.append(("m", "got " + lines_in(found)))
+        elif tool == "Glob" or asked.get("output_mode") != "content":
+            details.append(("m", "got file names or counts, no line of a file"))
+        elif not failed:
+            tags.append(("#c62f2f", "found nothing"))
+    elif tool == "Bash":
+        head = f"Bash {asked.get('command', '')}"
+        if reads:
+            details.append(("m", "printed " + lines_in(grouped(reads))))
+        if hits:
+            details.append(("m", "got " + lines_in(hits)))
+        if not reads and not hits and not failed:
+            details.append(("m", "lines read: not derived from the log"))
+    elif tool == "readdef":
+        head, details = described_readdef(step)
+    if step.get("denied"):
+        tags.append(("#c62f2f", "denied: not run"))
+    elif failed:
+        tags.append(("#c62f2f", "failed"))
+    for note in step.get("notes", []):
+        if re.match(r"no call found|not found|no match|over \d+", note):
+            tags.append(("#9a6200", note))
+        else:
+            details.append(("m", f"readdef added: {note}"))
+    return head, details, tags
+
+
+def headline(parts, y, sides):
+    """Cost, model turns and tool calls side by side: the change in large type over one bar per side."""
+    metrics = (
+        ("Cost (work only)", lambda side: side["price"]["euro"], lambda v: f"€{v:.4f}", "less"),
+        ("Model turns", lambda side: side["run"]["turns"], str, "fewer"),
+        ("Tool calls", lambda side: side["run"]["tool_calls"], str, "fewer"),
+    )
+    for number, (label, value, shown, smaller) in enumerate(metrics):
+        x = 20 + 264 * number
+        before, after = (value(side) for side in sides)
+        parts.append(block(x, y, 252, 112, "#fdf1dc", radius=8))
+        parts.append(text(x + 12, y + 20, label, "h"))
+        if before == after:
+            parts.append(text(x + 12, y + 50, "same", "delta"))
+        else:
+            word = "more" if after > before else smaller
+            figure = f"{change(before, after)[1:]} {word}" if before else word
+            parts.append(text(x + 12, y + 50, figure, "delta more" if after > before else "delta"))
+        for row, (side, name, cls) in enumerate(((before, "without", "other"), (after, "readdef MCP", "main"))):
+            top = y + 62 + 17 * row
+            width = 100 * side / max(before, after, 1e-12)
+            parts.append(text(x + 12, top + 10, name, "m"))
+            parts.append(bar(x + 86, top + 1, width, 11, cls))
+            parts.append(text(x + 92 + max(width, 1), top + 10, shown(side), "b"))
+        if number == 0:
+            logged = " → ".join(f"€{side['price']['logged']:.4f}" for side in sides)
+            parts.append(text(x + 12, y + 105, f"as logged: {logged}", "m"))
+    return y + 112
+
+
+def token_table(parts, y, sides):
+    """Requests, calls, tokens and cost of the two runs, per kind of token."""
+    counts = (
+        ("Requests to the model", lambda run: run["turns"]),
+        ("Tool calls", lambda run: run["tool_calls"]),
+        ("Characters returned by tools", lambda run: run["chars"]),
+    )
+    rows = [(label, [(value(side["run"]), None) for side in sides], "", "") for label, value in counts]
+    for number, (label, _) in enumerate(KINDS):
+        cells = [side["price"]["kinds"][number] for side in sides]
+        rows.append((label, cells, change(cells[0][0], cells[1][0]), ""))
+    totals = [(sum(tokens for tokens, _ in side["price"]["kinds"]), side["price"]["euro"]) for side in sides]
+    rows.append(("Cost, work only", totals, change(totals[0][1], totals[1][1]), "h"))
+    logged = [(None, side["price"]["logged"]) for side in sides]
+    rows.append(("Cost as logged", logged, change(logged[0][1], logged[1][1]), "m"))
+    for row in range(len(counts)):
+        label, cells, _, cls = rows[row]
+        rows[row] = (label, cells, change(cells[0][0], cells[1][0]), cls)
+    parts.append(block(20, y, 780, 46 + 19 * (len(rows) + 1), "#fdf1dc", radius=8))
+    tokens_at, euro_at = (390, 610), (480, 700)
+    parts.append(text(euro_at[0], y + 20, "Without readdef", "h", "end"))
+    parts.append(text(euro_at[1], y + 20, WITH, "h", "end"))
+    parts.append(text(788, y + 20, "difference", "h", "end"))
+    for tokens_x, euro_x in zip(tokens_at, euro_at, strict=True):
+        parts.append(text(tokens_x, y + 36, "tokens or count", "m", "end"))
+        parts.append(text(euro_x, y + 36, "euro cents", "m", "end"))
+    y += 56
+    for label, cells, difference, cls in rows:
+        parts.append(text(32, y, label, cls))
+        for (tokens, euro), tokens_x, euro_x in zip(cells, tokens_at, euro_at, strict=True):
+            if tokens is not None:
+                parts.append(text(tokens_x, y, f"{tokens:,.0f}", cls, "end"))
+            if euro is not None:
+                parts.append(text(euro_x, y, f"{euro * 100:.3f}", cls, "end"))
+        parts.append(text(788, y, difference, cls, "end"))
+        y += 19
+    parts.append(text(32, y, "This answer, checked against the source"))
+    for side, euro_x in zip(sides, euro_at, strict=True):
+        parts.append(text(euro_x, y, "right" if side["run"]["correct"] else "wrong", "", "end"))
+    return y + 9
+
+
+def file_map(parts, y, sides, lengths):
+    """Per file and side one bar from the file's first line to its last: printed ranges as blocks with the steps above,
+    lines a search or a list returned as ticks below.
+    """
+    seen = []
+    for side in sides:
+        reads, hits = {}, {}
+        for number, group in enumerate(side["groups"], 1):
+            for step in group:
+                for path, first, last in step["reads"]:
+                    cls = "main" if step["tool"] == "readdef" else "other"
+                    reads.setdefault(path, []).append((first, last, number, cls))
+                for path, numbers in step["hits"].items():
+                    for line_number in numbers:
+                        hits.setdefault(path, {}).setdefault(line_number, set()).add(number)
+        seen.append((reads, hits))
+    files = sorted(set(seen[0][0]) | set(seen[1][0]))
+    for path in files:
+        total, bottom = lengths[path], y + 38
+        for x, (reads, hits) in zip((20, 416), seen, strict=True):
+            row = flow(parts, x, y + 16, path, "c", chars=22, step=13)
+            steps = sorted({one for found in hits.get(path, {}).values() for one in found})
+            unseen = path not in reads and path not in hits
+            row = flow(parts, x, row, f"{total} lines{' · not looked at' if unseen else ''}", "m", chars=26, step=13)
+            if steps:
+                row = flow(parts, x, row, f"ticks: step {', '.join(map(str, steps))}", "m", chars=26, step=13)
+            bottom = max(bottom, row)
+            left, wide = x + 156, 228
+
+            def at(number, left=left, wide=wide, total=total):
+                return left + wide * min(number, total) / total
+
+            parts.append(block(left, y + 14, wide, 11, "#f0e4cf", radius=0))
+            labels = []
+            for first, last, step, cls in sorted(reads.get(path, [])):
+                start, width = at(first - 1), max(3, at(last) - at(first - 1))
+                look = f'class="{cls}" stroke="{DARK}" stroke-width="0.6"'
+                parts.append(f'<rect x="{start:.1f}" y="{y + 14:g}" width="{width:.1f}" height="11" {look}/>')
+                label = [start + width / 2, {step}]
+                # Labels that would touch become one, with all their steps.
+                while labels:
+                    halves = sum(len(", ".join(map(str, one))) * 3.4 for one in (label[1], labels[-1][1]))
+                    if label[0] - labels[-1][0] > halves + 6:
+                        break
+                    last_label = labels.pop()
+                    label = [(last_label[0] + label[0]) / 2, last_label[1] | label[1]]
+                labels.append(label)
+            for centre, which in labels:
+                content = ", ".join(map(str, sorted(which)))
+                half = len(content) * 3.4
+                parts.append(text(min(max(centre, left + half), left + wide - half), y + 10, content, "b", "middle"))
+            for number in hits.get(path, {}):
+                parts.append(block(at(number - 0.5) - 0.6, y + 27, 1.3, 7, DARK, radius=0))
+        y = bottom + 4
+    end = y
+    for x, (_, hits) in zip((20, 416), seen, strict=True):
+        rest = sorted(set(hits) - set(files))
+        if rest:
+            plural = "" if len(rest) == 1 else "s"
+            more = f", +{len(rest) - 8} more" if len(rest) > 8 else ""
+            note = f"Search hits only, nothing read around them, in {len(rest)} other file{plural}: "
+            end = max(end, flow(parts, x, y + 14, note + ", ".join(rest[:8]) + more, "m", chars=62))
+    return end
+
+
+def thought(parts, x, y):
+    """The entry for the thinking block of a reply; returns the y of the next line."""
+    look = 'rx="4" fill="none" stroke="#a3906f" stroke-dasharray="3 3"'
+    parts.append(f'<rect x="{x + 8}" y="{y - 12:g}" width="368" height="17" {look}/>')
+    parts.append(text(x + 14, y, "thinking (its text is not recorded)", "m"))
+    return y + 21
+
+
+def call_column(parts, x, y, side, *, lengths, peak):
+    """The calls of one run, those of one reply of the model in one frame."""
+    run, groups = side["run"], side["groups"]
+    calls = sum(map(len, groups))
+    replies = "1 reply that used tools" if len(groups) == 1 else f"{len(groups)} replies that used tools"
+    summary = f"{replies} · {calls} call{'' if calls == 1 else 's'} · {size_of(run['chars'])} characters returned"
+    y = flow(parts, x, y, summary, "m", chars=66)
+    price = side["price"]
+    cost = f"€{price['euro']:.4f} list price, work only (€{price['logged']:.4f} as logged)"
+    y = flow(parts, x, y, f"{cost} · answer {'right' if run['correct'] else 'wrong'}", "m", chars=66) - 6
+    for number, group in enumerate(groups, 1):
+        top, body = y, []
+        title = f"step {number}: {f'{len(group)} calls at once' if len(group) > 1 else '1 call'}"
+        body.append(text(x + 8, top + 16, title, "b"))
+        y = top + 33
+        if group[0]["turn"] in run["thinking"]:
+            y = thought(body, x, y)
+        for position, step in enumerate(group):
+            if position:
+                look = 'stroke="#a3906f" stroke-dasharray="3 3"'
+                body.append(f'<line x1="{x + 8}" x2="{x + 376}" y1="{y - 9:g}" y2="{y - 9:g}" {look}/>')
+                y += 5
+            head, details, tags = described(step, lengths)
+            width = max(2, 64 * step["chars"] / peak)
+            body.append(bar(x + 266, y - 9, width, 11, "main" if step["tool"] == "readdef" else "other"))
+            body.append(text(x + 271 + width, y, size_of(step["chars"]), "m"))
+            rows = textwrap.wrap(head, 37)
+            if len(rows) > 3:
+                rows = [*rows[:2], rows[2][:35] + " …"]
+            for row, content in enumerate(rows):
+                body.append(text(x + (22 if row else 8), y, content, "c"))
+                y += 14
+            for cls, content in details:
+                y = flow(body, x + 22, y, content, cls, chars=52 if cls == "c" else 56, step=14)
+            for colour, content in tags:
+                for row in textwrap.wrap(content, 50):
+                    body.append(block(x + 20, y - 11, 7 * len(row) + 10, 15, colour, radius=3))
+                    body.append(text(x + 25, y, row, "tag"))
+                    y += 17
+            y += 6
+        many = len(group) > 1
+        fill, stroke, thick = ("#fdf1dc", BROWN, 2) if many else ("none", "#e3c48f", 1)
+        parts.append(block(x, top, 384, y - top - 8, fill, stroke=stroke, thick=thick, radius=6))
+        parts += body
+    answer = f"answer ({run['answer_chars']:,} chars)"
+    if groups and groups[-1][0]["turn"] == run["turns"]:  # the run ended on a call: no reply of its own to frame
+        parts.append(text(x + 8, y + 10, answer, "b"))
+        return y + 18
+    top, body = y, [text(x + 8, y + 16, f"step {len(groups) + 1}: the answer", "b")]
+    y = top + 33
+    if run["turns"] in run["thinking"]:
+        y = thought(body, x, y)
+    body.append(text(x + 8, y, answer, "c"))
+    parts.append(block(x, top, 384, y - top + 8, "none", stroke="#e3c48f", radius=6))
+    parts += body
+    return y + 16
+
+
+def shown_sides(data, case):
+    """What a trace of `case` shows: the start cost in tokens, the runs of each side and, per side, its median run by
+    cost with that cost and its calls by the model's reply. None when a median run lacks its token counts.
+    """
+    model = ", ".join(data["versions"]["model_id"])
+    family = next((name for name in PRICES if name in model), None)
+    if not family:
+        sys.exit(f"no price for the model {model}: add it to PRICES in benchmarks/charts.py")
+    runs = {arm: [run for run in data["runs"] if run["case"] == case and run["arm"] == arm] for arm in TRACE_ARMS}
+    firsts = [run["first"]["tokens"] for run in runs["without"] if run["first"]]
+    start = round(statistics.median(firsts)) if firsts else 0
+
+    def cost(run):
+        price = priced(run, start, PRICES[family])
+        return price and price["euro"]
+
+    sides = []
+    for arm in TRACE_ARMS:
+        run = median_run(runs[arm], cost)
+        groups = {}
+        for step in run["steps"]:
+            groups.setdefault(step["turn"], []).append(step)
+        sides.append({"run": run, "price": priced(run, start, PRICES[family]), "groups": list(groups.values())})
+    return (model, family, start, runs, sides) if all(side["price"] for side in sides) else None
+
+
+def trace_chart(data, case, peak=None):
+    """The median run of each side of one case of traces.py side by side: cost, tokens, the lines each read and every
+    call. `peak` is the number of characters of the longest size bar.
+    """
+    about = next((found for found in data["cases"] if found["id"] == case), None) if data else None
+    if not about or not (shown := shown_sides(data, case)):
+        return placeholder(f"Trace of one question: {TRACES[case]}")
+    model, family, start, runs, sides = shown
+    peak = peak or max([step["chars"] for side in sides for step in side["run"]["steps"]] + [1])
+    lengths = data["files"]
+    before, after = (side["price"]["euro"] for side in sides)
+    percent = change(before, after)[1:]
+    verdict = f"cost {percent} {'higher' if after > before else 'lower'}" if percent != "0%" else "same cost"
+    title = f"{family.title()}: {TRACES[case]} · {verdict} with readdef"
+    style = (
+        ".title{font-size:18px;font-weight:700}.h{font-size:14px;font-weight:700}.delta{font-size:26px;font-weight:700}"
+        f".m{{font-size:11px;fill:{BROWN}}}.b{{font-size:11px;font-weight:700}}.tag{{font-size:11px;font-weight:700;"
+        "fill:#fff}.c{font-size:11px;font-family:ui-monospace,SFMono-Regular,Menlo,Consolas,monospace}"
+    )
+    parts = [f"<style>{style}</style>"]
+    parts.append(text(20, 30, title, "title"))
+    repo = data["repo"]
+    where = f"{repo['url'].removeprefix('https://')} at commit {repo['commit'][:7]}"
+    parts.append(text(20, 52, f"Repository searched: {repo['name']} ({repo['language']}), {where}", "muted"))
+    size = (
+        f"{repo['files']:,} files, {repo['lines']:,} lines: the {repo['counted']}, comments and blank lines included."
+    )
+    y = flow(parts, 20, 69, size, "muted", chars=116, step=17)
+    y = headline(parts, y - 6, sides) + 12
+    y = token_table(parts, y, sides) + 12
+    right = ", ".join(
+        f"{sum(run['correct'] for run in runs[arm])} of {len(runs[arm])} right {side}"
+        for arm, side in zip(TRACE_ARMS, ("without readdef", "with it"), strict=True)
+    )
+    counts = " and ".join(str(count) for count in sorted({len(found) for found in runs.values()}))
+    y = flow(parts, 20, y, f"One run per side, the median of {counts} by cost; {right}.", "b", chars=110)
+    startup = (
+        f"Startup of a new agent, {start:,} tokens, is counted as read from the cache. The difference is with against "
+        "without; in the cost rows it is that of the cost."
+    )
+    y = flow(parts, 20, y, startup, "m", chars=124)
+    parts.append(text(20, y + 16, "The prompt", "h"))
+    y = flow(parts, 20, y + 36, about["prompt"].replace("`", ""), "", chars=108, step=17)
+    how = (
+        "How to read: left, the model with its built-in tools only; right, the same plus readdef's MCP server. "
+        "Each frame "
+        "is one reply of the model (a step): the calls inside one frame were sent at once, frames follow one after "
+        "another. "
+        "The bar beside a call is the text it put into the model's context, in characters (k = thousand), on one scale "
+        "in all three traces. Orange = readdef. Tan = built-in tools: Read (print a file or lines of it), Grep (search "
+        "text), Bash (a reading command)."
+    )
+    y = flow(parts, 20, y + 4, how, "m", chars=124)
+    mark = "Dashed box: the reply held a thinking block; the transcript records neither its text nor its size."
+    y = flow(parts, 20, y, mark, "m", chars=124)
+
+    def section(y, heading, note=None):
+        parts.append(line(20, y, 800, y, "rule"))
+        parts.append(text(20, y + 22, heading, "h"))
+        y += 40
+        if note:
+            y = flow(parts, 20, y, note, "m", chars=124)
+        parts.append(text(20, y + 8, "Without readdef", "h"))
+        parts.append(text(416, y + 8, WITH, "h"))
+        return y + 18
+
+    looked = (
+        "Each bar is one whole file, first line to last; a file has the same scale left and right, different files do "
+        "not. Blocks are lines printed (also the lines a search printed around its hits), numbered by the step that "
+        "printed them; ticks below a bar are single lines a search returned."
+    )
+    top = y + 2
+    y = file_map(parts, section(top, "Where the model looked", looked), sides, lengths)
+    parts.append(line(408, top + 82, 408, y, "rule"))
+    top = y + 8
+    y = section(top, "What it called, step by step")
+    ends = [
+        call_column(parts, x, y + 8, side, lengths=lengths, peak=peak) for x, side in zip((20, 416), sides, strict=True)
+    ]
+    y = max(ends) + 4
+    parts.append(line(408, top + 44, 408, y, "rule"))
+    parts.append(line(20, y + 4, 800, y + 4, "rule"))
+    footnote = (
+        f"Cost: Anthropic list price, at {RATE} USD per euro (ECB, 28-12-2026). Work only: what a new agent sends "
+        "before it does anything (its system prompt and built-in tools) is priced as already cached; the tokens "
+        "readdef's tool adds are counted. As logged: with what this run found in the cache. A subscription is not "
+        f"billed per run. Model {model}, readdef {data['versions']['readdef']}."
+    )
+    y = flow(parts, 20, y + 22, footnote, "m", chars=124)
+    return svg(820, y + 6, title, parts)
+
+
+def trace_charts(data):
+    """docs/assets/trace-<case>.svg from the content of a traces.json, or saying that it is not measured yet. The size
+    bars of the three have one scale.
+    """
+    measured = [found["id"] for found in data["cases"]] if data else []
+    shown = [found for case in TRACES if case in measured and (found := shown_sides(data, case))]
+    peak = max((step["chars"] for *_, sides in shown for side in sides for step in side["run"]["steps"]), default=0)
+    ASSETS.mkdir(parents=True, exist_ok=True)
+    for case in TRACES:
+        (ASSETS / f"trace-{case}.svg").write_text(trace_chart(data, case, peak), encoding="utf-8")
 
 
 def newest(name, folder=None):
@@ -618,13 +1177,12 @@ def length_table(sizes):
 def main(folder=None):
     ASSETS.mkdir(parents=True, exist_ok=True)
     if not folder:
-        # The tasks data is not published; without it the chart says it is not measured yet, as the others do.
-        stored = RESULTS / "tasks.json"
-        tasks = json.loads(stored.read_text()) if stored.is_file() else None
-        (ASSETS / "tasks.svg").write_text(tasks_chart(tasks) if tasks else placeholder(TASKS_TITLE), encoding="utf-8")
         (ASSETS / "architecture.svg").write_text(architecture_picture(), encoding="utf-8")
         (ASSETS / "benchmark-setup.svg").write_text(setup_picture(), encoding="utf-8")
         (ASSETS / "agents.svg").write_text(agents_picture(), encoding="utf-8")
+    sets = [data for name in ("tasks.json", "tasks-harder.json") if (data := newest(name, folder))]
+    if sets or not folder:
+        (ASSETS / "tasks.svg").write_text(tasks_chart(sets) if sets else placeholder(TASKS_TITLE), encoding="utf-8")
     charts = (("size", size_chart), ("speed", speed_chart), ("multi", multi_chart), ("queries", queries_chart))
     for name, chart in charts:
         data = newest(f"{name}.json", folder)
@@ -634,6 +1192,8 @@ def main(folder=None):
             print(length_table(data))
         if name == "multi" and data:
             print(multi_table(data))
+    if traces := newest("traces.json", folder):
+        trace_charts(traces)
 
 
 if __name__ == "__main__":

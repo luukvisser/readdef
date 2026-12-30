@@ -169,7 +169,7 @@ def folders(data):
 
 def mib(cell, base, key="peak"):
     """Bytes of `cell` above the harness alone, in MiB."""
-    return f"{(cell[key] - base[key]) / 2**20:.0f}" if cell and key in cell else "-"
+    return f"{(cell[key] - base[key]) / 2**20:.0f}" if cell and key in cell and key in base else "-"
 
 
 def memory_tables(folder):

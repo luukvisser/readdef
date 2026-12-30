@@ -101,6 +101,133 @@ def test_the_headers_that_decide_a_hit_are_in_the_excerpt(tmp_path, name):
     assert not wanted - shown and not unwanted & shown, (sorted(wanted - shown), sorted(unwanted & shown), out)
 
 
+@pytest.mark.parametrize(
+    ("name", "head", "tail"),
+    [
+        ("a.py", "def f(a, b):\n" + PY, "<    if (a\n<        * b):\n" + DEEP + "        HIT()\n" + PY),
+        ("a.py", "def f(a, b):\n" + PY, "<    if (a\n<        // b):\n" + DEEP + "        HIT()\n" + PY),
+        (
+            "a.c",
+            "void f(int a, int *b) {\n" + C,
+            "<    if (a\n<        *b)\n    {\n" + C + "        HIT();\n    }\n}\n",
+        ),
+        # A `/*` in a string or in a `//` comment opens no comment.
+        (
+            "a.rs",
+            "fn f(p: &str, b: bool) {\n" + filler("let x{} = 1;"),
+            '<    if p.starts_with("src/*")\n<        && b\n<        && p.len() > 3\n    {\n'
+            + filler("let y{} = 1;", "        ")
+            + "        HIT();\n    }\n}\n",
+        ),
+        (
+            "a.c",
+            "void f(char *p, int b) {\n" + C,
+            '<    if (match(p, "*/*")\n<        && b\n<        && *p)\n    {\n' + C + "        HIT();\n    }\n}\n",
+        ),
+        (
+            "a.js",
+            "function f(p, b) {\n" + C,
+            '<    if (p === "*/*"\n<        && b\n<        && p)\n    {\n' + C + "        HIT();\n    }\n}\n",
+        ),
+        (
+            "a.c",
+            "void f(int p, int b) {\n" + C,
+            "<    if (p // see src/*\n<        && b\n<        && p)\n    {\n" + C + "        HIT();\n    }\n}\n",
+        ),
+        # Code that starts like a comment.
+        (
+            "a.js",
+            "class A {\n  #q;\n  f(b) {\n" + C,
+            "<    if (b &&\n<        #q in b)\n    {\n" + C + "        HIT();\n    }\n  }\n}\n",
+        ),
+        (
+            "a.js",
+            "function f(a, b) {\n" + C,
+            "<    if (a\n<        /* why */ && b)\n    {\n" + C + "        HIT();\n    }\n}\n",
+        ),
+        (
+            "a.sh",
+            "f() {\n" + filler("x{}=1"),
+            "<    if [ $a ] &&  # and then\n<        [ $b ]\n<    then\n"
+            + filler("y{}=1", "        ")
+            + "        HIT\n    fi\n}\n",
+        ),
+        (
+            "a.sh",
+            "f() {\n" + filler("x{}=1"),
+            '<    if grep -q "and then" f &&\n<        [ $b ]\n<    then\n'
+            + filler("y{}=1", "        ")
+            + "        HIT\n    fi\n}\n",
+        ),
+    ],
+)
+def test_a_condition_line_that_starts_like_a_comment_is_kept(tmp_path, name, head, tail):
+    source, wanted, _ = marked(head + tail)
+    (tmp_path / name).write_text(source)
+    out = answer("-e", "HIT", name, cwd=tmp_path)[1]
+    assert "excerpt" in out and wanted <= numbers(out), (sorted(wanted - numbers(out)), out)
+
+
+@pytest.mark.parametrize(
+    ("header", "end"),
+    [
+        ("if [ $a = 'then' ] &&\nb\nthen", "fi"),
+        ("if [ $a = $'it\\'s then' ] &&\nb\nthen", "fi"),
+        ('if [ "$(echo "then")" ] &&\nb\nthen', "fi"),
+        ('if grep -q "one\nthen two" f &&\nb\nthen', "fi"),
+        ('if [ $a = \\" ] && grep "then" f &&\nb\nthen', "fi"),
+        ("if ./then.sh a.then --then ${a#then} &&\nb\nthen", "fi"),
+        ("if then=1 make-then &&\nb\nthen", "fi"),
+        ("if a; then :; elif grep then f &&\nb\nthen", "fi"),
+        ("while ! ./do.sh make-do --do &&\nb\ndo", "done"),
+        ("until [ $a = do ] &&\nb\ndo", "done"),
+        ("for a in do \\\nb\ndo", "done"),
+        ("case in\nin", "esac"),
+    ],
+)
+def test_a_word_of_a_bash_condition_does_not_end_its_header(tmp_path, header, end):
+    body = filler("y{}=1", "        ") + "        HIT\n"
+    if end == "esac":
+        body = "    a)\n" + body + "        ;;\n"
+    marks = "".join(f"<    {line}\n" for line in header.split("\n"))
+    source, wanted, _ = marked("f() {\n" + filler("x{}=1") + marks + body + f"    {end}\n}}\n")
+    (tmp_path / "a.sh").write_text(source)
+    out = answer("-e", "HIT", "a.sh", cwd=tmp_path)[1]
+    assert "excerpt" in out and wanted <= numbers(out), (sorted(wanted - numbers(out)), out)
+
+
+def test_a_block_comment_before_a_body_is_not_part_of_its_header(tmp_path):
+    comment = ">    /* one\n>     * two\n>       three\n>     */\n"
+    source, _, unwanted = marked(
+        "void f(int a) {\n" + C + "    if (a)\n" + comment + "    {\n" + C + "        HIT();\n    }\n}\n"
+    )
+    (tmp_path / "a.c").write_text(source)
+    out = answer("-e", "HIT", "a.c", cwd=tmp_path)[1]
+    assert "excerpt" in out and not unwanted & numbers(out), out
+
+
+@pytest.mark.parametrize(
+    ("name", "source"),
+    [
+        ("a.py", "def f(a):\n" + PY + "<    if a:\n>        # one\n>        # two\n" + DEEP + "        HIT()\n" + PY),
+        (
+            "a.js",
+            "function f(a) {\n" + C + "<    if (a)\n>    // one\n>    // two\n    {\n" + C + "    HIT();\n  }\n}\n",
+        ),
+        # The `else` of the header is not the one a comment names.
+        (
+            "a.js",
+            "function f(a) {\n" + C + "<  if (a) {\n" + C + ">  } // or else\n<  else {\n" + C + "    HIT();\n  }\n}\n",
+        ),
+    ],
+)
+def test_comment_lines_are_not_part_of_a_header(tmp_path, name, source):
+    source, wanted, unwanted = marked(source)
+    (tmp_path / name).write_text(source)
+    out = answer("-e", "HIT", name, cwd=tmp_path)[1]
+    assert "excerpt" in out and wanted <= numbers(out) and not unwanted & numbers(out), out
+
+
 def test_a_long_header_is_cut_at_the_header_limit(tmp_path):
     condition = "    if (a\n" + "".join(f"        and a{n}\n" for n in range(20)) + "    ):\n"
     (tmp_path / "a.py").write_text("def f(a):\n" + PY + condition + filler("y{} = 1", "        ") + "        HIT()\n")

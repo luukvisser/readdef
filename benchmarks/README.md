@@ -4,150 +4,109 @@ All figures here are from the author's runs on an Intel N150 (4 cores, 15 GiB). 
 `benchmarks/results/` folders — is not published; [Repeat it](#repeat-it) below says how to redo the runs, and a
 run writes its own results folder and charts.
 
-The 16-task comparison was measured with an earlier build of 0.1.0.
+**All cost figures were measured before the MCP tool's description was shortened, the server got its instructions and
+the answer for a name that is not found changed.** Since then the first request was measured about 410 tokens smaller,
+apart from these results. The speed figures are from an earlier build of 0.1.0.
 
-## Tasks with and without readdef
+## Whole tasks, with and without readdef
 
-![Change per task with readdef in total time, cost and tool calls: over all 16 tasks, cost is 9 % lower and there are 20 % fewer tool calls; time shows no difference](../docs/assets/tasks.svg)
+![Change on whole tasks with readdef's MCP server, in cost, model turns and tool calls, per task set and model](../docs/assets/tasks.svg)
 
-| | Without | With | Difference, with 95 % interval |
-|---|--:|--:|---|
-| Total time per task | 95.7 s | 94.7 s | 2.5 % less [7.0 % less to 1.8 % more]: no difference shown |
-| Cost per task | 261,000 tokens | 241,000 tokens | **9 % less** [16 % to 2 % less] |
-| Tool calls per task | 19.8 | 15.6 | **20 % less** [30 % to 9 % less] |
-| Right facts and faults found | 94.5 % | 94.7 % | no difference shown |
+**No saving in cost is shown on whole tasks.** With divided by without, below 1 is in readdef's favour, with a 95 %
+interval:
 
-readdef makes an agent cheaper, not faster and not more accurate. For one function, a search and a read cost 1.7
-times the text readdef prints ([below](#text-read-for-one-function)), but a task is more than reading functions:
-it was 9 % cheaper.
+| Tasks, model, runs per task and side | Cost | Model turns | Tool calls | Right, without → with | Runs with the server that used readdef |
+|---|--:|--:|--:|--:|--:|
+| 54 tasks, Haiku, 3 | 1.03 [0.95, 1.12] | 0.95 [0.89, 1.01] | 0.82 [0.73, 0.92] | 157 → 157 of 162 | 143 of 162 |
+| – 30 of them | 0.95 [0.85, 1.05] | 0.91 [0.83, 0.99] | 0.70 [0.61, 0.80] | 87 → 85 of 90 | 76 of 90 |
+| – 24 about aiohttp, caddy, hono, axum, jsoup, libuv | 1.15 [1.03, 1.27] | 1.00 [0.93, 1.08] | 0.99 [0.83, 1.18] | 70 → 72 of 72 | 67 of 72 |
+| 54 tasks, Sonnet, 1 of 2 planned | 1.10 [0.96, 1.28] | 0.92 [0.85, 1.00] | 0.72 [0.63, 0.82] | 54 → 54 of 54 | 53 of 54 |
+| – 30 of them | 0.93 [0.81, 1.05] | 0.89 [0.82, 0.98] | 0.75 [0.64, 0.88] | 30 → 30 of 30 | 29 of 30 |
+| – 24 about aiohttp, caddy, hono, axum, jsoup, libuv | 1.36 [1.06, 1.81] | 0.94 [0.82, 1.09] | 0.68 [0.54, 0.85] | 24 → 24 of 24 | 24 of 24 |
+| 12 harder tasks, Haiku, 3 | 1.04 [0.81, 1.30] | 1.08 [0.88, 1.31] | 1.12 [0.87, 1.41] | 31 → 34 of 36 | 33 of 36 |
+| 12 harder tasks, Sonnet, 2 | 0.89 [0.78, 1.02] | 0.91 [0.82, 1.02] | 0.85 [0.66, 1.12] | 24 → 24 of 24 | 24 of 24 |
 
-With readdef divided by without, below 1 is in its favour:
+- No run timed out or failed.
+- Sonnet's run of the 54 was stopped early, after the first of its 2 planned rounds.
+- Sonnet's tool-call ratio of the 54 tasks rests on 52, that of the 24 on 22: in `caddy-value-proxy-transport` and
+  `hono-value-language` it made no call without readdef, so they have no ratio.
+- Wrong runs of the 54, all by Haiku: `py-callers` 3 with and 3 without, `caddy-value-proxy-transport` 2 without, `js-symptom` and
+  `md-which` 1 each with.
+- `py-callers` asks for the calls of a method "on an entity" and says that calls through the service layer do not count.
+  That wording invites one wrong answer: leaving out the direct call inside the service's handler (`services.py:201`),
+  which makes 3 calls of the right 4.
 
-| Task | Time | Cost | Tool calls | Facts found, with and without |
-|---|--:|--:|--:|--:|
-| Expired set members stay (redis) | 1.06 | 0.84 | 0.93 | 100 %, 100 % |
-| Wrong line numbers (ripgrep) | 0.93 | 0.77 | 0.65 | 98 %, 100 % |
-| Callers of a condition function (webpack) | 0.77 | 0.75 | 0.41 | 100 %, 100 % |
-| Effect of another start value (gson) | 1.04 | 0.86 | 0.69 | 100 %, 100 % |
-| Users of the earliest expiry (redis) | 0.87 | 0.68 | 0.52 | 100 %, 100 % |
-| Effect of an async method (advanced-camera-card) | 0.88 | 0.80 | 0.73 | 97 %, 100 % |
-| Where a module leaves its chunk (webpack) | 1.03 | 1.04 | 1.09 | 100 %, 100 % |
-| Slot migration fails (redis) | 1.03 | 0.90 | 0.98 | 100 %, 100 % |
-| Planted faults (redis) | 1.03 | 1.02 | 0.83 | 75 %, 64 % |
-| Planted faults (fzf) | 1.06 | 1.10 | 1.20 | 86 %, 92 % |
-| Planted faults (gson) | 1.04 | 1.10 | 0.91 | 89 %, 86 % |
-| Planted faults (webpack) | 1.02 | 0.95 | 0.72 | 75 %, 81 % |
-| Guide against the code (ripgrep) | 0.91 | 0.85 | 0.80 | 100 %, 100 % |
-| Help from the guides (advanced-camera-card) | 0.97 | 0.83 | 0.79 | 100 %, 97 % |
-| Upgrade over many versions (fzf) | 0.91 | 0.93 | 0.81 | 100 %, 100 % |
-| Work by agent instructions (agent scripts) | 1.11 | 1.24 | 1.15 | 94 %, 93 % |
+### Tasks and method
 
-### Method
-
-- Claude Code, headless, with Claude Sonnet 5.6 at high effort. The side without readdef had the shell and the normal
-  read and search tools; the side with it had the same and `readdef`, `ast-grep` and the lines of `readdef --agents`.
-- 16 tasks: 8 questions about code, 4 searches for planted faults and 4 tasks on Markdown files, in redis, ripgrep,
-  webpack, gson, fzf, advanced-camera-card and a repository of agent scripts.
-- Each task ran 4 times with and 4 times without, both sides at the same moment: 128 runs.
-- The key facts and faults of each task were fixed before the runs. Another agent scored the answers without knowing
-  the side.
-- The difference is the geometric mean of the ratios per task, the interval a bootstrap over the tasks. Cost is
-  tokens weighed by price: input 1, cache write 1.25 or 2, cache read 0.1, output 5.
-
-### Where it loses
-
-- Cost was higher with readdef in three of the four searches for planted faults (2 to 10 %), in one code question
-  (4 %) and in a task that needed whole documents (24 %), where there is nothing to skip.
-- The answers with readdef held 2 wrong statements, those without none.
-- A small check with Mistral 5 Flash in Mistral Vibe (4 of the tasks, once per side): every task took longer with
-  readdef and none took fewer steps.
-
-### Limits of this measurement
-
-- One model at one effort.
-- Most tasks were answered almost completely without readdef, so only the planted faults and the last task could
-  show a gain in correctness.
-- The tasks were chosen by the maintainers, in repositories that readdef was also measured on for size.
-- In two runs of the fzf upgrade task, one on each side, the agent fetched a source file from the web.
-
-The tasks and the scoring are not part of this repository: one task holds private text, the planted faults quote the
-code of other projects and the answers were scored by hand. So these runs cannot be repeated from it.
+- The tasks are questions about the code of public repositories: [tasks.json](tasks.json) (54) and
+  [tasks-harder.json](tasks-harder.json) (12), each with its repository, commit, prompt and the regular expressions that
+  a right final answer matches and does not match, which score it. Some of the harder ones are about a change planted in the copy.
+- [tasks.py](tasks.py) runs them in the box of the [lookup questions](#questions-and-method), on a copy of the tracked
+  files without instruction files. The side without readdef has Read, Grep, Glob and reading commands; the side with it
+  has the same, readdef's MCP server and the server's `--agents` text as `CLAUDE.md`. A hook keeps the paths a tool is
+  given inside the copy.
+- On both sides each Bash command runs in a second sandbox inside the box: the programs of `/usr` and the copy,
+  read-only, with no network and no home folder, so no login. The folder a command ends in is kept for the next one.
+  84 of the 324 Haiku runs and 84 of the 108 Sonnet runs of the 54 tasks were made before that sandbox, when only listed
+  reading commands were allowed; they were kept because none was refused a command (15 and 5 of them made a Bash call).
+  Where a run had been refused a Bash call, all runs of that task by that model were set aside and made again in the
+  sandbox: 52 runs, 30 of them with a refused call.
+- Claude Haiku 5.5 and Claude Sonnet 5.6 in Claude Code 2.1.358, headless.
+- A ratio is the geometric mean over the tasks of each task's mean with divided by its mean without, the interval a
+  bootstrap over the tasks. Cost is tokens at Anthropic's list price, with what a session sends before it does anything
+  priced as read from the cache.
+- The maintainers chose the tasks and wrote the checks, and revised the checks after the runs; the saved answers were
+  scored again with the checks as they are here.
 
 ## Simple questions to Claude Haiku
 
-![Change in cost and tool calls of Claude Haiku's questions with readdef: on the 24 questions cost 35 % lower and tool calls 19 % fewer, with 71 of 72 right against 72 of 72 without; on lists of calls the command was not cheaper, the MCP server 12 % cheaper and only its tool 3 % cheaper](../docs/assets/queries.svg)
+![Change in cost and tool calls of Claude Haiku's lookup questions with readdef: on the 24 questions cost is 24 % lower with the command, 33 % with the MCP server and 43 % with only its tool; on lists of calls it is not cheaper](../docs/assets/queries.svg)
 
-24 questions about one function each, in a task where readdef has something to do, and 6 that ask for
-[every call of a function](#every-call-of-a-function). The 24 first. Divided by the runs without readdef, below 1 is in
-its favour, with a 95 % interval:
+These are lookups in 3 Python modules and their folders, not whole tasks: 24 questions about one function each, in which
+readdef has something to do, and 6 that ask for [every call of a function](#every-call-of-a-function). The 24 first.
+Divided by the runs without readdef, below 1 is in its favour, with a 95 % interval:
 
 | Runs | Cost | Tool calls | Right answers, with readdef | without |
 |---|--:|--:|--:|--:|
-| The command, all 24 questions | 0.65 [0.54, 0.76] | 0.81 [0.69, 0.95] | 71 of 72 | 72 of 72 |
-| The command, name with a typo (12) | 0.64 [0.47, 0.84] | 1.04 [0.85, 1.28] | 36 of 36 | 36 of 36 |
-| The command, exact name (12) | 0.65 [0.55, 0.77] | 0.63 [0.56, 0.71] | 35 of 36 | 36 of 36 |
-| The MCP server, all 24 | 0.51 [0.42, 0.61] | 0.78 [0.64, 0.95] | 72 of 72 | 72 of 72 |
-| The MCP server, typo | 0.55 [0.41, 0.71] | 1.06 [0.88, 1.26] | 36 of 36 | 36 of 36 |
-| The MCP server, exact | 0.48 [0.38, 0.60] | 0.58 [0.45, 0.75] | 36 of 36 | 36 of 36 |
-| The command with `--near` (experimental), typo | 0.61 [0.46, 0.80] | 0.79 [0.59, 1.02] | 36 of 36 | 36 of 36 |
-| Only the MCP server's tool, all 24 | 0.39 [0.30, 0.48] | 0.63 [0.53, 0.77] | 72 of 72 | 72 of 72 |
-| Only the MCP server's tool, typo | 0.45 [0.31, 0.63] | 0.94 [0.81, 1.10] | 36 of 36 | 36 of 36 |
-| Only the MCP server's tool, exact | 0.33 [0.24, 0.43] | 0.43 [0.38, 0.48] | 36 of 36 | 36 of 36 |
+| The command, all 24 questions | 0.76 [0.61, 0.91] | 0.68 [0.59, 0.80] | 72 of 72 | 71 of 72 |
+| The command, name with a typo (12) | 0.86 [0.57, 1.15] | 0.89 [0.78, 1.04] | 36 of 36 | 36 of 36 |
+| The command, exact name (12) | 0.68 [0.58, 0.80] | 0.52 [0.45, 0.62] | 36 of 36 | 35 of 36 |
+| The MCP server, all 24 | 0.67 [0.54, 0.79] | 0.59 [0.50, 0.71] | 69 of 72 | 71 of 72 |
+| The MCP server, typo | 0.76 [0.51, 0.99] | 0.80 [0.63, 0.98] | 36 of 36 | 36 of 36 |
+| The MCP server, exact | 0.59 [0.51, 0.67] | 0.44 [0.38, 0.51] | 33 of 36 | 35 of 36 |
+| The command with `--near` (experimental), typo | 0.73 [0.49, 0.94] | 0.65 [0.50, 0.82] | 36 of 36 | 36 of 36 |
+| Only the MCP server's tool, all 24 | 0.57 [0.46, 0.67] | 0.62 [0.52, 0.73] | 72 of 72 | 71 of 72 |
+| Only the MCP server's tool, typo | 0.65 [0.43, 0.86] | 0.83 [0.71, 0.99] | 36 of 36 | 36 of 36 |
+| Only the MCP server's tool, exact | 0.50 [0.45, 0.56] | 0.46 [0.40, 0.55] | 36 of 36 | 35 of 36 |
 
-- Output tokens: about the same with the command (1.07), more for the names with a typo (1.25), fewer with the MCP
-  server (0.77) and with only its tool (0.68).
+- Output tokens: 0.83 with the command (0.99 for the names with a typo), 0.68 with the MCP server and 0.70 with only
+  its tool.
 - "Only the MCP server's tool" is an agent with no `Read`, `Grep`, `Glob` or shell at all.
-- No run timed out or failed. Denied calls: 4 with the command, all of them `readdef` calls, and 1 with the MCP
-  server; none without readdef.
+- No run timed out or failed. Runs with a denied call, call-site questions included: 4 without readdef, 4 with
+  `--callers` named, 2 with the command, 1 with the MCP server, 1 with `--near`, none with only the tool.
+- Every run of the command and of the server on the 24 questions used readdef.
+- Earlier runs, with earlier builds, gave a cost on the 24 of 0.65 to 0.92 for the command, 0.51 to 0.75 for the MCP
+  server and 0.39 to 0.74 with only its tool.
 - `--near` prints the first near definition after a name that is not found. It is experimental.
-
-### Only the runs that used readdef
-
-A model that has readdef does not have to call it. These rows count, of the 24 questions, only the runs in which it did, against the runs
-without readdef of the same questions. The subset is picked by the model's own choice, so it shows the potential and is
-not a fair A/B.
-
-| Runs | Used readdef | Cost | Tool calls | Right answers, with readdef | without |
-|---|--:|--:|--:|--:|--:|
-| The command | 68 of 72 (typo 35 of 36) | 0.60 [0.48, 0.73] | 0.76 [0.64, 0.91] | 67 of 68 | 72 of 72 |
-| `--near`, typo | 36 of 36 | 0.61 [0.46, 0.80] | 0.79 [0.59, 1.02] | 36 of 36 | 36 of 36 |
-| The MCP server | 72 of 72 | 0.51 [0.42, 0.61] | 0.78 [0.64, 0.95] | 72 of 72 | 72 of 72 |
-
-The four runs that had the command and did not use it had their `readdef` call denied and finished with `Grep` or
-`Read`; all four were right and cost 0.98 times their runs without readdef [0.65, 1.36].
-
-Many runs called readdef and also searched. By whether readdef was the only tool called:
-
-| Runs | Only readdef | Cost, calls | With other calls too | Cost, calls | Most common calls before the first readdef |
-|---|--:|--:|--:|--:|---|
-| The command | 43 | 0.54, 0.63 | 25 | 0.76, 0.98 | `rg` (16 times), `Glob` (5), `Grep` (3) |
-| `--near`, typo | 21 | 0.58, 0.63 | 15 | 0.73, 1.05 | `rg` (12), `Glob` (2) |
-| The MCP server | 42 | 0.48, 0.60 | 30 | 0.53, 1.10 | `Grep` (30), `Glob` (4) |
 
 ### Every call of a function
 
 These 6 questions ask to list every call of a function in the `.py` files of a folder, one line per call: the file, the
 line, the number of positional arguments and the names of the keyword arguments. An answer is right when its list holds
-every call, nothing else, and each with the right arguments. **With the command, readdef did not make the model
-cheaper here**; with the MCP server it did, and with nothing but its tool it cost 3 % less. Divided by the runs
-without readdef:
+every call, nothing else, and each with the right arguments. **readdef did not make the model cheaper here.** Divided by
+the runs without readdef:
 
 | Runs | Cost | Tool calls | Right answers, with readdef | without | Calls found | Listed that are none | Wrong arguments |
 |---|--:|--:|--:|--:|--:|--:|--:|
-| The command | 1.04 [0.92, 1.17] | 0.88 [0.75, 0.99] | 17 of 18 | 17 of 18 | 141 of 141 | 0 | 3 |
-| The MCP server | 0.88 [0.78, 0.99] | 0.79 [0.67, 0.92] | 17 of 18 | 17 of 18 | 141 of 141 | 0 | 3 |
-| Only the MCP server's tool | 0.97 [0.76, 1.22] | 0.51 [0.37, 0.70] | 16 of 18 | 17 of 18 | 141 of 141 | 0 | 2 |
-| The command, `--callers` named (experimental) | 1.09 [0.96, 1.26] | 0.90 [0.68, 1.10] | 15 of 18 | 17 of 18 | 140 of 141 | 0 | 4 |
-| The command with `--near`, typo (3 questions) | 1.35 [1.07, 1.73] | 1.46 [0.90, 3.14] | 9 of 9 | 9 of 9 | 66 of 66 | 0 | 0 |
+| The command | 1.01 [0.84, 1.19] | 0.78 [0.60, 1.00] | 15 of 18 | 16 of 18 | 140 of 141 | 0 | 4 |
+| The MCP server | 1.01 [0.80, 1.31] | 0.73 [0.46, 1.19] | 18 of 18 | 16 of 18 | 141 of 141 | 0 | 0 |
+| Only the MCP server's tool | 0.95 [0.78, 1.15] | 0.68 [0.55, 0.87] | 18 of 18 | 16 of 18 | 141 of 141 | 0 | 0 |
+| The command, `--callers` named (experimental) | 1.06 [0.91, 1.22] | 0.97 [0.78, 1.18] | 16 of 18 | 16 of 18 | 141 of 141 | 0 | 3 |
+| The command with `--near`, typo (3 questions) | 1.20 [0.94, 1.79] | 1.00 [0.78, 1.57] | 9 of 9 | 9 of 9 | 66 of 66 | 0 | 0 |
 
-- Without readdef the runs found 141 of 141 calls, listed none that is none and got the arguments of 1 wrong.
-- Every wrong run is on one of the two questions with the most calls (15 and 13).
-- Only its tool: the cost was higher than without readdef on three of the six questions and lower on three.
-- Only the 18 runs behind the "Only the MCP server's tool" row are from a newer build of readdef; every other row
-  here comes from the older build.
-- Denied calls happened on both sides: 2 with the command and 2 without.
-- `--callers` named: the model called `readdef --callers` in 2 of the 18 runs (and `readdef` at all in 7), so this row
-  says little about `--callers` itself.
+- Without readdef the runs found 141 of 141 calls, listed none that is none and got the arguments of 3 wrong.
+- readdef was called in 8 of the 18 runs with the command and in 9 of the 18 with `--callers` named, so that row says
+  little about `--callers` itself.
 
 ### Questions and method
 
@@ -171,8 +130,7 @@ the folder. Two of the folders have one such function each, the third gives four
 | Awaits | How many `await` expressions does `asyync_setup_entry` contain? |
 | Call sites | List every call of something named `disconenct` in the `.py` files of the folder. |
 
-- Claude Haiku 5.5 (`claude-haiku-5-5`) in Claude Code 2.1.358, headless, 3 runs per question and side. The sides
-  without and with the command ran at the same moment; the others ran later the same day.
+- Claude Haiku 5.5 (`claude-haiku-5-5`) in Claude Code 2.1.358, headless, 3 runs per question and side.
 - Every side but the one with only the tool had the tools Read, Grep, Glob and Bash, with reading commands only. The
   side with the command also had `readdef` and `ast-grep` on `PATH` and the text of `readdef --agents` as its
   `CLAUDE.md`.
@@ -181,16 +139,8 @@ the folder. Two of the folders have one such function each, the third gives four
 - The MCP server: the tool `mcp__readdef__read` and the text of `readdef-mcp --agents`, and no `readdef` on the `PATH`
   of its shell.
 - Only the tool: `mcp__readdef__read` and no other, which the first event of each run confirms. Its `CLAUDE.md` was
-  the server's text without what points at `Read` and `Grep`:
-
-  ```text
-  When reading code, use the `mcp__readdef__read` tool to print a whole function or class by name; give all names you need in one call.
-  Keep each call to a few definitions: its output counts against your context.
-  ```
-
-  The tool's own description, which names `Read`, `sed -n` and `rg`, was not changed.
-- `--callers` named: the call-site questions only, with the readdef that has `--callers` (the other sides ran the one
-  before it) and one line more than `readdef --agents` in its `CLAUDE.md`:
+  the server's `--agents` text without what points at `Read` and `Grep`.
+- `--callers` named: the call-site questions only, with one line more than `readdef --agents` in its `CLAUDE.md`:
 
   ```text
     - To list the calls of a function: `readdef --callers NAME PATH`.
@@ -209,6 +159,33 @@ the folder. Two of the folders have one such function each, the third gives four
 
 The 24 are small, single-file questions, chosen so that one definition holds the answer: they show what readdef does
 where it fits, not what it saves on a task.
+
+## Trace view
+
+Three questions about the C sources of [redis](https://github.com/redis/redis) (at the commit of [repos.toml](repos.toml)), each drawn as one chart of
+two runs of Claude Haiku: their cost, model turns and tokens by kind, a map of the lines of each file they read, and
+every tool call, those of one model turn framed together, with the lines and characters it got back. The two sides are
+those of the questions above without readdef and with its MCP server, in the same sandbox; each run gets the `.c` and
+`.h` files of `src/`. [traces.py](traces.py) holds the questions and their answers, which it checks against the source
+before any run.
+
+| Case | Question, shortened | Right answer |
+|---|---|---|
+| One function in one file | Which `MAXMEMORY_...` constants does `performEvictions` in `evict.c` name? | 8 names |
+| Three definitions in three files | Which `OBJ_ENCODING_...` constants do `hashTypeLength`, `zsetLength` and `listTypeLength` name? | 8 names |
+| An error message and its cause | A user gets `MISCONF Redis is configured to save RDB snapshots, ...`. Which functions record the failure behind it? | 2 functions |
+
+A chart draws **one run of each side: the median of its 5 runs by cost**, not the best one, and says how many of the
+runs were right. That cost is in euro at Anthropic's list price and counts the work only: what a new session sends
+before it does anything is priced as read from the cache, while the tokens readdef's tool adds are counted; the cost
+as the CLI logged it stands beside it. It is not the weighted token count of the tables above. These are single
+questions to one small model: they show how the two sides work, and are too few to say what readdef saves.
+
+![Cost, tokens, lines read and tool calls of the median runs without and with readdef: one function in one file](../docs/assets/trace-one-function.svg)
+
+![Cost, tokens, lines read and tool calls of the median runs without and with readdef: three definitions in three files](../docs/assets/trace-several-definitions.svg)
+
+![Cost, tokens, lines read and tool calls of the median runs without and with readdef: an error message and its cause](../docs/assets/trace-error-message.svg)
 
 ## Text read for one function
 
@@ -248,7 +225,8 @@ Per language, bytes relative to readdef (function alone / with the text above):
 - ast-outline does not support bash or C: there its figure is the cost of the miss and the read after it. Without
   those two languages it is at 1.11×.
 - ast-outline and probe print less than readdef for JavaScript, and ast-outline slightly less for Go and Python. For
-  JavaScript both find fewer functions whole (90 and 96 of 100, readdef 99).
+  JavaScript both find fewer functions whole (90 and 96 of 100, readdef 99). Serena prints less for JavaScript, bash,
+  C and Java (function alone).
 
 "Complete" means every line of every definition of that name in the file is printed. The comments, decorators and annotations that touch a function
 count too: they are reported as a second number, with the bytes it takes to have read them.
@@ -272,12 +250,10 @@ The functions of all languages count together:
 
 ![Text returned and tool calls for 2 to 10 functions in one request, per tool relative to readdef](../docs/assets/multi.svg)
 
-Requests for 2, 3, 5 and 10 functions at once, all in one file or each in another file of a project. In one file
-readdef returned the least text. Spread over more files the others come closer, and with 10 files Serena returned a
-little less (0.95): readdef looks for every name in every file it is given, so a name that several of them define, such
-as `constructor`, is printed for each. readdef is not the smallest in every language: in JavaScript, probe and Serena
-returned under half as much for 10 names in 10 files,
-though that figure rests on 2 requests.
+Requests for 2, 3, 5 and 10 functions at once, all in one file or each in another file of a project. On average over
+the languages readdef returned the least text at every size. It does not in every language: ast-outline, probe,
+Serena, tilth (one call per name) and `rg` + read each returned less for some requests, some also for 10 names in 10
+files.
 
 Each tool is asked in the best form it has:
 
@@ -294,8 +270,6 @@ Each tool is asked in the best form it has:
 | cona | one call, `cona show --all FILE:NAME...` |
 | `rg` and a file read | one `rg -A 20` with a pattern per name, then reads until each end is in sight (simulated, as [below](#method-of-size-and-speed)) |
 
-readdef's figures on this page were measured with its earlier form, one call with all names and all files.
-
 A name whose definitions a tool did not print whole is then searched and read as in the last row, and those calls count.
 The chart shows the text returned; here with the text of the calls added, as an agent writes them:
 
@@ -304,18 +278,18 @@ The chart shows the text returned; here with the text of the calls added, as an 
 | Tool | 2 in one file | 3 in one file | 5 in one file | 10 in one file | 2 in 2 files | 3 in 3 files | 5 in 5 files | 10 in 10 files |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|
 | readdef | 1.00× | 1.00× | 1.00× | 1.00× | 1.00× | 1.00× | 1.00× | 1.00× |
-| ast-outline | 1.22× | 1.27× | 1.13× | 1.15× | 1.33× | 1.26× | 1.10× | 1.06× |
-| probe | 1.44× | 1.50× | 1.24× | 1.26× | 1.33× | 1.25× | 1.18× | 1.01× |
-| tilth | 2.85× | 3.16× | 2.92× | 2.70× | 2.18× | 2.13× | 1.93× | 2.01× |
-| tilth, 1/call | 2.65× | 2.55× | 2.10× | 2.06× | 2.18× | 2.13× | 1.93× | 2.01× |
-| serena | 1.29× | 1.36× | 1.18× | 1.29× | 1.29× | 1.23× | 1.19× | 1.04× |
-| rg + read | 1.47× | 1.33× | 1.15× | 1.22× | 2.36× | 2.30× | 2.09× | 2.34× |
+| ast-outline | 1.22× | 1.19× | 1.10× | 1.14× | 1.35× | 1.42× | 1.34× | 1.44× |
+| probe | 1.44× | 1.40× | 1.20× | 1.26× | 1.36× | 1.40× | 1.44× | 1.37× |
+| tilth | 2.85× | 2.95× | 2.83× | 2.69× | 2.22× | 2.39× | 2.37× | 2.72× |
+| tilth, 1/call | 2.65× | 2.38× | 2.03× | 2.05× | 2.22× | 2.39× | 2.37× | 2.72× |
+| serena | 1.29× | 1.27× | 1.15× | 1.28× | 1.32× | 1.39× | 1.45× | 1.40× |
+| rg + read | 1.46× | 1.24× | 1.12× | 1.21× | 2.40× | 2.58× | 2.55× | 3.17× |
 
 **Names printed whole without a further read**
 
 | Tool | 2 in one file | 3 in one file | 5 in one file | 10 in one file | 2 in 2 files | 3 in 3 files | 5 in 5 files | 10 in 10 files |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|
-| readdef | 99.5 % | 99.3 % | 99.6 % | 99.3 % | 99.5 % | 99.0 % | 98.2 % | 97.7 % |
+| readdef | 99.5 % | 99.3 % | 99.8 % | 99.2 % | 99.5 % | 99.0 % | 98.2 % | 99.8 % |
 | ast-outline | 72.5 % | 73.3 % | 73.4 % | 80.1 % | 73.5 % | 72.3 % | 72.8 % | 71.2 % |
 | probe | 93.0 % | 96.0 % | 92.8 % | 93.9 % | 93.0 % | 91.7 % | 93.0 % | 92.6 % |
 | tilth | 95.5 % | 96.0 % | 95.0 % | 93.8 % | 94.5 % | 92.0 % | 87.4 % | 88.7 % |
@@ -327,7 +301,7 @@ The chart shows the text returned; here with the text of the calls added, as an 
 
 | Tool | 2 in one file | 3 in one file | 5 in one file | 10 in one file | 2 in 2 files | 3 in 3 files | 5 in 5 files | 10 in 10 files |
 |---|--:|--:|--:|--:|--:|--:|--:|--:|
-| readdef | 58 | 49 | 50 | 61 | 52 | 55 | 64 | 85 |
+| readdef | 56 | 51 | 55 | 65 | 63 | 79 | 109 | 196 |
 | ast-outline | 128 | 133 | 116 | 162 | 235 | 340 | 579 | 1176 |
 | probe | 53 | 48 | 53 | 99 | 46 | 48 | 56 | 71 |
 | tilth | 168 | 165 | 199 | 574 | 275 | 445 | 732 | 1527 |
@@ -344,6 +318,8 @@ The chart shows the text returned; here with the text of the calls added, as an 
 ## Speed
 
 ![Time of one lookup per tool, in a named file and in a whole project](../docs/assets/speed.svg)
+
+These speed figures were measured on an earlier build of 0.1.0.
 
 | Tool | In a named file, median | In a whole project, median |
 |---|--:|--:|
@@ -379,7 +355,7 @@ like any other. 3 of them were errors.
 - That search and read are simulated: `rg -n -A 20` on the definition, then reads of 50, 100, 200 and, doubling, more
   lines from the first one not yet seen, until the end of the function is in sight. The simulation knows where the
   function ends, so it stops there; an agent has to judge that from what it has read.
-- The other rows for [how agents read](#how-agents-read) are simulated on the same functions, the end known too.
+- The other rows for [other ways to read](#other-ways-to-read) are simulated on the same functions, the end known too.
 - The functions of C and C++ are found by a brace matcher ([braces.py](braces.py)), the others by ast-grep, which
   readdef and ast-grep-based tools share: a definition that ast-grep misses is not sampled.
 - Speed: 8 of the functions per language, 3 runs each after one warm-up run, the tools in turns, one CPU. `rg` prints
@@ -407,22 +383,13 @@ is which listed entry to pick.
 - The older figures beside `followed` differ in one way that favours tilth: its first call in a project is given the
   smallest `--expand` that prints the function, which no agent knows.
 
-### How agents read
-
-Agents were measured to read code files in other ways than `rg -A 20`. The counts are in
-[habits.json](habits.json): the tool calls on code files in one machine's Claude Code session logs, 3,282 log files
-with 135,634 tool calls. [habits.py](habits.py) counts the same in your own logs.
+### Other ways to read
 
 - `sed -n` blocks: `rg -n` on the definition, then blocks of 45 or of 160 lines from the line found, until the end
-  of the function is in sight. 45 lines is the median of the counted blocks, 160 about their 90 % point.
+  of the function is in sight.
 - The whole file: one call, the file in full, although a harness cuts or pages a long one.
 - `sed -n` and the whole file are counted as `sed` and `cat` print them, without line numbers. A read tool adds
   numbers, so these rows are on the low side.
-- Counted: 16,881 `sed -n` calls and 729 blocks of a read tool, 7,262 reads of a whole file, 4,473 searches that
-  print lines after a hit (their median is 15 lines), 19,945 searches that print only the matching lines, and 759
-  `head` or `tail` calls.
-- These are reading calls, not lookups of one function: how often a whole file was read to get one function is not
-  known. The sessions counted include some where readdef was available, and earlier benchmark runs.
 
 ### Serena
 
@@ -483,8 +450,8 @@ of the sections above is measured: one function by name, in a file or a whole pr
 - What each puts in an agent's context before any call is measured by [context.py](context.py) and written to
   `context.json` of the results folder: per MCP server its tool definitions (`tools/list` as compact JSON) and its
   instructions, and the blocks of instructions that it installs or asks to add. It covers readdef, as a command and as
-  an MCP server, and these three; octocode's server is listed both as installed and with its local tools on, which
-  it needs to read local code. Serena is not in it.
+  an MCP server, and the other tools; octocode's server is listed both as installed and with its local tools on, which
+  it needs to read local code.
 - cona runs with its usage statistics and its helper download off, and all of them run in containers without network.
 
 ## Comparison table
@@ -496,8 +463,8 @@ rules that are the same for every tool, readdef included.
   The folder follows one rule per repository (`AREA_RULES` in headline.py, printed with the tables). Every tool takes
   it as the path or scope argument of the same call; a follow-up and the `rg` fallback stay inside it.
 - Two lines have no special tool, only Claude Code's Grep and Read, simulated: Grep for the definition pattern of the
-  `rg` fallback, then Read 80 lines from each hit in the file until the end of the definition is in sight (80: the
-  median block agents read, [habits.json](habits.json)), or Read the whole file. Of several hits the agent takes the
+  `rg` fallback, then Read 80 lines from each hit in the file until the end of the definition is in sight, or Read the
+  whole file. Of several hits the agent takes the
   definitions of the name in the file that holds the function, as the follow-up of a tool does. Grep is cut at 250
   lines and then repeated in that file; Read gives 25,000 tokens a call and refuses a whole file over 256 KB
   ([tools reference](https://code.claude.com/docs/en/tools-reference), read 2026-12-29). Not confirmed by the
@@ -551,9 +518,10 @@ Add `--time` for seconds, only on a machine that does nothing else. Then run `he
 | Only some tools, the others carried over | `python3 benchmarks/run.py --tool readdef --tool cona` | by the tools named; no cost | A |
 | Several names: `multi.svg` and its tables | `python3 benchmarks/run.py --multi-only` (a full run includes it) | about 3 h on an Intel N150 (an estimate from trial runs); no cost | A |
 | Claude Haiku: `queries.svg` and its tables | `python3 benchmarks/queries.py --arm near --arm mcp --arm forced --arm callers` | about 30 minutes; about 0.6 USD by the CLI's own estimate | B |
-| How agents read: `habits.json` | `python3 benchmarks/habits.py` | counts your own session logs, so it gives your figures | Python 3.11, `zstdcat` for compressed logs |
+| Trace view: `trace-*.svg` | `python3 benchmarks/traces.py` | about 5 minutes (estimated) and 0.07 USD by the CLI's own estimate | B |
 | The charts, from the results | `python3 benchmarks/charts.py [FOLDER]` | seconds | Python 3.11 |
-| The 16 tasks: `tasks.svg` | none: see [above](#tasks-with-and-without-readdef) | | |
+| Whole tasks: `tasks.svg`, the 54 | `python3 benchmarks/tasks.py` | about 50 minutes (estimated); about 13 USD by the CLI's own estimate | B |
+| Whole tasks: `tasks.svg`, the 12 harder | `python3 benchmarks/tasks.py --tasks benchmarks/tasks-harder.json` | about 20 minutes (estimated); about 4.5 USD by the CLI's own estimate | B |
 
 - A: Linux on x86-64, Python 3.11, git, Docker, network and a few GB of disk.
 - B: Linux, Python 3.11, git, bubblewrap, `rg`, `ast-grep`, Claude Code signed in (or `ANTHROPIC_API_KEY`) and network.

@@ -1,5 +1,6 @@
 """readdef: how the arguments are read."""
 
+import json
 import sys
 
 import pytest
@@ -125,7 +126,9 @@ def test_e_searches_the_paths_that_are_there(tmp_path):
     # No hit for a plain name: the near defined name a name lookup suggests for it follows.
     assert answer("-e", "none", "a.py", "no/x", cwd=tmp_path) == (
         2,
-        gone("no/x") + "readdef: no hit: none\nreaddef: not found: none; near: one a.py:1\n",
+        gone("no/x")
+        + "readdef: no hit: none\nreaddef: not found: none; near: one a.py:1\n"
+        + block("a.py", ONE, 1, 2).replace("\n", " (not found: none; showing one)\n", 1),
     )
     assert answer("-e", "pass", "no/x", "b.py", cwd=tmp_path) == (2, gone("no/x"))
 
@@ -183,3 +186,40 @@ def test_a_folder_and_a_missing_file_keep_their_meaning(tmp_path):
 def test_a_binary_file_named_is_said_to_be_binary(tmp_path):
     (tmp_path / "a.log").write_bytes(b"one\n\0two\n")
     assert answer("a.log", cwd=tmp_path) == (2, "readdef: not searched: a.log (binary file)\n")
+
+
+MALFORMED = ["not json", "5", "null", "{}", '"text"', "[1]", '["\\ud800"]', '["a\\u0000b"]', "[" * 100_000]
+
+
+@pytest.mark.parametrize("variable", ["READDEF_NOTE", "READDEF_OUTLINE", "READDEF_CALLS"])
+@pytest.mark.parametrize("value", MALFORMED, ids=[value[:12] for value in MALFORMED])
+def test_a_variable_of_the_mcp_server_that_it_did_not_write_is_ignored(tmp_path, monkeypatch, variable, value):
+    (tmp_path / "a.py").write_text("def plain():\n    pass\n")
+    plain = [answer(name, "a.py", cwd=tmp_path) for name in ("plain", "gone")]
+    monkeypatch.setenv(variable, value)
+    assert [answer(name, "a.py", cwd=tmp_path) for name in ("plain", "gone")] == plain
+
+
+NOTHING_TO_RUN = {
+    "READDEF_OUTLINE": [[], [""], ["--names"], ["-h"], ["--bad", "a.py"], ["-e", "("]],
+    "READDEF_CALLS": [[], [""], ["a.py"], ["-h"], ["plain", "--bad"], ["a.py:9-1"], ["HEAD:a.py"]],
+}
+
+
+@pytest.mark.parametrize(
+    ("variable", "words"),
+    [(variable, words) for variable, values in NOTHING_TO_RUN.items() for words in values],
+)
+def test_a_variable_with_nothing_to_run_is_ignored(tmp_path, monkeypatch, variable, words):
+    (tmp_path / "a.py").write_text("def plain():\n    pass\n")
+    plain = [answer(name, "a.py", cwd=tmp_path) for name in ("plain", "gone")]
+    monkeypatch.setenv(variable, json.dumps(words))
+    assert [answer(name, "a.py", cwd=tmp_path) for name in ("plain", "gone")] == plain
+
+
+@pytest.mark.parametrize("name", ["plain", "gone"])
+def test_a_note_does_not_change_the_exit_code(tmp_path, monkeypatch, name):
+    (tmp_path / "a.py").write_text("def plain():\n    pass\n")
+    code, out = answer(name, "a.py", cwd=tmp_path)
+    monkeypatch.setenv("READDEF_NOTE", '["hello"]')
+    assert answer(name, "a.py", cwd=tmp_path) == (code, "hello\n" + out)

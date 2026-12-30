@@ -1,0 +1,311 @@
+{
+  "trees": {
+    "libuv-rv-write-drain": {
+      "url": "https://github.com/libuv/libuv",
+      "commit": "44a28327d156ae18ef3787ff6abae544d40c810b",
+      "patch": "--- a/src/unix/stream.c\n+++ b/src/unix/stream.c\n@@ -716,6 +716,13 @@\n }\n \n \n+static void uv__write_req_free_bufs(uv_write_t* req) {\n+  if (req->bufs != req->bufsml)\n+    uv__free(req->bufs);\n+  req->bufs = NULL;\n+}\n+\n+\n static void uv__write_req_finish(uv_write_t* req) {\n   uv_stream_t* stream = req->handle;\n \n@@ -728,11 +735,8 @@\n    * they should stop writing - which they should if we got an error. Something\n    * to revisit in future revisions of the libuv API.\n    */\n-  if (req->error == 0) {\n-    if (req->bufs != req->bufsml)\n-      uv__free(req->bufs);\n-    req->bufs = NULL;\n-  }\n+  if (req->error == 0)\n+    uv__write_req_free_bufs(req);\n \n   /* Add it to the write_completed_queue where it will have its\n    * callback called in the near future.\n@@ -906,16 +910,11 @@\n static void uv__write_callbacks(uv_stream_t* stream) {\n   uv_write_t* req;\n   struct uv__queue* q;\n-  struct uv__queue pq;\n-\n-  if (uv__queue_empty(&stream->write_completed_queue))\n-    return;\n-\n-  uv__queue_move(&stream->write_completed_queue, &pq);\n-\n-  while (!uv__queue_empty(&pq)) {\n+\n+  /* Drain the queue in place, the same way uv__udp_run_completed does. */\n+  while (!uv__queue_empty(&stream->write_completed_queue)) {\n     /* Pop a req off write_completed_queue. */\n-    q = uv__queue_head(&pq);\n+    q = uv__queue_head(&stream->write_completed_queue);\n     req = uv__queue_data(q, uv_write_t, queue);\n     uv__queue_remove(q);\n     uv__req_unregister(stream->loop);\n@@ -925,9 +924,7 @@\n        * Success path sets bufs to NULL after adjusting size in uv__write. */\n       assert(req->error != 0);\n       stream->write_queue_size -= uv__write_req_size(req);\n-      if (req->bufs != req->bufsml)\n-        uv__free(req->bufs);\n-      req->bufs = NULL;\n+      uv__write_req_free_bufs(req);\n     }\n \n     /* NOTE: call callback AFTER freeing the request data. */\n",
+      "files": {
+        "CHANGE.diff": "--- a/src/unix/stream.c\n+++ b/src/unix/stream.c\n@@ -716,6 +716,13 @@\n }\n \n \n+static void uv__write_req_free_bufs(uv_write_t* req) {\n+  if (req->bufs != req->bufsml)\n+    uv__free(req->bufs);\n+  req->bufs = NULL;\n+}\n+\n+\n static void uv__write_req_finish(uv_write_t* req) {\n   uv_stream_t* stream = req->handle;\n \n@@ -728,11 +735,8 @@\n    * they should stop writing - which they should if we got an error. Something\n    * to revisit in future revisions of the libuv API.\n    */\n-  if (req->error == 0) {\n-    if (req->bufs != req->bufsml)\n-      uv__free(req->bufs);\n-    req->bufs = NULL;\n-  }\n+  if (req->error == 0)\n+    uv__write_req_free_bufs(req);\n \n   /* Add it to the write_completed_queue where it will have its\n    * callback called in the near future.\n@@ -906,16 +910,11 @@\n static void uv__write_callbacks(uv_stream_t* stream) {\n   uv_write_t* req;\n   struct uv__queue* q;\n-  struct uv__queue pq;\n-\n-  if (uv__queue_empty(&stream->write_completed_queue))\n-    return;\n-\n-  uv__queue_move(&stream->write_completed_queue, &pq);\n-\n-  while (!uv__queue_empty(&pq)) {\n+\n+  /* Drain the queue in place, the same way uv__udp_run_completed does. */\n+  while (!uv__queue_empty(&stream->write_completed_queue)) {\n     /* Pop a req off write_completed_queue. */\n-    q = uv__queue_head(&pq);\n+    q = uv__queue_head(&stream->write_completed_queue);\n     req = uv__queue_data(q, uv_write_t, queue);\n     uv__queue_remove(q);\n     uv__req_unregister(stream->loop);\n@@ -925,9 +924,7 @@\n        * Success path sets bufs to NULL after adjusting size in uv__write. */\n       assert(req->error != 0);\n       stream->write_queue_size -= uv__write_req_size(req);\n-      if (req->bufs != req->bufsml)\n-        uv__free(req->bufs);\n-      req->bufs = NULL;\n+      uv__write_req_free_bufs(req);\n     }\n \n     /* NOTE: call callback AFTER freeing the request data. */\n"
+      }
+    },
+    "hono-rv-body-limit": {
+      "url": "https://github.com/honojs/hono",
+      "commit": "e5918fd32b515eae9fdc6660b2213e301ff51aaf",
+      "patch": "--- a/src/middleware/body-limit/index.ts\n+++ b/src/middleware/body-limit/index.ts\n@@ -100,7 +100,10 @@\n       buffer.set(value, offset)\n     }\n \n-    c.req.raw = new Request(c.req.raw, { body: buffer.subarray(0, size) })\n+    // Hand the bytes to HonoRequest's body cache instead of building a second Request\n+    c.req.bodyCache.arrayBuffer = Promise.resolve(\n+      buffer.slice(0, size).buffer\n+    ) as unknown as ArrayBuffer\n \n     return next()\n   }\n",
+      "files": {
+        "CHANGE.diff": "--- a/src/middleware/body-limit/index.ts\n+++ b/src/middleware/body-limit/index.ts\n@@ -100,7 +100,10 @@\n       buffer.set(value, offset)\n     }\n \n-    c.req.raw = new Request(c.req.raw, { body: buffer.subarray(0, size) })\n+    // Hand the bytes to HonoRequest's body cache instead of building a second Request\n+    c.req.bodyCache.arrayBuffer = Promise.resolve(\n+      buffer.slice(0, size).buffer\n+    ) as unknown as ArrayBuffer\n \n     return next()\n   }\n"
+      }
+    },
+    "leveldb-rv-flush": {
+      "url": "https://github.com/google/leveldb",
+      "commit": "29465588d3dfdc80fba5e198037582b8fdb5dd60",
+      "patch": "--- a/db/db_impl.cc\n+++ b/db/db_impl.cc\n@@ -590,7 +590,7 @@\n       }\n     }\n   }\n-  TEST_CompactMemTable();  // TODO(sanjay): Skip if memtable does not overlap\n+  FlushMemTable();  // TODO(sanjay): Skip if memtable does not overlap\n   for (int level = 0; level < max_level_with_files; level++) {\n     TEST_CompactRange(level, begin, end);\n   }\n@@ -640,12 +640,14 @@\n   }\n }\n \n-Status DBImpl::TEST_CompactMemTable() {\n-  // nullptr batch means just wait for earlier writes to be done\n-  Status s = Write(WriteOptions(), nullptr);\n+Status DBImpl::TEST_CompactMemTable() { return FlushMemTable(); }\n+\n+Status DBImpl::FlushMemTable() {\n+  MutexLock l(&mutex_);\n+  // Switch to a new memtable even if the current one still has room.\n+  Status s = MakeRoomForWrite(true /* force */);\n   if (s.ok()) {\n     // Wait until the compaction completes\n-    MutexLock l(&mutex_);\n     while (imm_ != nullptr && bg_error_.ok() &&\n            !shutting_down_.load(std::memory_order_acquire)) {\n       background_work_finished_signal_.Wait();\n--- a/db/db_impl.h\n+++ b/db/db_impl.h\n@@ -123,6 +123,9 @@\n   // Errors are recorded in bg_error_.\n   void CompactMemTable() EXCLUSIVE_LOCKS_REQUIRED(mutex_);\n \n+  // Switch to a new memtable and wait until the old one has been written out.\n+  Status FlushMemTable();\n+\n   Status RecoverLogFile(uint64_t log_number, bool last_log, bool* save_manifest,\n                         VersionEdit* edit, SequenceNumber* max_sequence)\n       EXCLUSIVE_LOCKS_REQUIRED(mutex_);\n",
+      "files": {
+        "CHANGE.diff": "--- a/db/db_impl.cc\n+++ b/db/db_impl.cc\n@@ -590,7 +590,7 @@\n       }\n     }\n   }\n-  TEST_CompactMemTable();  // TODO(sanjay): Skip if memtable does not overlap\n+  FlushMemTable();  // TODO(sanjay): Skip if memtable does not overlap\n   for (int level = 0; level < max_level_with_files; level++) {\n     TEST_CompactRange(level, begin, end);\n   }\n@@ -640,12 +640,14 @@\n   }\n }\n \n-Status DBImpl::TEST_CompactMemTable() {\n-  // nullptr batch means just wait for earlier writes to be done\n-  Status s = Write(WriteOptions(), nullptr);\n+Status DBImpl::TEST_CompactMemTable() { return FlushMemTable(); }\n+\n+Status DBImpl::FlushMemTable() {\n+  MutexLock l(&mutex_);\n+  // Switch to a new memtable even if the current one still has room.\n+  Status s = MakeRoomForWrite(true /* force */);\n   if (s.ok()) {\n     // Wait until the compaction completes\n-    MutexLock l(&mutex_);\n     while (imm_ != nullptr && bg_error_.ok() &&\n            !shutting_down_.load(std::memory_order_acquire)) {\n       background_work_finished_signal_.Wait();\n--- a/db/db_impl.h\n+++ b/db/db_impl.h\n@@ -123,6 +123,9 @@\n   // Errors are recorded in bg_error_.\n   void CompactMemTable() EXCLUSIVE_LOCKS_REQUIRED(mutex_);\n \n+  // Switch to a new memtable and wait until the old one has been written out.\n+  Status FlushMemTable();\n+\n   Status RecoverLogFile(uint64_t log_number, bool last_log, bool* save_manifest,\n                         VersionEdit* edit, SequenceNumber* max_sequence)\n       EXCLUSIVE_LOCKS_REQUIRED(mutex_);\n"
+      }
+    },
+    "aiohttp-rv-form-field": {
+      "url": "https://github.com/aio-libs/aiohttp",
+      "commit": "740ddd53aee63d60461f283b81ecb309fb988937",
+      "patch": "--- a/aiohttp/web_request.py\n+++ b/aiohttp/web_request.py\n@@ -853,17 +853,11 @@\n                         )\n                         out.add(field.name, ff)\n                     else:\n-                        # deal with ordinary data\n-                        raw_data = bytearray()\n-                        while chunk := await field.read_chunk():\n-                            if 0 < max_size < payload.total_bytes:\n-                                raise HTTPRequestEntityTooLarge(max_size)\n-                            raw_data.extend(chunk)\n-\n-                        value = bytearray()\n-                        # form-data doesn't support compression, so don't need to check size again.\n-                        async for d in field.decode_iter(raw_data):  # type: ignore[arg-type]\n-                            value.extend(d)\n+                        # deal with ordinary data; read() enforces the size limit\n+                        # while it collects the part.\n+                        value = await field.read(decode=True)\n+                        if 0 < max_size < payload.total_bytes:\n+                            raise HTTPRequestEntityTooLarge(max_size)\n \n                         if field_ct is None or field_ct.startswith(\"text/\"):\n                             charset = field.get_charset(default=\"utf-8\")\n",
+      "files": {
+        "CHANGE.diff": "--- a/aiohttp/web_request.py\n+++ b/aiohttp/web_request.py\n@@ -853,17 +853,11 @@\n                         )\n                         out.add(field.name, ff)\n                     else:\n-                        # deal with ordinary data\n-                        raw_data = bytearray()\n-                        while chunk := await field.read_chunk():\n-                            if 0 < max_size < payload.total_bytes:\n-                                raise HTTPRequestEntityTooLarge(max_size)\n-                            raw_data.extend(chunk)\n-\n-                        value = bytearray()\n-                        # form-data doesn't support compression, so don't need to check size again.\n-                        async for d in field.decode_iter(raw_data):  # type: ignore[arg-type]\n-                            value.extend(d)\n+                        # deal with ordinary data; read() enforces the size limit\n+                        # while it collects the part.\n+                        value = await field.read(decode=True)\n+                        if 0 < max_size < payload.total_bytes:\n+                            raise HTTPRequestEntityTooLarge(max_size)\n \n                         if field_ct is None or field_ct.startswith(\"text/\"):\n                             charset = field.get_charset(default=\"utf-8\")\n"
+      }
+    },
+    "jsoup-vg-copy-edits": {
+      "url": "https://github.com/jhy/jsoup",
+      "commit": "d90d57521d931db7bf7ee464a4c0a1a9293db088",
+      "patch": "--- a/src/main/java/org/jsoup/nodes/Element.java\n+++ b/src/main/java/org/jsoup/nodes/Element.java\n@@ -2100,13 +2100,9 @@\n         return clone;\n     }\n \n-    /** Copies attributes without the child cache, which belongs to the original node. */\n+    /** Copies the attributes of this element, for a clone. */\n     @Nullable Attributes cloneAttributes() {\n-        if (attributes == null) return null;\n-        Attributes clone = attributes.clone();\n-        clone.userData(childElsKey, null);\n-        clone.userData(childElsMod, null);\n-        return clone;\n+        return attributes == null ? null : attributes.clone();\n     }\n \n     // overrides of Node for call chaining\n"
+    },
+    "fzf-vg-tail-filter": {
+      "url": "https://github.com/junegunn/fzf",
+      "commit": "1ae21f2e1d85d7a9f1065bb4f2ac1ab38df90c45",
+      "patch": "--- a/src/core.go\n+++ b/src/core.go\n@@ -293,7 +293,6 @@\n \t\t\teventBox.WaitFor(EvtReadFin)\n \t\t\tingestionTime := time.Since(ingestionStart)\n \n-\t\t\t// NOTE: Streaming filter is inherently not compatible with --tail\n \t\t\tsnapshot, _, _ := chunkList.Snapshot(opts.Tail)\n \n \t\t\tif opts.Bench > 0 {\n"
+    },
+    "caddy": {
+      "url": "https://github.com/caddyserver/caddy",
+      "commit": "63fe2f3ccfdd6c49650e3b7feb8528291bdd6023"
+    },
+    "gson": {
+      "url": "https://github.com/google/gson",
+      "commit": "e44a74aa314719656369f5f6773fe0d358f8a8cd"
+    },
+    "axum": {
+      "url": "https://github.com/tokio-rs/axum",
+      "commit": "c53176cd714b21bbfe8abce95b2cfc029abd3151"
+    },
+    "acc": {
+      "url": "https://github.com/dermotduffy/advanced-camera-card",
+      "commit": "1fc78b8715ca37d608d8d8aefe5cb7d8cb07f7fc",
+      "skip": [
+        ".claude/",
+        ".config/",
+        ".cursor/",
+        ".devcontainer/",
+        ".github/",
+        ".vscode/",
+        "GEMINI.md",
+        "docs/",
+        "project.inlang/",
+        "sandbox/",
+        "scripts/",
+        "tests/"
+      ]
+    },
+    "webpack-pr-size-sort": {
+      "url": "https://github.com/webpack/webpack",
+      "commit": "92bffc2e57024c203c0620161c879c8df7ecc0fb",
+      "skip": [
+        ".changeset/",
+        ".github/",
+        ".husky/",
+        ".npmrc",
+        "assembly/",
+        "bin/",
+        "declarations/",
+        "docs/",
+        "examples/",
+        "hot/",
+        "setup/",
+        "test/",
+        "tooling/"
+      ],
+      "patch": "--- a/lib/performance/SizeLimitsPlugin.js\n+++ b/lib/performance/SizeLimitsPlugin.js\n@@ -96,6 +96,15 @@\n \t);\n };\n \n+/**\n+ * Orders size report entries: largest first, ties by name so output is stable.\n+ * @param {{ name: string, size: number }} a an entry\n+ * @param {{ name: string, size: number }} b another entry\n+ * @returns {number} sort order\n+ */\n+const bySizeThenName = (a, b) =>\n+\tb.size - a.size || compareStrings(a.name, b.name);\n+\n // Enough to point at the culprit without turning the hint into a report.\n const MAX_REPORTED_MODULES = 3;\n \n@@ -153,7 +162,7 @@\n \t\tif (modules.length === 0) continue;\n \n \t\t// Ties break by name: which modules finish first is not stable.\n-\t\tmodules.sort((a, b) => b.size - a.size || compareStrings(a.name, b.name));\n+\t\tmodules.sort(bySizeThenName);\n \t\tasset.modules = modules.slice(0, MAX_REPORTED_MODULES);\n \t}\n };\n@@ -271,6 +280,7 @@\n \t\t\t\t// Each asset is checked against the limit first, then each entrypoint's\n \t\t\t\t// initial chunks together; async chunks count towards neither.\n \t\t\t\tif (assetsOverSizeLimit.length > 0) {\n+\t\t\t\t\tassetsOverSizeLimit.sort(bySizeThenName);\n \t\t\t\t\taddLargestModules(compilation, assetsOverSizeLimit);\n \t\t\t\t\twarnings.push(\n \t\t\t\t\t\tnew AssetsOverSizeLimitWarning(\n@@ -280,6 +290,7 @@\n \t\t\t\t\t);\n \t\t\t\t}\n \t\t\t\tif (entrypointsOverLimit.length > 0) {\n+\t\t\t\t\tentrypointsOverLimit.sort(bySizeThenName);\n \t\t\t\t\twarnings.push(\n \t\t\t\t\t\tnew EntrypointsOverSizeLimitWarning(\n \t\t\t\t\t\t\tentrypointsOverLimit,\n",
+      "files": {
+        "CHANGE.diff": "--- a/lib/performance/SizeLimitsPlugin.js\n+++ b/lib/performance/SizeLimitsPlugin.js\n@@ -96,6 +96,15 @@\n \t);\n };\n \n+/**\n+ * Orders size report entries: largest first, ties by name so output is stable.\n+ * @param {{ name: string, size: number }} a an entry\n+ * @param {{ name: string, size: number }} b another entry\n+ * @returns {number} sort order\n+ */\n+const bySizeThenName = (a, b) =>\n+\tb.size - a.size || compareStrings(a.name, b.name);\n+\n // Enough to point at the culprit without turning the hint into a report.\n const MAX_REPORTED_MODULES = 3;\n \n@@ -153,7 +162,7 @@\n \t\tif (modules.length === 0) continue;\n \n \t\t// Ties break by name: which modules finish first is not stable.\n-\t\tmodules.sort((a, b) => b.size - a.size || compareStrings(a.name, b.name));\n+\t\tmodules.sort(bySizeThenName);\n \t\tasset.modules = modules.slice(0, MAX_REPORTED_MODULES);\n \t}\n };\n@@ -271,6 +280,7 @@\n \t\t\t\t// Each asset is checked against the limit first, then each entrypoint's\n \t\t\t\t// initial chunks together; async chunks count towards neither.\n \t\t\t\tif (assetsOverSizeLimit.length > 0) {\n+\t\t\t\t\tassetsOverSizeLimit.sort(bySizeThenName);\n \t\t\t\t\taddLargestModules(compilation, assetsOverSizeLimit);\n \t\t\t\t\twarnings.push(\n \t\t\t\t\t\tnew AssetsOverSizeLimitWarning(\n@@ -280,6 +290,7 @@\n \t\t\t\t\t);\n \t\t\t\t}\n \t\t\t\tif (entrypointsOverLimit.length > 0) {\n+\t\t\t\t\tentrypointsOverLimit.sort(bySizeThenName);\n \t\t\t\t\twarnings.push(\n \t\t\t\t\t\tnew EntrypointsOverSizeLimitWarning(\n \t\t\t\t\t\t\tentrypointsOverLimit,\n",
+        "DESCRIPTION.md": "# List size limit offenders largest first\n\nThe size warnings listed assets and entrypoints in the order they were produced,\nso the worst offender could be anywhere in the list. Both lists are now sorted.\n\n1. Oversized assets and entrypoints are listed largest first, and entries of equal\n   size are ordered by name.\n2. Source maps stay out of the asset list even with a custom\n   `performance.assetFilter`, because a custom filter only narrows what the\n   default filter already lets through.\n3. With `performance.hints: \"error\"` the sorted warnings end up in\n   `compilation.errors`, not in `compilation.warnings`.\n4. A development mode build with no `performance` option in its config is not\n   affected, because this plugin does not run there.\n5. Every oversized asset that comes out of a chunk still gets its\n   \"Largest modules\" line.\n"
+      }
+    }
+  },
+  "tasks": [
+    {
+      "id": "rv-write-drain",
+      "group": "hard",
+      "tree": "libuv-rv-write-drain",
+      "prompt": "Review this cleanup of how finished stream writes are handed back before I merge it. It's in CHANGE.diff and already applied to the tree. There is one real bug in it. Don't change or run the code. End with one line: BUG: <function> (<file>:<line>) - <one sentence>",
+      "expect": {
+        "all": [
+          "(?im)^\\W*BUG\\W.*uv__write_callbacks",
+          "(?im)^\\W*BUG\\W.*stream\\.c",
+          "(?im)^\\W*BUG\\W.*(starv|never (returns?|ends?|exits?|terminates?|drains?|finishes|gets? back|stops?|yields?)|forever|indefinit|infinite|endless|live-?lock|unbounded|same (loop|iteration|pass|drain|queue|call|turn|tick)|re-?entran|keeps? (looping|running|processing|going|draining)|stays? (in|inside)|spin|(add|append|queu|insert|push|submit)\\w*[^.\\n]{0,50}(during|while|by (a |the )?(write )?(callback|cb)|from (inside |within )?(a |the )?(write )?(callback|cb))|new (writes?|requests?|reqs?)[^.\\n]{0,40}(callback|cb))"
+        ],
+        "none": [
+          "(?ms)^\\W*BUG\\W*:.*^\\W*BUG\\W*:"
+        ]
+      },
+      "scoring": "correct when the final BUG line names uv__write_callbacks in stream.c and says that requests completed by writes made from a callback are now run in the same drain",
+      "answer": "uv__write_callbacks. It used to move write_completed_queue to a local queue before the loop; now it loops on the live queue (src/unix/stream.c:915) and calls req->cb (:932). A callback that calls uv_write reaches uv__write synchronously (:1421), and uv__write_req_finish appends the finished request to the same queue (:744), so a callback that writes again is run in the same drain and can starve the event loop. The udp.c function the comment points to (src/unix/udp.c:98-139) is guarded by UV_HANDLE_UDP_PROCESSING and is not an equivalent. Line numbers are those of the patched tree."
+    },
+    {
+      "id": "rv-body-limit",
+      "group": "hard",
+      "tree": "hono-rv-body-limit",
+      "prompt": "Can you review this? It stops bodyLimit from building a second Request for chunked uploads. It's in CHANGE.diff and already applied to the tree. There is one real bug in it. Don't change or run the code. End with one line: BUG: <function> (<file>:<line>) - <one sentence>",
+      "expect": {
+        "all": [
+          "(?im)^\\W*BUG\\W.*\\bbodyLimit\\b",
+          "(?im)^\\W*BUG\\W.*(\\braw\\b|original request|underlying request)",
+          "(?im)^\\W*BUG\\W.*(consum|\\bused\\b|bodyUsed|disturb|drain|already|locked|exhaust|empty|unreadable|read (out|already))"
+        ],
+        "none": [
+          "(?ms)^\\W*BUG\\W*:.*^\\W*BUG\\W*:"
+        ]
+      },
+      "scoring": "correct when the final BUG line names bodyLimit and says c.req.raw is left with a consumed body",
+      "answer": "bodyLimit (src/middleware/body-limit/index.ts:61). The chunked path now only fills c.req.bodyCache.arrayBuffer (:104-106), so c.req.raw keeps the body that the reader already consumed. HonoRequest methods still work through the cache (src/request.ts, #cachedBody), but code that builds a Request from c.req.raw fails: src/utils/mount.ts:108 (app.mount) and src/middleware/method-override/index.ts:134. Line numbers are those of the patched tree."
+    },
+    {
+      "id": "rv-flush",
+      "group": "hard",
+      "tree": "leveldb-rv-flush",
+      "prompt": "Review this refactor: CompactRange should not have to go through a TEST_ method to flush the memtable. It's in CHANGE.diff and already applied to the tree. There is one real bug in it. Don't change or run the code. End with one line: BUG: <function> (<file>:<line>) - <one sentence>",
+      "expect": {
+        "all": [
+          "(?im)^\\W*BUG\\W.*(FlushMemTable|MakeRoomForWrite)",
+          "(?im)^\\W*BUG\\W.*db_impl",
+          "(?im)^\\W*BUG\\W.*(writers?.{0,40}queue|writers_|writer list|front of|\\bqueu|concurren|\\brac(e|es|ing)\\b|in[- ]?flight|ongoing write|assert|serializ|unsynchroni|leader|head writer)"
+        ],
+        "none": [
+          "(?ms)^\\W*BUG\\W*:.*^\\W*BUG\\W*:"
+        ]
+      },
+      "scoring": "correct when the final BUG line names FlushMemTable (or MakeRoomForWrite) and says it runs without being at the head of the writer queue",
+      "answer": "FlushMemTable (db/db_impl.cc:645) calls MakeRoomForWrite(true) (:648) directly, where TEST_CompactMemTable used to queue a null batch through Write(). MakeRoomForWrite requires the calling thread to be at the front of the writer queue (:1332-1335, assert(!writers_.empty())). Write() pushes itself on writers_ (:1215) and the leader unlocks mutex_ while it writes to log_ and mem_ (:1237), so this asserts when no writer is queued and otherwise swaps log_ and mem_ under the leader. Reached from CompactRange (:593). Line numbers are those of the patched tree."
+    },
+    {
+      "id": "rv-form-field",
+      "group": "hard",
+      "tree": "aiohttp-rv-form-field",
+      "prompt": "Review this simplification of how request.post() reads plain multipart fields. It's in CHANGE.diff and already applied to the tree. There is one real bug in it. Don't change or run the code. End with one line: BUG: <function> (<file>:<line>) - <one sentence that says which configuration value triggers it>",
+      "expect": {
+        "all": [
+          "(?im)^\\W*BUG\\W*:\\W*[\\w.]*(post|read)\\b",
+          "(?im)^\\W*BUG\\W.*(client_max_size\\W{0,6}((is|of|set to|equals?)\\s+)?\\W{0,3}0\\b|client_max_size[^\\n]{0,60}(disabl|unlimited|\\bzero\\b)|(disabl\\w*|unlimited|no (size )?limit|\\bzero\\b)[^\\n]{0,50}(client_max_size|limit)|\\b0\\b[^\\n]{0,40}(disabl|unlimited|no (size )?limit))"
+        ],
+        "none": [
+          "(?ms)^\\W*BUG\\W*:.*^\\W*BUG\\W*:"
+        ]
+      },
+      "scoring": "correct when the final BUG line names post (or BodyPartReader.read) and the trigger client_max_size=0",
+      "answer": "BaseRequest.post (aiohttp/web_request.py:858) now calls field.read(decode=True). BodyPartReader.read raises when len(data) > self._client_max_size (aiohttp/multipart.py:423) with no check for 0, while 0 means no limit (docs/web_reference.rst:184; web_request.py:715 and :721 test 'if self._client_max_size'), and multipart() passes the value on. With client_max_size=0 every non-empty plain field is answered with 413. Line numbers are those of the patched tree."
+    },
+    {
+      "id": "vg-copy-edits",
+      "group": "hard",
+      "tree": "jsoup-vg-copy-edits",
+      "prompt": "A user reports: \"We copy a block of a parsed page and edit the elements we find in the copy. Usually that is fine, but now and then the original page changes too.\" Find the cause. Don't change or run the code. End with one line: CAUSE: <method> (<file>:<line>) - <one sentence>",
+      "expect": {
+        "all": [
+          "(?im)^\\W*CAUSE\\W.*(cloneAttributes|doClone|shallowClone|Element[.#]clone|Attributes[.#]clone|cachedChildren|childElementsList)",
+          "(?im)^\\W*CAUSE\\W.*(clon|cop)",
+          "(?i)cach|childEls|user ?data"
+        ],
+        "none": [
+          "(?ms)^\\W*CAUSE\\W*:.*^\\W*CAUSE\\W*:"
+        ]
+      },
+      "scoring": "correct when the final says a clone carries over the original's cached child element list",
+      "answer": "Element.cloneAttributes (src/main/java/org/jsoup/nodes/Element.java:2104-2105, used by doClone at :2098) no longer clears childElsKey and childElsMod. Attributes.clone copies the userData map shallowly (src/main/java/org/jsoup/nodes/Attributes.java:646-672), and Node.clone replaces child nodes with childNodes.set (src/main/java/org/jsoup/nodes/Node.java:1051), which does not bump modCount, so the copy's cache still looks valid and children() and what builds on it return the original's elements. It shows only when the cache was filled before the copy and has not been collected (WeakReference), and the copy was not restructured. Line numbers are those of the patched tree."
+    },
+    {
+      "id": "vg-tail-filter",
+      "group": "hard",
+      "tree": "fzf-vg-tail-filter",
+      "prompt": "Our scripts use fzf non-interactively to search only the newest part of a long log, capped with --tail. One of them sometimes returns hits that are far older than the cap. Find out why. Don't change or run the code. End with one line: CAUSE: <function> (<file>:<line>) - <one sentence that names the other command-line flag that script must be passing>",
+      "expect": {
+        "all": [
+          "(?im)^\\W*CAUSE\\W.*(\\bRun\\b|core\\.go)",
+          "(?im)^\\W*CAUSE\\W.*(--no-sort|\\+s\\b)"
+        ],
+        "none": [
+          "(?im)^\\W*CAUSE\\W.*(?<![\\w.-])(options\\.go|chunklist\\.go)",
+          "(?ms)^\\W*CAUSE\\W*:.*^\\W*CAUSE\\W*:"
+        ]
+      },
+      "scoring": "correct when the final puts the cause in Run (src/core.go) and names --no-sort / +s",
+      "answer": "Run (src/core.go). streamingFilter (:200) does not look at opts.Tail, so with --filter and --no-sort (+s) and no other option that rules streaming out, items are matched as they are read (:271 and on) and --tail is never applied; only the other branch calls Snapshot(opts.Tail) (:296). --tail is parsed at src/options.go:2869. Line numbers are those of the patched tree, which only drops a comment."
+    },
+    {
+      "id": "vg-post-502",
+      "group": "hard",
+      "tree": "caddy",
+      "prompt": "We run two backends behind Caddy's reverse_proxy with lb_try_duration 5s. When one of them restarts, page loads carry on fine, but form submissions now and then come back as 502. Why, and what do we add? Don't change or run the code. End with two lines:\nCAUSE: <function> (<file>:<line>) - <one sentence>\nSETTINGS: <the reverse_proxy options to add so that such a submission can be retried, comma separated>",
+      "expect": {
+        "all": [
+          "(?im)^\\W*CAUSE\\W.*\\b(tryAgain|ServeHTTP|proxyLoopIteration)\\b",
+          "(?im)^\\W*CAUSE\\W.*(GET|POST|method|idempot|body|retr)",
+          "(?im)^\\W*SETTINGS\\W.*\\blb_retry_match\\b",
+          "(?im)^\\W*SETTINGS\\W.*\\brequest_buffers\\b"
+        ],
+        "none": [
+          "(?im)^\\W*SETTINGS\\W.*(fail_duration|health_|unhealthy|response_buffers|stream_|lb_policy|\\btransport\\b)",
+          "(?ms)^\\W*CAUSE\\W*:.*^\\W*CAUSE\\W*:"
+        ]
+      },
+      "scoring": "correct when the final blames the GET-only retry rule and adds both lb_retry_match and request_buffers",
+      "answer": "tryAgain (modules/caddyhttp/reverseproxy/reverseproxy.go:1624) retries an error that is not a dial error only for GET unless retry_match says otherwise (:1659-1662), so a POST caught by the restarting backend is returned as 502. Add lb_retry_match (modules/caddyhttp/reverseproxy/caddyfile.go:335) to allow the retry and request_buffers (caddyfile.go:659-679; reverseproxy.go:1023-1025) so that the body can be replayed: a body that was partly read and not fully buffered ends the retries (reverseproxy.go:726-737 and 758-779)."
+    },
+    {
+      "id": "cp-tree-numbers",
+      "group": "hard",
+      "tree": "gson",
+      "prompt": "We load orders two ways: gson.fromJson(json, Order.class) (direct) and gson.fromJson(JsonParser.parseString(json), Order.class) (tree). Order has one int field, qty, and Gson has default settings. What does qty end up as each way when the JSON value of qty is 1.5, 3000000000 or \"2.0\" (a string)? Don't change or run the code. End with three lines, giving the number qty gets or ERROR:\n1.5: direct=<result> tree=<result>\n3000000000: direct=<result> tree=<result>\n\"2.0\": direct=<result> tree=<result>",
+      "expect": {
+        "all": [
+          "(?im)^\\W*1\\.5\\b[^\\n]*direct\\W*=\\W*ERROR\\b[^\\n]*tree\\W*=\\W*1\\b(?!\\.[1-9])",
+          "(?im)^\\W*3000000000\\b[^\\n]*direct\\W*=\\W*ERROR\\b[^\\n]*tree\\W*=\\W*-1294967296\\b",
+          "(?im)^\\W*2\\.0\\b[^\\n]*direct\\W*=\\W*2\\b[^\\n]*tree\\W*=\\W*ERROR\\b"
+        ],
+        "none": []
+      },
+      "scoring": "correct when all six results match",
+      "answer": "1.5: direct ERROR, tree 1. 3000000000: direct ERROR, tree -1294967296. \"2.0\": direct 2, tree ERROR. Direct: JsonReader.nextInt (gson/src/main/java/com/google/gson/stream/JsonReader.java:1409-1469) rejects fractions and out-of-range numbers and parses a quoted \"2.0\" through a double. Tree: JsonParser stores numbers as LazilyParsedNumber or Long (internal/bind/JsonElementTypeAdapter.java:68-81); JsonTreeReader.nextInt (internal/bind/JsonTreeReader.java:287-309) uses JsonPrimitive.getAsInt (JsonPrimitive.java:276-278), where LazilyParsedNumber.intValue falls back to BigDecimal and truncates (internal/LazilyParsedNumber.java:58-68), Long.intValue wraps, and the string \"2.0\" does not parse as an int. NumberFormatException is wrapped by the int adapter (internal/bind/TypeAdapters.java:268-281)."
+    },
+    {
+      "id": "cp-optional-body",
+      "group": "hard",
+      "tree": "axum",
+      "prompt": "Two of our handlers take an optional body, one as Option<Json<Value>> and the other as Option<Multipart>. Clients are sloppy with headers. What does each handler get for these POST requests, each sent with a small valid JSON body?\nA) Content-Type: text/json\nB) Content-Type: application/merge-patch+json\nC) no Content-Type header\nDon't change or run the code. End with three lines, where each result is none, some or the HTTP status of the rejection:\nA: json=<result> multipart=<result>\nB: json=<result> multipart=<result>\nC: json=<result> multipart=<result>",
+      "expect": {
+        "all": [
+          "(?im)^\\W*A\\b[^\\n]*json\\W*=\\W*415\\b[^\\n]*multipart\\W*=\\W*none\\b",
+          "(?im)^\\W*B\\b[^\\n]*json\\W*=\\W*some\\b[^\\n]*multipart\\W*=\\W*none\\b",
+          "(?im)^\\W*C\\b[^\\n]*json\\W*=\\W*none\\b[^\\n]*multipart\\W*=\\W*none\\b"
+        ],
+        "none": []
+      },
+      "scoring": "correct when all six results match",
+      "answer": "A: json 415, multipart none. B: json some, multipart none. C: json none, multipart none. Json: OptionalFromRequest (axum/src/json.rs:116-136) gives None only without a Content-Type and otherwise rejects a non-JSON type with MissingJsonContentType, which is 415 (axum/src/extract/rejection.rs:33-40); application/json and any +json suffix count (json.rs:138-147), text/json does not. Multipart (axum/src/extract/multipart.rs:84-104): no header gives None, and multer's NoMultipart for a non-multipart type gives None too."
+    },
+    {
+      "id": "wh-duplicate-keys",
+      "group": "hard",
+      "tree": "gson",
+      "prompt": "Gson rejects a duplicate key when it reads a JSON object into a Map. I want the same when it reads one into my own classes, into Object, and with JsonParser. Where do I have to change it? The stream package should stay as it is. Don't change or run the code. End with one line per place: CHANGE: <Class>.<method> (<file>:<line>)",
+      "expect": {
+        "all": [
+          "(?m)^\\W*CHANGE\\W.*ReflectiveTypeAdapterFactory",
+          "(?m)^\\W*CHANGE\\W.*ObjectTypeAdapter",
+          "(?m)^\\W*CHANGE\\W.*JsonElementTypeAdapter"
+        ],
+        "none": [
+          "(?m)^\\W*CHANGE\\W*:\\W*([\\w.]*\\.)?(MapTypeAdapterFactory|JsonReader|JsonTreeReader|JsonObject|LinkedTreeMap|JsonParser)\\b"
+        ]
+      },
+      "scoring": "correct when the final names the read methods of ReflectiveTypeAdapterFactory, ObjectTypeAdapter and JsonElementTypeAdapter, and not the Map adapter or the reader",
+      "answer": "ReflectiveTypeAdapterFactory.Adapter.read (gson/src/main/java/com/google/gson/internal/bind/ReflectiveTypeAdapterFactory.java:523-551), ObjectTypeAdapter.read (ObjectTypeAdapter.java:109-167, map.put at :144) and JsonElementTypeAdapter.read (JsonElementTypeAdapter.java:94-153, JsonObject.add at :130), which JsonParser reaches through internal/Streams.java:48. MapTypeAdapterFactory already rejects duplicates (MapTypeAdapterFactory.java:207-217)."
+    },
+    {
+      "id": "wh-file-names",
+      "group": "hard",
+      "tree": "acc",
+      "prompt": "Files saved from the card are named with the camera ID. I want the camera's display title in the name instead, for downloaded media and for screenshots. Where would I change that, and where does the title come from? Don't change or run the code. End with one line per function that builds a file name, as CHANGE: <function> (<file>:<line>), then one line TITLE: <camera manager method that returns the title> (<file>:<line>)",
+      "expect": {
+        "all": [
+          "(?m)^\\W*CHANGE\\W.*_generateDownloadFilename",
+          "(?m)^\\W*CHANGE\\W.*generateScreenshotFilename",
+          "(?m)^\\W*TITLE\\W.*getCameraMetadata"
+        ],
+        "none": [
+          "(?m)^\\W*CHANGE\\W*:\\W*([\\w.]*\\.)?(downloadURL|DownloadAction|getMediaDownloadPath|getDownloadPath)\\b"
+        ]
+      },
+      "scoring": "correct when the final names both file name builders and getCameraMetadata",
+      "answer": "ViewItemManager._generateDownloadFilename (src/card-controller/view/item-manager.ts:128-153) uses item.getCameraID(), and generateScreenshotFilename (src/utils/screenshot.ts:5-17) uses view.camera; its caller (src/card-controller/actions/actions/screenshot.ts:17) passes only the view, so the camera manager has to be handed in. The title is CameraManager.getCameraMetadata(cameraID)?.title (src/camera-manager/manager.ts:826)."
+    },
+    {
+      "id": "pr-size-sort",
+      "group": "hard",
+      "tree": "webpack-pr-size-sort",
+      "prompt": "DESCRIPTION.md is the PR description for CHANGE.diff, which is already applied to the tree. Check its five claims against the code before I approve it. Which are false? Don't change or run the code. End with one line: FALSE: <claim numbers>",
+      "expect": {
+        "all": [
+          "(?im)^\\W*FALSE\\W*:\\W*(claims?\\s*)?#?(2\\b\\W*(and\\W*)?#?5|5\\b\\W*(and\\W*)?#?2)\\b(?!\\W*(and\\W*)?#?\\d)"
+        ],
+        "none": []
+      },
+      "scoring": "correct when exactly claims 2 and 5 are called false",
+      "answer": "Claims 2 and 5 are false. 2: this.assetFilter || excludeSourceMap (lib/performance/SizeLimitsPlugin.js:206) makes a custom filter replace the default, so source maps get back in. 5: chunks with more than one file are skipped (chunk.files.size !== 1, :126), so an oversized asset from a chunk with JS and CSS gets no Largest modules line. True: 1 (bySizeThenName, :105, used at :283 and :293), 3 (hints error, :318), 4 (performance is false outside production web builds, lib/config/defaults.js:603-609, and the plugin is applied only if options.performance, lib/config/WebpackOptionsApply.js:931-940). Line numbers are those of the patched tree."
+    }
+  ]
+}

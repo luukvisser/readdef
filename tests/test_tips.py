@@ -36,12 +36,17 @@ def run_tip(out, cwd):
     return answer(*argv[1:], cwd=cwd)
 
 
+# A definition over 2,000 characters is not printed beside the miss, so the tip is what takes the caller there.
+LONG = "    # " + "x" * 2_000 + "\n"
+BIG = f"def parse_args():\n{LONG}    pass\n"
+
+
 def test_a_misspelled_name_gets_the_full_command_and_it_runs(tmp_path):
-    (tmp_path / "a.py").write_text("def parse_args():\n    pass\n")
+    (tmp_path / "a.py").write_text(BIG)
     code, out = answer("parse_argz", "a.py", cwd=tmp_path)
     assert code == 1
     assert out == "readdef: not found: parse_argz; near: parse_args a.py:1\ntip: readdef parse_args a.py\n"
-    assert run_tip(out, tmp_path) == (0, block("a.py", "def parse_args():\n    pass\n", 1, 2))
+    assert run_tip(out, tmp_path) == (0, block("a.py", BIG, 1, 3))
 
 
 def test_a_name_that_is_also_a_file_gets_the_file_command_and_it_runs(tmp_path):
@@ -142,7 +147,7 @@ def test_an_alias_gets_the_canonical_command_and_it_runs(tmp_path):
 
 
 def test_readdef_hints_0_turns_the_tips_off(tmp_path):
-    (tmp_path / "a.py").write_text("def parse_args():\n    pass\n")
+    (tmp_path / "a.py").write_text(BIG)
     assert with_env("parse_argz", "a.py", cwd=tmp_path, READDEF_HINTS="0") == (
         1,
         "readdef: not found: parse_argz; near: parse_args a.py:1\n",
@@ -486,7 +491,7 @@ def test_no_tip_names_an_empty_file(tmp_path):
     assert answer("notes", cwd=tmp_path) == (0, block("a.py", "def notes():\n    pass\n", 1, 2))
 
 
-NAMED = "def parse_args():\n    pass\n\n\ndef load_config():\n    pass\n"
+NAMED = f"{BIG}\n\ndef load_config():\n{LONG}    pass\n"
 
 
 @pytest.mark.parametrize(
@@ -529,12 +534,12 @@ def test_no_misspelled_name_tip_when_the_corrected_command_would_miss(tmp_path, 
 
 
 def test_a_misspelled_method_gets_the_corrected_command_of_its_class(tmp_path):
-    source = "class Foo:\n    def parse_args(self):\n        pass\n"
+    source = f"class Foo:\n    def parse_args(self):\n    {LONG}        pass\n"
     (tmp_path / "m.py").write_text(source)
     code, out = answer("Foo.parse_argz", "m.py", cwd=tmp_path)
     assert code == 1
     assert "tip: readdef Foo.parse_args m.py\n" in out
-    assert run_tip(out, tmp_path) == (0, block("m.py", source, 2, 3))
+    assert run_tip(out, tmp_path) == (0, block("m.py", source, 2, 4))
 
 
 def test_a_range_cutting_a_definition_of_60_lines_still_gets_its_command(tmp_path):

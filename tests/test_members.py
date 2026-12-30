@@ -180,7 +180,8 @@ def test_a_method_of_no_parent_is_not_printed_as_inherited(tmp_path):
     source = "class A:\n    pass\nclass C(A):\n    pass\nclass D:\n    def m(self):\n        pass\n"
     (tmp_path / "a.py").write_text(source)
     done = readdef("C.m", "a.py", cwd=tmp_path)
-    assert done.stdout == "readdef: not found: C.m; found: D.m a.py:6\n"
+    shown = block("a.py", source, 6, 7).replace("\n", " (not found: C.m; showing D.m)\n", 1)
+    assert done.stdout == "readdef: not found: C.m; found: D.m a.py:6\n" + shown
 
 
 def test_a_method_a_nested_class_inherits_is_printed_from_its_parent(tmp_path):

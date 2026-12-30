@@ -10,7 +10,7 @@
   <strong>No index:</strong> nothing to build, store or keep up to date. It reads your files as they are on each call.
 </p>
 
-`readdef` is a command-line tool and MCP server that lets coding agents (Claude Code, Codex and others) read a whole function, class or Markdown section by name instead of guessing line ranges. It uses the syntax tree (ast-grep) for Python, TypeScript, JavaScript, Go, Rust, Java, Kotlin, C, C++, bash and Markdown, and saves tokens and model turns.
+`readdef` is a command-line tool and MCP server that lets coding agents (Claude Code, Codex and others) read a whole function, class or Markdown section by name instead of guessing line ranges. It uses the syntax tree (ast-grep) for Python, TypeScript, JavaScript, Go, Rust, Java, Kotlin, C, C++, bash and Markdown. On lookup questions about one function it takes fewer tokens and tool calls; on whole tasks no saving in cost is shown ([Benchmarks](#benchmarks)).
 
 <p align="center">
   <a href="https://github.com/luukvisser/readdef/actions/workflows/ci.yml"><img src="https://github.com/luukvisser/readdef/actions/workflows/ci.yml/badge.svg" alt="CI"></a>
@@ -24,8 +24,8 @@
 
 <p align="center">
   <a href="#install">Install</a> ·
-  <a href="#tell-your-agent">Tell your agent</a> ·
   <a href="#mcp-server">MCP server</a> ·
+  <a href="#tell-your-agent">Tell your agent</a> ·
   <a href="https://github.com/luukvisser/readdef/blob/main/docs/languages.md">Languages</a> ·
   <a href="#benchmarks">Benchmarks</a>
 </p>
@@ -51,6 +51,10 @@ Yet we have very capable parsers that know exactly where every definition starts
 
 Every figure below comes from the author's runs on an Intel N150 (4 cores, 15 GiB); the raw data is not published. The full tables, method and per-language breakdowns are in [benchmarks/README.md](https://github.com/luukvisser/readdef/blob/main/benchmarks/README.md), which also says how to redo the runs.
 
+![The tool calls of Claude Haiku's median run without and with readdef for a question that needs three definitions in three files of redis](https://raw.githubusercontent.com/luukvisser/readdef/main/docs/assets/trace-several-definitions.svg)
+
+One question that needs three functions of [redis](https://github.com/redis/redis), traced step by step without and with readdef's MCP server; each side shows its median run by cost, not its best. Of the [three traced questions](https://github.com/luukvisser/readdef/blob/main/benchmarks/README.md#trace-view), this one gains most; one about an error message cost 17 % more with readdef.
+
 ### One function: the text an agent reads
 
 ![Text an agent reads to get one whole function, per tool, relative to readdef](https://raw.githubusercontent.com/luukvisser/readdef/main/docs/assets/size.svg)
@@ -68,7 +72,7 @@ Every figure below comes from the author's runs on an Intel N150 (4 cores, 15 Gi
 | `rg`, then `sed -n` blocks of 160 lines | 4.64× | simulated |
 | The whole file | 41.12× | simulated |
 
-Caveat: `readdef` is not the smallest in every language — ast-outline and probe print less for JavaScript, and ast-outline slightly less for Go and Python.
+Caveat: `readdef` is not the smallest in every language — ast-outline and probe print less for JavaScript, ast-outline slightly less for Go and Python, and Serena less for JavaScript, bash, C and Java.
 
 ### Several names in one request
 
@@ -78,17 +82,17 @@ Bytes with those of the calls, relative to readdef; readdef asks for all names i
 
 | Request | readdef | ast-outline | probe | Serena | tilth | `rg` + read |
 |---|--:|--:|--:|--:|--:|--:|
-| 2 in one file | 1.00× | 1.22× | 1.44× | 1.29× | 2.85× | 1.47× |
-| 10 in one file | 1.00× | 1.15× | 1.26× | 1.29× | 2.70× | 1.22× |
-| 10 in 10 files | 1.00× | 1.06× | 1.01× | 1.04× | 2.01× | 2.34× |
+| 2 in one file | 1.00× | 1.22× | 1.44× | 1.29× | 2.85× | 1.46× |
+| 10 in one file | 1.00× | 1.14× | 1.26× | 1.28× | 2.69× | 1.21× |
+| 10 in 10 files | 1.00× | 1.44× | 1.37× | 1.40× | 2.72× | 3.17× |
 
-Caveat: spread over 10 files the gap to ast-outline, probe and Serena closes — readdef looks for every name in every file it is given, so a name several of them define is printed for each; with 10 files Serena returned a little less (0.95×, bytes without the calls).
+Caveat: these are means over the languages; for some languages another tool returns less than `readdef`, also for 10 names in 10 files. So does `rg` + read, but only for some requests within one file.
 
 ### Speed
 
 ![Time of one lookup per tool, in a named file and in a whole project](https://raw.githubusercontent.com/luukvisser/readdef/main/docs/assets/speed.svg)
 
-Median of one lookup, geometric mean over the ten languages, on an Intel N150:
+Median of one lookup, geometric mean over the ten languages (Serena: nine, without Kotlin), on an Intel N150, measured on an earlier build of 0.1.0:
 
 | Tool | In a named file | In a whole project |
 |---|--:|--:|
@@ -105,42 +109,43 @@ Caveat: `rg` is faster — it prints lines, not definitions — and so are probe
 
 Serena keeps state: a running language server with its index of your project, which it updates as files change. It is timed here already running; once per session it also takes 8.4 s to start and at least 24.9 s for its first lookup in a whole project. readdef needs no index and reads the files on each call.
 
-### Agent tasks, with and without readdef
+### Whole tasks
 
-![Change per task with readdef in total time, cost and tool calls: over all 16 tasks, cost is 9 % lower and there are 20 % fewer tool calls; time shows no difference](https://raw.githubusercontent.com/luukvisser/readdef/main/docs/assets/tasks.svg)
+![Change on whole tasks with readdef's MCP server, in cost, model turns and tool calls, per task set and model](https://raw.githubusercontent.com/luukvisser/readdef/main/docs/assets/tasks.svg)
 
-16 tasks, each run 4 times with and 4 times without (128 runs), Claude Sonnet 5.6 at high effort:
+**No saving in cost is shown on whole tasks.** Questions about code in public repositories, each run without and with readdef's MCP server (which keeps the usual read, search and shell tools). With divided by without, 95 % interval:
 
-| | Without | With | Difference, with 95 % interval |
-|---|--:|--:|--:|
-| Total time per task | 95.7 s | 94.7 s | no difference shown |
-| Cost per task | 261,000 tokens | 241,000 tokens | **9 % less** [16 % to 2 % less] |
-| Tool calls per task | 19.8 | 15.6 | **20 % less** [30 % to 9 % less] |
-| Right facts and faults found | 94.5 % | 94.7 % | no difference shown |
+| Tasks, model, runs per task and side | Cost | Model turns | Tool calls | Right, without → with |
+|---|--:|--:|--:|--:|
+| 54 tasks, Haiku 5.5, 3 | 1.03× [0.95, 1.12] | 0.95× [0.89, 1.01] | 0.82× [0.73, 0.92] | 157 → 157 of 162 |
+| 54 tasks, Sonnet 5.6, 1 of 2 planned | 1.10× [0.96, 1.28] | 0.92× [0.85, 1.00] | 0.72× [0.63, 0.82] | 54 → 54 of 54 |
+| 12 harder tasks, Haiku 5.5, 3 | 1.04× [0.81, 1.30] | 1.08× [0.88, 1.31] | 1.12× [0.87, 1.41] | 31 → 34 of 36 |
+| 12 harder tasks, Sonnet 5.6, 2 | 0.89× [0.78, 1.02] | 0.91× [0.82, 1.02] | 0.85× [0.66, 1.12] | 24 → 24 of 24 |
 
-Caveat: measured with an earlier build of 0.1.0; cost was higher with readdef in three of the four planted-fault searches (2 to 10 %), in one code question (4 %) and in a task that needed whole documents (24 %), and the answers with readdef held 2 wrong statements, those without none.
+Caveat: the 54 differ among themselves — on 30 of them cost was 0.95× [0.85, 1.05] with Haiku and 0.93× [0.81, 1.05] with Sonnet, on the 24 about aiohttp, caddy, hono, axum, jsoup and libuv 1.15× [1.03, 1.27] and 1.36× [1.06, 1.81], so higher with readdef. Sonnet's run of the 54 was stopped after the first of its 2 planned rounds, and its tool-call ratio there rests on 52 tasks: in the other two it made no call without readdef. The maintainers chose the tasks and revised their checks after the runs.
 
-### A small model on small questions
+### Lookup questions to a small model
 
-![Change in cost and tool calls of Claude Haiku's questions with readdef](https://raw.githubusercontent.com/luukvisser/readdef/main/docs/assets/queries.svg)
+![Change in cost and tool calls of Claude Haiku's lookup questions with readdef](https://raw.githubusercontent.com/luukvisser/readdef/main/docs/assets/queries.svg)
 
-24 questions about one function each, Claude Haiku 5.5, 3 runs per question and side; divided by the runs without readdef:
+Questions that look one thing up in 3 Python modules and their folders, not whole tasks: 24 about one function each, and 6 that ask for every call of a function. Claude Haiku 5.5, 3 runs per question and side; divided by the runs without readdef:
 
 | Runs | Cost | Tool calls | Right answers, with / without |
 |---|--:|--:|--:|
-| The command, all 24 | 0.65× [0.54, 0.76] | 0.81× [0.69, 0.95] | 71 of 72 / 72 of 72 |
-| The MCP server, all 24 | 0.51× [0.42, 0.61] | 0.78× [0.64, 0.95] | 72 of 72 / 72 of 72 |
-| Only the MCP tool, all 24 | 0.39× [0.30, 0.48] | 0.63× [0.53, 0.77] | 72 of 72 / 72 of 72 |
-| The command, 6 call-site questions | 1.04× [0.92, 1.17] | 0.88× [0.75, 0.99] | 17 of 18 / 17 of 18 |
+| The command, 24 questions | 0.76× [0.61, 0.91] | 0.68× [0.59, 0.80] | 72 of 72 / 71 of 72 |
+| The MCP server, 24 | 0.67× [0.54, 0.79] | 0.59× [0.50, 0.71] | 69 of 72 / 71 of 72 |
+| Only the MCP tool, 24 | 0.57× [0.46, 0.67] | 0.62× [0.52, 0.73] | 72 of 72 / 71 of 72 |
+| The command, 6 call-site questions | 1.01× [0.84, 1.19] | 0.78× [0.60, 1.00] | 15 of 18 / 16 of 18 |
+| The MCP server, 6 call-site questions | 1.01× [0.80, 1.31] | 0.73× [0.46, 1.19] | 18 of 18 / 16 of 18 |
 
-Caveat: on the 6 questions that ask for every call of a function the command was not cheaper (1.04×) and with only the MCP tool it cost 3 % less (0.97×); only those 18 runs are from a newer build of readdef than the other figures; the 24 are small, single-file questions chosen so that one definition holds the answer.
+Caveat: the 24 are small, single-file questions chosen so that one definition holds the answer; on lists of calls readdef was not cheaper. Earlier runs, with earlier builds, gave a cost on the 24 of 0.65× to 0.92× for the command, 0.51× to 0.75× for the MCP server and 0.39× to 0.74× with only its tool.
 
 ### How it was measured
 
-- **Repos:** public repositories at pinned commits ([repos.toml](https://github.com/luukvisser/readdef/blob/main/benchmarks/repos.toml)); the Haiku questions use 3 modules of Home Assistant.
+- **Repos:** public repositories at pinned commits ([repos.toml](https://github.com/luukvisser/readdef/blob/main/benchmarks/repos.toml), [tasks.json](https://github.com/luukvisser/readdef/blob/main/benchmarks/tasks.json), [tasks-harder.json](https://github.com/luukvisser/readdef/blob/main/benchmarks/tasks-harder.json)); the lookup questions use Home Assistant.
 - **Functions:** up to 100 per language drawn with a fixed seed — 925 for size, 8 per language for speed; 10 requests per language and group size for several names.
-- **Runs:** 128 for the 16 tasks (4 per side per task); 3 per question and side for the Haiku questions; speed is the fastest of 3 runs after a warm-up.
-- **Models:** Claude Sonnet 5.6 at high effort (tasks), Claude Haiku 5.5 (questions), both in Claude Code headless.
+- **Models:** Claude Haiku 5.5 and Claude Sonnet 5.6 in Claude Code headless; the shell commands of a whole task run, in all but the earliest runs, in a sandbox without network or login.
+- **Builds:** all cost figures were measured before the MCP tool's description was shortened, the server got its instructions and the answer for a name that is not found changed; since then the first request was measured about 410 tokens smaller, apart from these results. The speed figures are from an earlier build.
 - **Machine:** Intel N150, 4 cores, 15 GiB.
 - **Raw data:** not published; the figures are from the author's runs. [How to redo them](https://github.com/luukvisser/readdef/blob/main/benchmarks/README.md#repeat-it): a run writes its own results folder and charts.
 
@@ -164,29 +169,33 @@ folder on your `PATH`, with `ast-grep` installed; `env` must know `-S`:
 cp src/readdef src/readdef_core.py ~/.local/bin/ && python3 -I -m compileall -q ~/.local/bin/readdef_core.py
 ```
 
+## MCP server
+
+The default way to use readdef is its MCP tool. `readdef-mcp`, installed with readdef, is an MCP server with one tool,
+`read`, that runs readdef. In Claude Code, register it under the name `readdef`, so that the tool is
+`mcp__readdef__read`, and give the agent the lines that say how to use it:
+
+```sh
+claude mcp add --scope user readdef -- readdef-mcp
+readdef-mcp --agents >> AGENTS.md   # or CLAUDE.md
+```
+
+`--scope user` is for all your projects; without it, the server is added for the current project only. On Claude
+Haiku's lookup questions it cost less than the command (33 % against 24 % cheaper than reading without readdef; on
+whole tasks no saving is shown), and with `READDEF_STAY_ALIVE=1` it answers faster (24 ms against 59 ms in a named
+file, on an earlier build). Set-up for other agents:
+[docs/agents.md](https://github.com/luukvisser/readdef/blob/main/docs/agents.md#optional-an-mcp-tool-instead-of-the-command).
+
 ## Tell your agent
+
+Without the MCP server, the agent calls the command in its shell. Give it these lines instead, not both:
 
 ```sh
 readdef --agents >> AGENTS.md   # or CLAUDE.md
 ```
 
-This adds a few lines that say when to use which form. Other agents and subagents:
+They say when to use which form. Other agents and subagents:
 [docs/agents.md](https://github.com/luukvisser/readdef/blob/main/docs/agents.md).
-
-## MCP server
-
-`readdef-mcp`, installed with readdef, is an MCP server with one tool, `read`, that runs readdef. In Claude Code,
-register it under the name `readdef`, so that the tool is `mcp__readdef__read`:
-
-```sh
-claude mcp add --scope user readdef -- readdef-mcp
-```
-
-`--scope user` is for all your projects; without it, the server is added for the current project only. Then give the
-agent the lines of `readdef-mcp --agents` instead of the ones above, not both. With Claude Haiku it cost less than the command (49 % against 35 % cheaper than
-reading without readdef, 3 runs per question), and with `READDEF_STAY_ALIVE=1` it answers faster (24 ms against
-59 ms in a named file). Set-up for other agents:
-[docs/agents.md](https://github.com/luukvisser/readdef/blob/main/docs/agents.md#optional-an-mcp-tool-instead-of-the-command).
 
 ![Two agent sessions, each with its own readdef-mcp server; calls run side by side in two modes](https://raw.githubusercontent.com/luukvisser/readdef/main/docs/assets/agents.svg)
 

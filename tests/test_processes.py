@@ -288,8 +288,9 @@ def test_a_file_name_cannot_make_it_read_a_file_that_is_not_searched(tmp_path, a
     if ast_grep_gets == "folder":
         (tmp_path / ".ignore").touch()  # readdef then does not pick the files with ripgrep
     (tmp_path / "outside.h").write_text("#define KEY hunter2\n")
-    searched = tmp_path / "searched"
-    searched.mkdir()
+    project = tmp_path / "project"  # the outside search does not reach above the working folder
+    searched = project / "searched"
+    searched.mkdir(parents=True)
     (searched / "link.h").symlink_to(tmp_path / "outside.h")
     os.mkfifo(searched / "pipe.h")  # opening it would not return
     (searched / "notes.txt").write_text("#define KEY hunter2\n")  # not C, though it is in the folder
@@ -299,7 +300,7 @@ def test_a_file_name_cannot_make_it_read_a_file_that_is_not_searched(tmp_path, a
         os.makedirs(os.path.dirname(forged), exist_ok=True)
         with open(forged, "w") as f:
             f.write("int x = KEY;\n")
-    done = readdef("KEY", searched, cwd=tmp_path)
+    done = readdef("KEY", searched, cwd=project)
     assert done.returncode == 1
     assert done.stdout.startswith("readdef: not found: KEY")
     assert "hunter2" not in done.stdout

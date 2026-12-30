@@ -74,6 +74,46 @@ def test_the_line_that_names_the_rest_counts_in_the_cap(tmp_path, monkeypatch):
     assert len(out) < cap and block("a.py", THREE, 51, 55) not in out
 
 
+# The class is lines 1-16, its method lines 15-16.
+WITH_METHOD = (
+    "class C:\n" + "".join(f"    a{n} = '{'x' * 40}'\n" for n in range(12)) + "\n    def m(self):\n        pass\n"
+)
+
+
+@pytest.mark.parametrize("args", [("C,m", "a.py"), ("C", "a.py", "a.py:15-16")], ids=["names", "location"])
+def test_lines_of_a_printed_block_are_not_named_to_read_next(tmp_path, args, monkeypatch):
+    (tmp_path / "a.py").write_text(WITH_METHOD)
+    whole = block("a.py", WITH_METHOD, 1, 16)
+    assert capped(*args, cwd=tmp_path, cap=len(whole) + 10, monkeypatch=monkeypatch) == (0, whole)
+
+
+def test_the_list_to_read_next_keeps_the_files_with_lines_not_printed(tmp_path, monkeypatch):
+    (tmp_path / "a.py").write_text(WITH_METHOD)
+    (tmp_path / "b.py").write_text(of_lines("other", 10))
+    whole = block("a.py", WITH_METHOD, 1, 16)
+    note = "readdef: over %d characters; not printed, read next: b.py:1-10\n"
+    cap = len(whole) + len(note % 999)
+    assert capped("C,m,other", ".", cwd=tmp_path, cap=cap, monkeypatch=monkeypatch) == (0, whole + note % cap)
+
+
+def test_the_rest_of_a_cut_block_names_the_lines_inside_it_once(tmp_path, monkeypatch):
+    # The method, lines 2-22, is nearly all of the class: neither fits, so the class is cut.
+    method = "".join(f"        a{n} = '{'x' * 40}'\n" for n in range(20))
+    (tmp_path / "a.py").write_text("class C:\n    def m(self):\n" + method)
+    _, out = capped("C,m", "a.py", cwd=tmp_path, cap=500, monkeypatch=monkeypatch)
+    assert re.search(r"; cut after line \d+; not printed, read next: a\.py:\d+-22\n\Z", out), out
+
+
+def test_a_class_printed_past_the_limit_names_none_of_its_lines(tmp_path, monkeypatch):
+    monkeypatch.delenv("READDEF_MAX_CHARS", raising=False)  # only the own limit is crossed by a last block
+    attributes = "".join(f"    a{n} = '{'x' * 50}'\n" for n in range(380))
+    source = "class Big:\n" + attributes + "\n    class Nested:\n        def inner(self):\n            pass\n"
+    (tmp_path / "a.py").write_text(source)
+    whole = block("a.py", source, 1, 385)
+    assert 24_000 < len(whole) < 29_000
+    assert answer("inner,Nested,Big", "a.py", cwd=tmp_path) == (0, whole)
+
+
 def test_a_block_over_the_cap_leaves_half_of_it_to_the_messages(tmp_path, monkeypatch):
     (tmp_path / "a.py").write_text(of_lines("one", 100))
     names = ",".join("gone%03d" % n for n in range(200))
@@ -487,6 +527,9 @@ def test_what_the_paths_have_of_a_name_stays_beside_where_it_is_defined(tmp_path
     expected = f"readdef: not found: wanted; {said}defined at other/b.py:1 (outside the given paths)\n{lines}"
     if said.startswith("near:"):  # the misspelled name gets the full command with the suggestion in its place
         expected += "tip: readdef Wanted sub\n"
+    else:  # the one place known for the name is printed
+        header = " (not found: wanted; showing wanted, outside the given paths)\n"
+        expected += block("other/b.py", WANTED, 1, 2).replace("\n", header, 1)
     assert answer("wanted", "sub", cwd=tmp_path) == (0 if lines else 1, expected)
 
 

@@ -37,6 +37,8 @@ def test_files_that_cannot_define_the_name_do_not_count(tmp_path):
     uses = USES + PADDING
     repository_of(tmp_path, {"sub/a.py": "", "other/b.py": WANTED, "other/c.py": uses, "other/d.py": uses})
     said = "readdef: not found: wanted; defined at other/b.py:1 (outside the given paths)\n"
+    said += "== other/b.py:1-2 (not found: wanted; showing wanted, outside the given paths)\n"
+    said += "1:def wanted():\n2:    pass\n"
     assert answer("wanted", "sub", cwd=tmp_path) == (1, said)
 
 
