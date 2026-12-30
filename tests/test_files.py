@@ -13,8 +13,10 @@ from helpers import (
     READDEF,
     answer,
     block,
+    needs_scripts,
     patched,
     readdef,
+    walking_rg,
     without_a_temporary_folder,
 )
 
@@ -42,19 +44,21 @@ def test_a_file_without_a_suffix_is_read_as_its_first_line_says(tmp_path, first)
 TOOL = "#!/usr/bin/env python3\nclass A:\n    def wanted(self):\n        pass\n"
 
 
-@pytest.mark.parametrize("ignored_above", [False, True], ids=["narrowed", "walked"])
-def test_a_script_in_a_searched_folder_is_found(tmp_path, ignored_above):
-    # An ignore file above the folder: ripgrep does not narrow the search then.
-    if ignored_above:
-        (tmp_path / ".git").mkdir()
+@pytest.mark.parametrize("walked", [False, pytest.param(True, marks=needs_scripts)], ids=["narrowed", "walked"])
+def test_a_script_in_a_searched_folder_is_found(tmp_path, monkeypatch, walked):
+    if walked:
+        (tmp_path / "stub").mkdir()
+        monkeypatch.setenv("PATH", "%s%s%s" % (walking_rg(tmp_path / "stub"), os.pathsep, os.environ["PATH"]))
     (tmp_path / "bin" / ".hidden").mkdir(parents=True)
     (tmp_path / "bin" / "tool").write_text(TOOL)
     (tmp_path / "bin" / ".hidden" / "tool").write_text(TOOL)
     (tmp_path / "bin" / "notes").write_text("def wanted():\n    pass\n")
     expected = block("bin/.hidden/tool", TOOL, 3, 4) + block("bin/tool", TOOL, 3, 4)
     assert answer("A.wanted", "bin", cwd=tmp_path) == (0, expected)
-    hint = "readdef: not found: wantde; near: wanted bin/.hidden/tool:3\ntip: readdef wanted bin\n"
-    assert answer("wantde", "bin", cwd=tmp_path) == (1, hint)
+    code, out = answer("wantde", "bin", cwd=tmp_path)  # the rg of `walked` fails the search outside the paths too
+    said = "readdef: not found: wantde; near: wanted bin/.hidden/tool:3\n"
+    outside = "readdef: not searched outside the paths: the search failed\n" if walked else "tip: readdef wanted bin\n"
+    assert (code, out) == (1, said + outside)
 
 
 @pytest.mark.parametrize("first", ["#!/usr/bin/perl", "#!", "# python3"])

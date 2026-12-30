@@ -185,7 +185,5 @@ def test_an_indented_variable_that_a_lost_brace_lifts_out_of_its_function_is_not
     )
     (tmp_path / "a.h").write_text(source)
     done = readdef("wanted", "a.h", cwd=tmp_path)
-    assert (done.returncode, done.stdout) == (
-        1,
-        "readdef: not found: wanted; the word is at a.h:9; may be hidden by a syntax error in a.h near line 1\n",
-    )
+    # The nodes that do not parse end at line 6, too far from the word to be given as the reason.
+    assert (done.returncode, done.stdout) == (1, "readdef: not found: wanted; the word is at a.h:9\n")

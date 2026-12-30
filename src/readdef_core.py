@@ -262,8 +262,6 @@ def looks_like_path(arg: str) -> bool:
     return arg in (".", "..") or "/" in arg or os.sep in arg or os.path.splitext(arg)[1][1:] in PATH_SUFFIXES
 
 
-# git's core.excludesFile, as ripgrep reads it.
-EXCLUDES_FILE = lazy(r'(?im)^\s*excludesfile\s*=\s*"?\s*(\S+?)\s*"?\s*$')
 # What has a meaning of its own in one of ripgrep's globs.
 GLOB_SPECIAL = lazy(r"[*?\[\]{}\\]")
 # What makes a path a glob of files: *, ? and [...]. A bare name with * or ? stays a name pattern (is_pattern).
@@ -381,10 +379,11 @@ BLOCK_START = lazy(r" {4}|\t| {0,3}(?:[>|]|[-*+](?:\s|$)|\d+[.)]\s)")
 # alone: without the brackets and a leading `v`, casefolded, and nothing after it.
 RELEASE = lazy(r"\[?\s*(?:v)?(\d+(?:\.\d+)+(?:[-+.]?[0-9A-Za-z][0-9A-Za-z.-]*)?|unreleased(?![0-9A-Za-z]))\s*\]?", re.I)
 # Path characters for one ast-grep run. Windows allows 32,767 for the whole command line: there the rules, which
-# grow with the names, the configuration's path and 200 for the other arguments come off that. Rules longer than
-# LONG_RULES go to ast-grep in a file. Elsewhere, larger batches start ast-grep less often.
+# grow with the names, the configuration's path, 300 for the program's path and 200 for the other arguments come off
+# that. Rules longer than LONG_RULES go to ast-grep in a file, as do the patterns for ripgrep, on every platform: see
+# leaving_out(). Elsewhere, larger batches start ast-grep less often.
 BATCH = 100_000
-WINDOWS_LINE = 32_767 - 200
+WINDOWS_LINE = 32_767 - 300 - 200
 LONG_RULES = 16_000
 LARGE = 3_000_000  # bytes of a C or C++ file
 # The address space of one ast-grep run, on Linux. A deeply nested file takes about 2 GB of memory for each MB.
@@ -404,6 +403,7 @@ STOPPED = {number for number in signal.valid_signals() if signal.getsignal(numbe
 # context of 8,200 tokens weighted, 7-13 tokens a line, 28 later turns that re-send the text).
 LINES = 250
 LISTED = 50
+HITS_LEFT: list[int] = []  # how many hits print_listed() left out, for callers() to see that its list is cut
 # A name with too many definitions that can be told apart is answered without source: a line on how to narrow down
 # and the places, in about this many characters.
 SHORT_CHARS = 4000
@@ -1266,7 +1266,7 @@ def root_rules(names: list[str]) -> str:
     """
     # The root can be an ERROR node. Only ASCII ends a word here, so that no file is left out in which the second
     # search finds the name.
-    words = "|".join(names).replace("$", r"\$")
+    words = "|".join(name_rx(name) for name in names).replace("'", "''")
     root = "[{kind: translation_unit}, {kind: ERROR, not: {inside: {regex: .}}}]"
     edge = "[^0-9A-Za-z_$]"
     word = f"(^|{edge})({words})($|{edge})"
@@ -1276,8 +1276,8 @@ def root_rules(names: list[str]) -> str:
 
 def call_rules(names: list[str], languages: set[str] | None = None) -> str:
     """The rules that find each call whose callee's last name is one of `names`: for every language a rule for the
-    call expression whose function or constructor ends in a name, in the style of rules(). `languages` limits the
-    rules, as there. The match is the call expression, and $N is the callee's name node.
+    call or `new` expression whose function, constructor or type ends in a name, in the style of rules(). `languages`
+    limits the rules, as there. The match is the call expression, and $N is the callee's name node.
     """
     # Each name is checked against NAME before it lands in the YAML, and is escaped.
     rx = "^(?:r#)?(?:" + "|".join(re.escape(name) for name in names).replace("'", "''") + ")$"
@@ -1308,14 +1308,27 @@ def call_rules(names: list[str], languages: set[str] | None = None) -> str:
     method = "method: {kind: template_method, has: {field: name, matches: nm}}"  # C++: a.b<T>
     destructor = "{kind: destructor_name, has: {kind: identifier, matches: nm}}"  # C++: p->~B
     doc("python", [f"{{kind: call, has: {{field: function, any: [{plain}, {attribute}]}}}}"])
-    chain = f"{plain}, {member}"
-    for lang in ("javascript", "typescript", "tsx"):
+    # A JavaScript or TypeScript callee is looked for through what can stand around its name: parentheses, `!` and
+    # `as`, and the operators that the TypeScript grammar puts there, which reads `await f<T>(x)`, `!f<T>(x)` and
+    # `a + f<T>(x)` as calls of `await f`, `!f` and `a + f`.
+    around = [
+        "{kind: await_expression, has: {matches: callee}}",
+        "{kind: unary_expression, has: {field: argument, matches: callee}}",
+        "{kind: update_expression, has: {field: argument, matches: callee}}",
+        "{kind: binary_expression, has: {field: right, matches: callee}}",
+        "{kind: parenthesized_expression, has: {matches: callee}}",
+    ]
+    typed = ["non_null_expression", "as_expression", "satisfies_expression"]
+    # TSX has no `<T>x`.
+    for lang, kinds in (("javascript", []), ("typescript", [*typed, "type_assertion"]), ("tsx", typed)):
+        through = around + [f"{{kind: {kind}, has: {{matches: callee}}}}" for kind in kinds]
         doc(
             lang,
             [
-                f"{{kind: call_expression, has: {{field: function, any: [{chain}]}}}}",
-                f"{{kind: new_expression, has: {{field: constructor, any: [{chain}]}}}}",
+                "{kind: call_expression, has: {field: function, matches: callee}}",
+                "{kind: new_expression, has: {field: constructor, matches: callee}}",
             ],
+            f"callee: {{any: [{', '.join((plain, member, *through))}]}}",
         )
     doc("go", [f"{{kind: call_expression, has: {{field: function, any: [{plain}, {selector}]}}}}"])
     # Rust wraps a turbofished callee in a generic_function (b::<T>, a::b::<T>, a.b::<T>).
@@ -1333,25 +1346,37 @@ def call_rules(names: list[str], languages: set[str] | None = None) -> str:
         "java",
         [
             "{kind: method_invocation, has: {field: name, matches: nm}}",
-            "{kind: object_creation_expression, has: {field: type, matches: last}}",
+            "{kind: object_creation_expression, has: {field: type, matches: created}}",
         ],
         last,
+        "created: {any: [{matches: last}, {kind: generic_type, has: {matches: last}}]}",  # new Thing<>()
     )
     doc("c", [f"{{kind: call_expression, has: {{field: function, any: [{plain}, {field}]}}}}"])
     # In C++ the field of a call can also be a destructor name, whose text starts with ~, or a template method.
     field_cpp = (
         "{kind: field_expression, has: {field: field, any: [{matches: nm}, {matches: method}, " + destructor + "]}}"
     )
+    # The type after `new`, which can be qualified and templated at any depth: new a::Thing<int>.
+    made = (
+        "made: {any: [{kind: type_identifier, matches: nm}, "
+        "{kind: qualified_identifier, has: {field: name, matches: made}}, "
+        "{kind: template_type, has: {field: name, matches: made}}, "
+        # new struct Thing(), new class Thing()
+        "{kind: struct_specifier, has: {field: name, matches: made}}, "
+        "{kind: class_specifier, has: {field: name, matches: made}}]}"
+    )
     doc(
         "cpp",
         [
             "{kind: call_expression, has: {field: function, any: ["
             + ", ".join((plain, field_cpp, "{matches: qualified}", "{matches: template}"))
-            + "]}}"
+            + "]}}",
+            "{kind: new_expression, has: {field: type, matches: made}}",
         ],
         qualified,
         template,
         method,
+        made,
     )
     # Kotlin reads `a.b()` as one call_expression around a navigation_expression; the name is in its last
     # navigation_suffix, and a plain call has the name as a direct child. Without a call_suffix it is no call.
@@ -1365,25 +1390,70 @@ def call_rules(names: list[str], languages: set[str] | None = None) -> str:
     return "\n---\n".join(docs)
 
 
+def find_program(name: str) -> str | None:
+    """The full path of the program `name` in a folder of PATH, or None.
+
+    Only an absolute entry counts, so that no file of the working folder or of a searched one runs: Windows looks for a
+    bare name in the working folder before PATH, as shutil.which() does there, and a relative entry leads into the
+    working folder everywhere.
+    """
+    if sys.platform == "win32" and not os.path.splitext(name)[1]:
+        name += ".exe"
+    for folder in os.environ.get("PATH", os.defpath).split(os.pathsep):
+        if sys.platform == "win32":
+            folder = folder.strip('"')  # an entry may be written in quotes there
+        path = os.path.join(folder, name)
+        if os.path.isabs(folder) and os.path.isfile(path) and os.access(path, os.X_OK):
+            return path
+    return None
+
+
+def program(name: str) -> str:
+    """find_program() for one that is to be started: FileNotFoundError when there is none."""
+    if path := find_program(name):
+        return path
+    raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), name)
+
+
 def ripgrep(
-    args: list[str], cwd: str | None = None, until: float | None = None, unreadable: set[str] | None = None
+    args: list[str],
+    cwd: str | None = None,
+    until: float | None = None,
+    unreadable: set[str] | None = None,
+    errors: list[str] | None = None,
 ) -> list[str] | None:
     """The files that `rg --hidden ARGS` lists, without what is in .git; None when it cannot tell, or has not ended
-    at the time.monotonic() `until`. With `unreadable`, a run whose only errors are refused permissions is complete
-    without what it was refused, and the paths of that are added to the set.
+    at the time.monotonic() `until`. A name that is not UTF-8 is listed as Python spells such a name. With
+    `unreadable`, a run whose only errors are refused permissions is complete without what it was refused, and the
+    paths of that are added to the set. With `errors`, for a listing that is printed, what rg listed is given however
+    it ended, and its lines on what it could not list are added to `errors`, for --files its warnings too; the last
+    one says why when it could not run or ended with nothing listed.
     """
-    command = ["rg", "--no-config", "--null", "--hidden", "-g", "!.git", *args]
+    command = ["--no-config", "--null", "--hidden", "-g", "!.git", *args]
     timeout = None if until is None else max(until - time.monotonic(), 0.001)
     try:
         # stdin: rg reads it for a folder called "-".
         r = subprocess.run(
-            command, cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, check=False, timeout=timeout
+            [program("rg"), *command],
+            cwd=cwd,
+            stdin=subprocess.DEVNULL,
+            capture_output=True,
+            check=False,
+            timeout=timeout,
         )
-        # ast-grep panics on an argument that is not UTF-8, but copes with such a name in a folder it walks.
-        r.stdout.decode()
-    except (OSError, UnicodeDecodeError, MemoryError, subprocess.TimeoutExpired):
+    except (OSError, MemoryError, subprocess.TimeoutExpired) as e:
+        if errors is not None:
+            errors.append(f"cannot run rg: {getattr(e, 'strerror', None) or type(e).__name__}")
         return None
-    if r.returncode == 2 and unreadable is not None:
+    if errors is not None:
+        if r.returncode == 2 or args[:1] == ["--files"]:  # else there are only warnings, about ignore files
+            said = r.stderr.decode(errors="replace").splitlines()
+            errors += [line.removeprefix("rg: ") for line in said if line.strip()]
+        if r.returncode not in (0, 1, 2):  # a signal or a crash
+            errors.append(f"rg ended with status {r.returncode}")
+            if not r.stdout:
+                return None
+    elif r.returncode == 2 and unreadable is not None:
         # With or without `rg: ` before it. EPERM and EACCES; on Windows ERROR_ACCESS_DENIED.
         code = rb"5" if os.name == "nt" else rb"(?:1|13)"
         denied = [
@@ -1399,39 +1469,6 @@ def ripgrep(
 
 def has_any(folder: os.PathLike, files: tuple[str, ...]) -> bool:
     return any(os.path.lexists(os.path.join(folder, file)) for file in files)
-
-
-def read_if_there(path: str) -> str:
-    try:
-        with open(path, encoding="utf-8", errors="replace") as f:
-            return f.read()
-    except (OSError, MemoryError):
-        return ""
-
-
-def global_ignore_differs(root: str) -> bool:
-    """Whether git's global ignore file may mean something else to a ripgrep that runs in `root`: a pattern with a
-    `/` in it is read relative to the current folder.
-    """
-    here = os.path.realpath(".")
-    if here == root:
-        return False
-    home = os.path.expanduser("~")
-    settings = os.environ.get("XDG_CONFIG_HOME") or os.path.join(home, ".config")
-    files = [os.path.join(settings, "git", "ignore")]
-    for config in (os.path.join(home, ".gitconfig"), os.path.join(settings, "git", "config")):
-        files += map(os.path.expanduser, EXCLUDES_FILE.findall(read_if_there(config)))
-    ends = os.path.basename(here), os.path.basename(root)
-    for line in (line for file in files for line in read_if_there(file).splitlines()):
-        pattern = line.strip().removeprefix("!").rstrip("/")
-        anywhere = pattern.removeprefix("**/")
-        if line.startswith("#") or "/" not in anywhere:
-            continue
-        # `**/dir/name` reads the same everywhere, but inside a `dir`; a `dir` with a wildcard may be any.
-        folders = anywhere.split("/")[:-1]
-        if anywhere == pattern or any(part in ends or GLOB_SPECIAL.search(part) for part in folders):
-            return True
-    return False
 
 
 def repository(path: str) -> str | None:
@@ -1468,6 +1505,8 @@ def revs_spelled(text: str) -> str:
 
 def git_blob(ref: str, path: str) -> tuple[bytes | None, str]:
     """The blob of `path` at `ref` in the repository of the current folder, or an error line ("" when it worked).
+    Git finds the repository and reads a ./ or ../ path from the current folder. In a folder of a repository, GIT_DIR
+    and the other variables that name a repository or a part of one do not count.
 
     Reads with `git cat-file blob`, which gives the raw object: no textconv, filters or external diff programs run.
     GIT_NO_LAZY_FETCH=1 keeps a partial clone from fetching, and GIT_NO_REPLACE_OBJECTS=1 ignores replace objects.
@@ -1483,45 +1522,64 @@ def git_blob(ref: str, path: str) -> tuple[bytes | None, str]:
         return None, f"readdef: the working folder is gone, so {ref}:{path} cannot be read"
     if ref.startswith("-") or path.startswith("-"):
         error = f"readdef: a ref or path may not start with '-': {ref}:{path}"
-    elif shutil.which("git") is None:
+    elif (git_path := find_program("git")) is None:
         error = "readdef: git is not found on PATH"
-    elif root is None:
-        error = "readdef: not a git repository"
     else:
-        # A path starting with ./ or ../ is relative to the current folder; git wants it from the repository root.
-        git_path = path
-        if path.startswith(("./", "../")):
-            import pathlib  # noqa: PLC0415 - here: only a REF:./path needs it
+        env = dict(os.environ)
 
-            full = pathlib.Path(os.path.realpath(os.path.join(os.getcwd(), path)))
-            try:
-                git_path = full.relative_to(root).as_posix()
-            except ValueError:
-                error = f"readdef: {path} is outside the repository"
-        if not error:
-            env = {**os.environ, "GIT_NO_LAZY_FETCH": "1", "GIT_NO_REPLACE_OBJECTS": "1"}
+        def git(*args: str) -> subprocess.CompletedProcess[bytes]:
+            command = [git_path, *args]
+            return subprocess.run(
+                command, env=env, stdin=subprocess.DEVNULL, capture_output=True, check=False, timeout=30
+            )
 
-            def git(*args: str) -> subprocess.CompletedProcess[bytes]:
-                command = ["git", *args]
-                return subprocess.run(
-                    command, cwd=root, env=env, stdin=subprocess.DEVNULL, capture_output=True, check=False, timeout=30
-                )
-
-            try:
-                if git("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}").returncode != 0:
+        try:
+            if root is not None:  # git's own list of them, as it drops them when it enters another repository
+                for variable in git("rev-parse", "--local-env-vars").stdout.decode().split():
+                    env.pop(variable, None)
+            env |= {"GIT_NO_LAZY_FETCH": "1", "GIT_NO_REPLACE_OBJECTS": "1", "LC_ALL": "C"}  # English reasons
+            found = git("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
+            if found.returncode == 1:
+                error = f"readdef: unknown revision: {ref}"
+            elif found.returncode != 0:
+                why = git_reason(found)
+                error = f"readdef: git cannot open the repository for {ref}:{path}: {why}"
+                if why.startswith("not a git repository ("):
+                    error = "readdef: not a git repository"
+                # The repository opens and the name alone does not resolve, as HEAD@{99}, past the end of the log. The
+                # name of a commit that is corrupt does.
+                elif (
+                    not git("rev-parse", "--git-dir").returncode and git("rev-parse", "-q", "--verify", ref).returncode
+                ):
                     error = f"readdef: unknown revision: {ref}"
+            else:
+                result = git("cat-file", "blob", f"{ref}:{path}")
+                if result.returncode == 0:
+                    blob = result.stdout
+                elif git("cat-file", "-t", f"{ref}:{path}").stdout.strip() == b"tree":
+                    error = f"readdef: {path} is a folder in {ref}: a REF:path takes one file"
                 else:
-                    result = git("cat-file", "blob", f"{ref}:{git_path}")
-                    if result.returncode == 0:
-                        blob = result.stdout
-                    elif git("cat-file", "-t", f"{ref}:{git_path}").stdout.strip() == b"tree":
-                        error = f"readdef: {path} is a folder in {ref}: a REF:path takes one file"
-                    else:
-                        glob = " (a REF:path takes one file, not a glob)" if has_glob(path) else ""
-                        error = f"readdef: {path} is not in {ref}{glob}"
-            except (OSError, subprocess.TimeoutExpired):
-                error = f"readdef: cannot run git: {ref}:{path}"
+                    error = unread_blob(ref, path, git_reason(result))
+        except (OSError, subprocess.TimeoutExpired):
+            error = f"readdef: cannot run git: {ref}:{path}"
     return blob, error
+
+
+def git_reason(done: subprocess.CompletedProcess[bytes]) -> str:
+    """The first line with which git said why it failed."""
+    lines = done.stderr.decode(errors="replace").splitlines()
+    said = (line.split(": ", 1)[1] for line in lines if line.startswith(("fatal: ", "error: ")))
+    return next(said, f"git exited with {done.returncode}")
+
+
+def unread_blob(ref: str, path: str, why: str) -> str:
+    """The line for a `ref` that resolves, where git gave no blob of `path` and said `why`."""
+    if "is outside repository" in why:
+        return f"readdef: {path} is outside the repository"
+    if "does not exist in" in why or "exists on disk, but not in" in why:
+        glob = " (a REF:path takes one file, not a glob)" if has_glob(path) else ""
+        return f"readdef: {path} is not in {ref}{glob}"
+    return f"readdef: cannot read {ref}:{path}: {why}"
 
 
 def split_rev_path(arg: str) -> tuple[str, str, str] | None:
@@ -1590,9 +1648,9 @@ def resolve_rev_args(argv: list[str]) -> list[str]:
 
     An argument that exists on disk keeps its meaning, and so does one whose FILE part of a FILE:LINE exists. Of the
     rest, one whose ref resolves as a git revision is read at that revision; any other stays as it is, for the usual
-    handling, and REV_ERRORS keeps the reason for one spelled like a path. The word after -e, or an alias of -e, is
-    the pattern searched for, never a path. Raises BadUse with the one-line error when a ref resolves but the blob
-    cannot be read.
+    handling, and REV_ERRORS keeps the reason for one spelled like a path, or that can be nothing else. The word after
+    -e, or an alias of -e, is the pattern searched for, never a path. Raises BadUse with the one-line error when a ref
+    resolves but the blob cannot be read.
     """
     out: list[str] = []
     skip = False  # the word after -e is the pattern
@@ -1628,15 +1686,30 @@ def resolve_rev_args(argv: list[str]) -> list[str]:
         if blob is None:
             # Only a ref that resolves makes this a git reference for certain: without one the argument is kept, and
             # the rest of the call is answered.
-            unread = ("unknown revision", "not a git repository", "git is not found", "the working folder is gone")
+            unread = ("unknown revision", "not a git repository", "git is not found", "git cannot open")
+            unread += ("the working folder is gone",)
             if error.startswith(tuple(f"readdef: {reason}" for reason in unread)):
                 if lines := only_files(ref, path):
                     REV_ERRORS[arg] = REV_ERRORS[f"{ref}:{path}"] = lines
                 # A URL or a name such as std:a/b is spelled like a ref and a path: the ref or the repository is
-                # what is wrong only when the path is one that is here.
-                elif looks_like_path(path) and (
-                    error.startswith(("readdef: git ", "readdef: the working")) or in_working_tree(path)
+                # what is wrong only when the path is one that is here. Without git or a repository, HEAD:Makefile
+                # is nothing else either: not a FILE:NAME, as no file stands before the colon, and not a FILE:LINE
+                # or a text such as a heading.
+                elif (
+                    looks_like_path(path)
+                    and (error.startswith(("readdef: git ", "readdef: the working")) or in_working_tree(path))
+                ) or (
+                    not looks_like_path(path)
+                    and not error.startswith("readdef: unknown revision")
+                    and not os.path.isfile(ref)
+                    and not scoped_in(arg)
+                    and not re.search(r"\s", arg)
+                    and not re.fullmatch(r"[\d:-]+", path)
                 ):
+                    # bin/tool:main may as well be a mistyped FILE:NAME: say both.
+                    if looks_like_path(ref) and not os.path.exists(ref) and "unknown revision" not in error:
+                        why = error.removeprefix("readdef: ")
+                        error = f"readdef: no such file or directory: {shown(ref)}; not read as REF:path: {why}"
                     REV_ERRORS[arg] = REV_ERRORS[f"{ref}:{path}"] = error
                 out.append(arg)
                 continue
@@ -1672,59 +1745,199 @@ def clear_rev_files() -> None:
     REV_WORKING.clear()
 
 
-def in_repository(
-    search: list[str], folder: str, until: float | None = None, unreadable: set[str] | None = None
-) -> list[str] | None:
-    """matching() for a folder of a git repository; None when ripgrep might not list what ast-grep reads there.
+def rg_ways(folder: str) -> list[tuple[str | None, tuple[str, ...], str | None]]:
+    """The ways for ripgrep to search `folder`, the best one first: the folder to run it in, its flags for the ignore
+    files, and the root of the repository that a second run reads its rules from, or None; with no folder to run in,
+    it is given `folder` as it is.
 
-    ripgrep 14 reads some patterns of an ignore file above the folder it searches differently from git and ast-grep,
-    but not those of the files in the tree. So it searches from the repository's root, only on the way to `folder` and
-    in it.
+    ripgrep 14 reads some patterns of an ignore file wrong when it searches below the folder of that file. So it runs
+    in the highest of the root of the repository of `folder` and the folders above it with an ignore file, only on the
+    way to `folder` and in it. The ignore files are .ignore and .rgignore, and in no repository also .gitignore: a
+    .gitignore above a repository does not count in it. git reads a pattern with a `/` of its global excludes from the
+    root of the repository, and ripgrep from the folder it runs in: so where that is above the repository, a run from
+    the repository's root says what the global excludes leave. The other ways are for a folder of which the rules
+    above leave nothing.
     """
     import pathlib  # noqa: PLC0415 - here: most runs need none, and loading it takes 5 ms
 
-    root = repository(folder)
-    if root is None or any(has_any(path, (".ignore", ".rgignore")) for path in pathlib.Path(root).parents):
-        return None
-    if global_ignore_differs(root):
-        return None
-    parts = pathlib.Path(os.path.realpath(folder)).relative_to(root).parts
-    others = []  # globs that leave out what is beside the way to the folder
-    for depth, part in enumerate(parts):
-        try:
-            names = os.listdir(os.path.join(root, *parts[:depth]))
-        except OSError:
-            return None
-        for name in names:
-            if name != part:
-                others += ["-g", "!/" + GLOB_SPECIAL.sub(r"\\\g<0>", "/".join((*parts[:depth], name)))]
-    below = "/".join((".", *parts, ""))
-    files = ripgrep([*search, *others, "--", "."], root, until, unreadable)
-    if files is None:
-        return None
-    files = [slashed(os.path.join(folder, file[len(below) :])) for file in files if file.startswith(below)]
-    # None at all can mean that the root's ignore files leave out the folder, which ast-grep searches all the same.
-    # ast-grep does not read .rgignore files, so with one of them ripgrep could leave out more.
-    ignoring = ["--files", *others, "-g", ".rgignore", "--", "."]
-    if (parts and not files) or ripgrep(ignoring, root, until, unreadable) != []:
-        return None
-    return files
+    real = pathlib.Path(os.path.realpath(folder))
+    repo = repository(folder)
+    marks = (".ignore", ".rgignore")
+    # shortcut: in no repository, --no-require-git lets a .gitignore count also inside a repository below the folder,
+    # where git does not read it. Search such repositories apart if that hides something there.
+    always: tuple[str, ...] = ()
+    if repo is None:
+        marks, always = (".gitignore", *marks), ("--no-require-git",)
+    marked = [str(path) for path in real.parents if has_any(path, marks)]
+    top = min(filter(None, [repo, *marked[-1:]]), key=len, default=None)
+    if top is None or not os.path.isdir(folder):
+        return [(None, always, None)]
+    if repo in (None, top):
+        ways = [(top, always, None)]
+    else:
+        ways = [(top, ("--no-ignore-global",), repo), (repo, ("--no-ignore-parent",), None)]
+    return [*ways, (None, ("--no-ignore-parent", "--no-require-git"), None)]
 
 
-def below_ignore_files(folders: list[str]) -> bool:
-    """Whether a folder above one of `folders` has an ignore file or is a repository."""
+def starts_above(start: str) -> list[str]:
+    """The starts of the paths of the folders above the one whose paths start with `start`: of "./a/b/", "./" and
+    "./a/"."""
+    return [start[: i + 1] for i, c in enumerate(start[:-1]) if c == "/"]
+
+
+def start_of(path: str, starts: Container[str]) -> str:
+    """The start in `starts` that `path` has, else ""."""
+    at = path.find("/")
+    while at >= 0:
+        if path[: at + 1] in starts:
+            return path[: at + 1]
+        at = path.find("/", at + 1)
+    return ""
+
+
+def leaving_out(cwd: str, starts: Iterable[str], listed: dict[str, list[str]]) -> list[str] | None:
+    """The arguments for ripgrep, run in `cwd`, that leave out what is beside the ways to the folders whose paths
+    start with `starts`; `listed` keeps what each folder on a way holds. None when they are too long for a command
+    line and no file can hold them. OSError when a folder on a way cannot be listed.
+    """
+    on_way = dict.fromkeys(at for start in starts for at in (*starts_above(start), start))
+    patterns = []
+    for at in dict.fromkeys(at for start in starts for at in starts_above(start)):
+        path = os.path.normpath(os.path.join(cwd, at))
+        if path not in listed:
+            listed[path] = os.listdir(path)
+        for name in listed[path]:
+            # A name that is not UTF-8, ends in a space or holds a line break is no pattern that ripgrep takes, or
+            # it stands for another name: it is searched, and what it holds is not on a way.
+            if f"{at}{name}/" not in on_way and shown(name) == name == name.rstrip() and "\n" not in name:
+                patterns.append("/" + GLOB_SPECIAL.sub(r"\\\g<0>", at[2:] + name))
+    # Every argument has a length the system limits: a folder of many entries goes to ripgrep in a file.
+    if sum(map(len, patterns)) + 8 * len(patterns) <= LONG_RULES:
+        return [arg for pattern in patterns for arg in ("-g", f"!{pattern}")]
+    file = temporary_file("".join(f"{pattern}\n" for pattern in patterns), ".ignore")
+    return None if file is None else ["--ignore-file", file]
+
+
+def listed_from(
+    repo: str, cwd: str, starts: Iterable[str], listed: dict[str, list[str]], until: float | None = None
+) -> set[str] | None:
+    """The files that rg, run in the repository `repo` below `cwd`, lists in the folders whose paths from `cwd` start
+    with `starts`, spelled as from `cwd`; None when it cannot tell.
+    """
+    prefix = "./" + slashed(os.path.join(os.path.relpath(repo, cwd), ""))
+    left_out = leaving_out(repo, ["./" + start[len(prefix) :] for start in starts], listed)
+    if left_out is None:
+        return None
+    found = ripgrep(["--files", "--no-ignore-parent", *left_out, "--", "."], repo, until, errors=[])
+    return None if found is None else {prefix + path.removeprefix("./") for path in found}
+
+
+def spelled_below(
+    cwd: str,
+    folders: dict[str, str],
+    allowed: set[str] | None,
+    hit: set[str],
+    path: str,
+    *,
+    said: bool = False,
+) -> str | None:
+    """`path`, as rg run in `cwd` lists it, as a path below its folder of `folders`, keyed by how the paths below
+    each start; None when it is below none or not in `allowed`, and `hit` gets the start otherwise. With `said`,
+    `path` is a line of rg that starts with a path: it is spelled the same way, or else with `cwd`.
+    """
+    if said:
+        name, colon, rest = path.partition(": ")
+        name = slashed(name)
+        if start := start_of(f"{name}/", folders):
+            below = name[len(start) :]
+            name = slashed(os.path.join(folders[start], below)) if below else folders[start]
+        elif name.startswith("./"):
+            name = slashed(os.path.join(cwd, name[2:]))
+        else:
+            return path
+        return name + colon + rest
+    start = start_of(path, folders)
+    if not start or (allowed is not None and path not in allowed):
+        return None
+    hit.add(start)
+    return slashed(os.path.join(folders[start], path[len(start) :]))
+
+
+def below_folders(
+    folders: list[str],
+    search: Callable[[str | None, list[str], Callable[..., str | None]], tuple[bool, list[str]]],
+    until: float | None = None,
+) -> list[str]:
+    """`search(cwd, last, there)` for the runs of ripgrep that read the ignore files above `folders` right: in `cwd`
+    (None: the current folder), with `last` as its last arguments, it lists paths that `there` spells as below their
+    folder of `folders`, None for one that is not there. With `said`, `there` spells a line of rg.
+
+    The folders that one run can take share it. `search` returns whether it could not run, and its lines on what it
+    could not search. Where a run lists no file below a folder, the rules above hide a folder that is named, and it
+    is searched again the next of the ways of rg_ways(). Returns the lines, without those of a run that was done
+    again for all its folders.
+    """
     import pathlib  # noqa: PLC0415 - here: most runs need none, and loading it takes 5 ms
 
-    marks = (".git", ".gitignore", ".ignore", ".rgignore")
-    spellings = (path for folder in folders for path in {os.path.abspath(folder), os.path.realpath(folder)})
-    return any(has_any(parent, marks) for path in spellings for parent in pathlib.Path(path).parents)
-
-
-def tree_files(folders: list[str]) -> set[str] | None:
-    """The files that ast-grep's walk would read, and others, where with_names() chose below ignore files; else None."""
-    if not below_ignore_files(folders):
-        return None
-    return {normalized(file) for folder in folders for file in in_repository(["--files"], folder) or []}
+    ways = [(folder, rg_ways(folder)) for folder in folders]
+    listed: dict[str, list[str]] = {}  # a folder on a way -> what it holds
+    lines: list[str] = []
+    while ways:
+        direct: dict[tuple[str, ...], list[str]] = {}  # flags -> the folders that rg is given as they are
+        # What a run shares -> for each such run, the start of each folder's paths -> the folder and its ways, and
+        # the starts of all folders on the way to one. No folder of a run is inside another: leaving out what is
+        # beside the way to the inner one would leave out files of the outer one.
+        shared: dict[tuple[str, tuple[str, ...], str | None], list[tuple[dict[str, tuple], set[str]]]] = {}
+        for folder, left in ways:
+            cwd, flags, repo = left[0]
+            if cwd is None:
+                direct.setdefault(flags, []).append(folder)
+                continue
+            start = "/".join((".", *pathlib.Path(os.path.realpath(folder)).relative_to(cwd).parts, ""))
+            above = starts_above(start)
+            runs = shared.setdefault((cwd, flags, repo), [])
+            for members, on_ways in runs:
+                if start not in on_ways and members.keys().isdisjoint(above):
+                    break
+            else:
+                members, on_ways = {}, set()
+                runs.append((members, on_ways))
+            members[start] = (folder, left)
+            on_ways.update(above, (start,))
+        ways = []
+        for (cwd, flags, repo), runs in shared.items():
+            for members, _ in runs:
+                try:
+                    left_out = leaving_out(cwd, members, listed)
+                except OSError:
+                    left_out = None
+                if left_out is None:  # rg is given the folders themselves
+                    for folder, _ in members.values():
+                        always = () if repository(folder) else ("--no-require-git",)
+                        direct.setdefault(always, []).append(folder)
+                    continue
+                last = [*flags, *left_out, "--", "."]
+                # Without it, what the global excludes leave out in the repository is searched too.
+                allowed = listed_from(repo, cwd, members, listed, until) if repo else None
+                below = {start: folder for start, (folder, _) in members.items()}
+                hit: set[str] = set()
+                there = functools.partial(spelled_below, cwd, below, allowed, hit)
+                failed, said = search(cwd, last, there)
+                again: list[str] = []
+                # Nothing above hides the root that ripgrep runs in.
+                missed = [start for start in members if start != "./" and start not in hit]
+                if missed and not failed:
+                    held = ripgrep(["--files", *last], cwd, until, errors=[])
+                    if held is not None:
+                        kept = {start_of(path, below) for path in held if allowed is None or path in allowed}
+                        again = [start for start in missed if start not in kept]
+                ways += [(members[start][0], members[start][1][1:]) for start in again]
+                if len(again) < len(members):
+                    lines += [line for said_line in said if (line := there(said_line, said=True)) is not None]
+        for flags, paths in direct.items():
+            for batch in batches(paths, WINDOWS_LINE - LONG_RULES if os.name == "nt" else BATCH):
+                lines += search(None, [*flags, "--", *batch], lambda path, *, said=False: path)[1]
+    return list(dict.fromkeys(lines))
 
 
 def with_names(
@@ -1744,18 +1957,31 @@ def with_names(
 
 
 def matching(
-    search: list[str], folders: list[str], until: float | None = None, unreadable: set[str] | None = None
+    search: list[str],
+    folders: list[str],
+    until: float | None = None,
+    unreadable: set[str] | None = None,
+    errors: list[str] | None = None,
 ) -> list[str] | None:
-    """The files under `folders` that `rg SEARCH` lists, as ast-grep's walk would see them; None when it cannot tell."""
-    if not below_ignore_files(folders):
-        return ripgrep([*search, "--", *folders], None, until, unreadable)
+    """The files under `folders` that `rg SEARCH` lists, with the ignore files above them read as git reads them;
+    None when it cannot tell. The other arguments are ripgrep()'s.
+    """
     found: list[str] = []
-    for folder in folders:
-        files = in_repository(search, folder, until, unreadable)
-        if files is None:
-            return None
-        found += files
-    return found
+    failed = False
+
+    def run(cwd: str | None, last: list[str], there: Callable[..., str | None]) -> tuple[bool, list[str]]:
+        nonlocal failed
+        lines: list[str] = []
+        if not failed:
+            files = ripgrep([*search, *last], cwd, until, unreadable, None if errors is None else lines)
+            failed = files is None
+            found.extend(path for file in files or [] if (path := there(file)) is not None)
+        return failed, lines
+
+    said = below_folders(folders, run, until)
+    if errors is not None:
+        errors += said
+    return None if failed else found
 
 
 def batches(paths: list[str], room: int) -> Iterator[list[str]]:
@@ -2116,20 +2342,17 @@ def markdown_files(folders: list[str], queries: list[str]) -> list[str]:
 
     Only those that hold a word of one and are not gitignored.
     """
-    command = ["rg", "--no-config", "--files-with-matches", "--null", "--hidden", "-g", "!.git"]
-    command += ["--type-add", "doc:*.{[mM][dD],[mM][aA][rR][kK][dD][oO][wW][nN]}", "--type", "doc"]
-    command += ["--ignore-case", "--fixed-strings"]
+    search = ["--files-with-matches", "--type-add", "doc:*.{[mM][dD],[mM][aA][rR][kK][dD][oO][wW][nN]}"]
+    search += ["--type", "doc", "--ignore-case", "--fixed-strings"]
     for query in queries:  # the longest word of each: marks and links stand between words
         # A release is searched by its version's digits, not by a `v` or brackets the heading may not have.
         word = release_key(plain_title(query)) or query
-        command += ["-e", max(re.findall(r"[^\W_]+", word), key=len, default="")]
-    command += ["--", *folders]
-    try:
-        r = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, check=False)
-    except (OSError, MemoryError):
-        return []  # no Markdown files found: the heading lookup says not found
-    files = [os.fsdecode(file) for file in r.stdout.split(b"\0") if file]  # also after an error elsewhere
-    return sorted(not_stdin(normalized(file)) for file in files)
+        search += ["-e", max(re.findall(r"[^\W_]+", word), key=len, default="")]
+    errors: list[str] = []
+    files = matching(search, folders, errors=errors)  # errors on what rg could not read do not count
+    if files is None:
+        say_not_listed(folders, errors)
+    return sorted(not_stdin(normalized(file)) for file in files or [])
 
 
 def markdown_sections(
@@ -2581,20 +2804,27 @@ def rules_in_a_file(command: list[str]) -> list[str]:
     rule_text = command[at + 1]
     if len(rule_text) <= LONG_RULES:
         return command
-    if rule_text not in RULE_FILES:
-        import tempfile  # noqa: PLC0415 - here: only Windows needs a file
+    if (file := temporary_file(rule_text, ".yml")) is None:
+        return command
+    return [*command[:at], "--rule", file, *command[at + 2 :]]
+
+
+def temporary_file(text: str, suffix: str) -> str | None:
+    """A file that holds `text`, in the temporary folder until answer() removes it; None when it cannot be written."""
+    if text not in RULE_FILES:
+        import tempfile  # noqa: PLC0415 - here: only a long command line needs a file
 
         try:
             # Its name is known before it exists, so that a signal at any moment leaves a file to remove.
-            RULE_FILES[rule_text] = os.path.join(tempfile.gettempdir(), f"readdef-{os.urandom(8).hex()}.yml")
-            with open(RULE_FILES[rule_text], "x", encoding="utf-8") as f:
-                f.write(rule_text)
+            RULE_FILES[text] = os.path.join(tempfile.gettempdir(), f"readdef-{os.urandom(8).hex()}{suffix}")
+            with open(RULE_FILES[text], "x", encoding="utf-8") as f:
+                f.write(text)
         except OSError:
-            if file := RULE_FILES.pop(rule_text, None):  # not written whole: a later run does not read it
+            if file := RULE_FILES.pop(text, None):  # not written whole: a later run does not read it
                 with contextlib.suppress(OSError):
                     os.remove(file)
-            return command
-    return [*command[:at], "--rule", RULE_FILES[rule_text], *command[at + 2 :]]
+            return None
+    return RULE_FILES[text]
 
 
 def run(command: list[str], cwd: str | None) -> subprocess.CompletedProcess[str]:
@@ -2608,7 +2838,7 @@ def run(command: list[str], cwd: str | None) -> subprocess.CompletedProcess[str]
 
     try:
         with subprocess.Popen(
-            command,
+            [program(command[0]), *command[1:]],
             cwd=cwd,
             env=env,
             stdout=subprocess.PIPE,
@@ -2866,9 +3096,7 @@ def scan_files(files: list[str], rule_text: str, found: Callable[[list[dict], li
     """
     import tempfile  # noqa: PLC0415 - here: only a printed block or a name not found needs it
 
-    program = shutil.which("ast-grep") if os.name == "posix" else None
-    program = os.path.abspath(program) if program else "ast-grep"
-    command = [program, "scan", "--inline-rules", rule_text, "--json=compact"]
+    command = ["ast-grep", "scan", "--inline-rules", rule_text, "--json=compact"]
     command += ["--no-ignore", "hidden"]
     scripts = {path: suffix for path in files if (suffix := script_suffix(path))}
     plain = [path for path in files if path not in scripts]
@@ -3175,10 +3403,6 @@ def search(
     reader that has gone away cannot keep it from being removed. `noun` names what is searched for in the lines
     that say a match in C or C++ may be missing.
     """
-    # An absolute path: the second search runs in another folder, where a relative PATH entry would not lead to it.
-    # Not on Windows, which resolves one from this process's folder, and where which() may give a .cmd script.
-    program = shutil.which("ast-grep") if os.name == "posix" else None
-    program = os.path.abspath(program) if program else "ast-grep"
     if any(os.path.isdir(path) for path in targets):
         rule_text += root_rules(names)
     size = searched_bytes(targets)
@@ -3187,7 +3411,7 @@ def search(
         rule_text += "\n---\n" + errors  # small search: the -error rules cost less than a second run
     else:
         ride = False
-    command = [program, "scan", "--inline-rules", rule_text, "--json=compact"]
+    command = ["ast-grep", "scan", "--inline-rules", rule_text, "--json=compact"]
     # entity: one stderr line for each file, with why it was skipped.
     command += ["--no-ignore", "hidden", "--inspect=entity"]
     try:
@@ -3645,21 +3869,28 @@ def arguments(
     return list(dict.fromkeys(requests)), list(dict.fromkeys(headings)), paths, locations, files, folders
 
 
-def file_list(folders: list[str], errors: list[str] | None = None) -> list[str]:
-    """The files under `folders` that ripgrep lists, hidden ones too; with `errors`, the lines ripgrep gave for
-    what it could not list, without its `rg: ` prefix."""
-    if not folders:  # rg would list the current one
-        return []
-    command = ["rg", "--no-config", "--files", "--null", "--hidden", "-g", "!.git", "--", *folders]
-    try:
-        r = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, check=False)
-    except (OSError, MemoryError):
-        return []
-    if errors is not None:
-        errors.extend(
-            line.removeprefix("rg: ") for line in r.stderr.decode(errors="replace").splitlines() if line.strip()
-        )
-    return [normalized(os.fsdecode(file)) for file in r.stdout.split(b"\0") if file]  # as ast-grep
+def file_list(folders: list[str], errors: list[str] | None = None) -> list[str] | None:
+    """The files under `folders` that ripgrep lists, hidden ones too, as matching() does; with `errors`, the lines
+    ripgrep gave for what it could not list, without its `rg: ` prefix. None when they cannot be listed: the last of
+    those lines then says why.
+    """
+    found = matching(["--files"], folders, errors=[] if errors is None else errors)
+    return None if found is None else [normalized(file) for file in found]  # as ast-grep
+
+
+def not_listed(folders: list[str], errors: list[str]) -> str:
+    """The line that says why file_list() could not list the files under `folders`."""
+    why = errors[-1] if errors else "rg failed"
+    names = ", ".join(said_path(folder) for folder in folders)
+    return f"readdef: not searched: {names} (cannot list the files: {why})"
+
+
+def say_not_listed(folders: list[str], errors: list[str]) -> None:
+    """Print not_listed()'s line, once in a call."""
+    line = not_listed(folders, errors) + "\n"
+    if line not in SCAN_ERRORS:
+        SCAN_ERRORS.append(line)
+        sys.stdout.write(line)
 
 
 def glob_rx(pattern: str) -> re.Pattern[str]:
@@ -3709,20 +3940,24 @@ def glob_rx(pattern: str) -> re.Pattern[str]:
     return re.compile(out, re.S)
 
 
-def expand_glob(pattern: str, *, with_folders: bool = False) -> list[str]:
+def expand_glob(pattern: str, *, with_folders: bool = False, errors: list[str] | None = None) -> list[str] | None:
     """The existing files the glob `pattern` matches — *, ?, [...] and ** — as a folder search would find them:
     hidden files too, gitignored ones not, and no folders unless `with_folders`, which also gives the folders a
     folder search would read, never a link. The files are those ripgrep lists under the folder the pattern starts
     in, so its ignore rules are a folder search's, and the pattern is matched against them in Python, without
     walking the folders itself. A file whose name holds glob characters is matched like any other; the caller does
-    not expand a pattern that exists as written, so it wins."""
+    not expand a pattern that exists as written, so it wins. None when the files cannot be listed, with file_list()'s
+    lines in `errors`."""
     folders_only = pattern.endswith("/")  # a trailing slash matches folders, never files
     if folders_only:
         pattern = pattern.rstrip("/")
     pattern = slashed(pattern)
     head = re.split(r"[*?[]", pattern, maxsplit=1)[0]
     root = os.path.dirname(head) if "/" in head else ""
-    listed = set(file_list([root or "."]))
+    found = file_list([root or "."], errors)
+    if found is None:
+        return None
+    listed = set(found)
     folders: set[str] = set()
     if with_folders:
         for file in listed:  # the folders a folder search would read, from the files it lists
@@ -3759,9 +3994,62 @@ def expand_glob_args(argv: list[str], *, keep_names: bool = True, with_folders: 
         ):
             out.append(arg)
             continue
-        matches = expand_glob(head, with_folders=with_folders)
-        out += [f"{match}:{spots}" if spots else match for match in matches] or [arg]
+        errors: list[str] = []
+        matches = expand_glob(head, with_folders=with_folders, errors=errors)
+        if matches is None:  # missing_path() says this, not that no file matches
+            REV_ERRORS[head] = not_listed([os.path.dirname(re.split(r"[*?[]", slashed(head))[0]) or "."], errors)
+        out += [f"{match}:{spots}" if spots else match for match in matches or []] or [arg]
     return out
+
+
+def file_holds(path: str, plain: list[str], patterns: list[re.Pattern[str]]) -> bool:
+    """Whether the file `path` holds one of the `plain` names or what one of `patterns` finds."""
+    try:
+        with open(path, encoding="utf-8", errors="replace") as f:
+            text = f.read()
+    except (OSError, MemoryError):
+        return False
+    return any(name in text for name in plain) or any(pattern.search(text) for pattern in patterns)
+
+
+def split_names(names: list[str]) -> tuple[list[str], list[re.Pattern[str]]]:
+    """The plain ones of `names`, and the regex of each pattern, for file_holds()."""
+    patterns = [re.compile(name_rx(name)) for name in names if is_pattern(name)]
+    return [name for name in names if not is_pattern(name)], patterns
+
+
+def chosen_files(names: list[str], folders: list[str]) -> tuple[list[str] | None, bool]:
+    """The files under `folders` for ast-grep to read, or None for it to walk them; True when a line said that some
+    are not searched.
+
+    They are those that with_names() chooses. When it cannot, ast-grep walks the folders. In no repository it does
+    not read .gitignore files: where it would read a file that they leave out, the files are read here instead.
+    """
+    files = with_names(names, folders) if folders else []
+    said = False
+    if files is None:
+        if all(map(repository, folders)):
+            return None, False
+        errors: list[str] = []
+        listed = file_list(folders, errors)
+        # Without --no-require-git, rg reads the .gitignore files as ast-grep does.
+        walked = ripgrep(["--files", "--", *folders], errors=[])
+        # Where rg cannot say what is ignored, a search of more files is better than none.
+        if listed is None or walked is None or {normalized(file) for file in walked} <= set(listed):
+            return None, False
+        for error in errors:
+            print(f"readdef: not searched: {error}")
+            said = True
+        plain, patterns = split_names(names)
+        files = [
+            file for file in listed if (language_of(file) or script_suffix(file)) and file_holds(file, plain, patterns)
+        ]
+    # ast-grep panics on an argument that is not UTF-8.
+    for file in files:
+        if shown(file) != file and (language_of(file) or script_suffix(file)):
+            print(f"readdef: not searched: {not_stdin(normalized(file))} (file name is not UTF-8)")
+            said = True
+    return [file for file in files if shown(file) == file], said
 
 
 def scripts_under(folders: list[str], names: list[str]) -> list[str]:
@@ -3769,20 +4057,16 @@ def scripts_under(folders: list[str], names: list[str]) -> list[str]:
 
     For a folder that ast-grep walks: it passes such a file over.
     """
-    # shortcut: ripgrep 14 reads some ignore patterns above a folder differently from ast-grep; list the files from
-    # ast-grep's walk if it ever reports files of other types.
-    plain = [name for name in names if not is_pattern(name)]
-    patterns = [re.compile(name_rx(name)) for name in names if is_pattern(name)]
+    plain, patterns = split_names(names)
     found = []
-    for file in file_list(folders):
+    errors: list[str] = []
+    files = file_list(folders, errors)
+    if files is None:
+        say_not_listed(folders, errors)
+    for file in files or []:
         if not script_suffix(file):
             continue
-        try:
-            with open(file, encoding="utf-8", errors="replace") as f:
-                text = f.read()
-        except (OSError, MemoryError):
-            continue
-        if any(name in text for name in plain) or any(pattern.search(text) for pattern in patterns):
+        if file_holds(file, plain, patterns):
             found.append(file)
     return found
 
@@ -3854,11 +4138,11 @@ def in_targets(text: str, start: int, end: int) -> bool:
 def find(
     names: list[str], paths: list[str]
 ) -> tuple[list[dict], str, list[list[str]], list[dict], bool, list[str] | None] | None:
-    """What search() returns for `names` under `paths`, then the files that ripgrep chose in folders, or None when
-    ast-grep walked them. None when ast-grep fails.
+    """What search() returns for `names` under `paths`, then the files that chosen_files() chose in folders, or None
+    when ast-grep walked them. None when ast-grep fails.
     """
     folders = [path for path in paths if os.path.isdir(path)]
-    candidates = with_names(names, folders) if folders else []
+    candidates, said = chosen_files(names, folders)
     if candidates is None:
         targets = paths + scripts_under(folders, names)
     else:
@@ -3867,10 +4151,10 @@ def find(
         if folders and not any(map(is_pattern, names)):
             found = find_narrowed(names, named, candidates)
             if found is not None:
-                return (*found, candidates)
+                return (*found[:4], found[4] or said, candidates)
     languages = None if folders else languages_of(targets)
     searched = search(targets, rules(names, languages=languages), names)
-    return None if searched is None else (*searched, candidates)
+    return None if searched is None else (*searched[:4], searched[4] or said, candidates)
 
 
 def find_narrowed(
@@ -3982,9 +4266,7 @@ def statements_in(paths: list[str]) -> dict[str, list[tuple[int, int]]] | None:
         languages = languages_of(c_like) or present_languages(c_like)
         rules_text = statement_rules(languages & set(TOP_LEVEL))
         if rules_text:
-            program = shutil.which("ast-grep") if os.name == "posix" else None
-            program = os.path.abspath(program) if program else "ast-grep"
-            command = [program, "scan", "--inline-rules", rules_text, "--json=compact"]
+            command = ["ast-grep", "scan", "--inline-rules", rules_text, "--json=compact"]
             command += ["--no-ignore", "hidden", "--inspect=entity", "--"]
             try:
                 matches, _, _, _ = scan(command, c_like, room_for("", rules_text))
@@ -4571,7 +4853,12 @@ def outlined(argv: list[str], typed: list[str] | None = None) -> int:
         # one by one, so they cannot push the definitions out or fail the call. A folder a glob matched that holds
         # no covered files is skipped silently too; a named folder says so, as before.
         errors: list[str] = []
-        files = source_first(f for f in file_list([path], errors) if language_of(f) or f.lower().endswith(MARKDOWN))
+        listed = file_list([path], errors)
+        if listed is None:
+            failed = True
+            say_not_listed([path], errors)
+            continue
+        files = source_first(f for f in listed if language_of(f) or f.lower().endswith(MARKDOWN))
         for error in errors:
             failed = True
             print(f"readdef: not searched: {error}")
@@ -5314,27 +5601,39 @@ def near_pattern(name: str) -> str:
 
 def rg_words(names: list[str], paths: list[str]) -> dict[str, set[tuple[str, int]]]:
     """word -> (file, line) of what a hint or a heading may need under `paths`: `names` and the words close to one."""
-    command = ["rg", "--no-config", "--only-matching", "--line-number", "--with-filename", "--no-heading", "--null"]
+    command = ["--no-config", "--only-matching", "--line-number", "--with-filename", "--no-heading", "--null"]
     command += ["--ignore-case", "--word-regexp", "--hidden", "-g", "!.git"]
     command.append("--no-unicode")  # names are ASCII, and ripgrep takes a third of the time
     command += [arg for name in names for arg in ("-e", near_pattern(name))]
-    try:
-        r = subprocess.run([*command, "--", *paths], stdin=subprocess.DEVNULL, capture_output=True, check=False)
-    except (OSError, MemoryError):
-        return {}
     named = {normalized(path): path for path in paths if os.path.isfile(path)}
     seen: dict[str, set[tuple[str, int]]] = {}
-    spelling: dict[bytes, str] = {}
-    # shortcut: what is behind HINT_BYTES of output is left out, in no fixed order; narrow the pattern if that happens.
-    for found in r.stdout[:HINT_BYTES].split(b"\n")[:-1]:
-        raw, _, rest = found.partition(b"\0")
-        line, _, word = rest.partition(b":")
-        if not line.isdigit():  # a note about a binary file
-            continue
-        if raw not in spelling:
-            file = normalized(os.fsdecode(raw))
-            spelling[raw] = named.get(file, file)
-        seen.setdefault(word.decode(errors="replace"), set()).add((spelling[raw], int(line)))
+
+    def run(cwd: str | None, last: list[str], there: Callable[..., str | None]) -> tuple[bool, list[str]]:
+        try:
+            r = subprocess.run(
+                [program("rg"), *command, *last], cwd=cwd, stdin=subprocess.DEVNULL, capture_output=True, check=False
+            )
+        except (OSError, MemoryError):
+            return True, []
+        spelling: dict[bytes, str | None] = {}
+        # shortcut: what is behind HINT_BYTES of output is left out, in no fixed order; narrow the pattern if that
+        # happens.
+        for found in r.stdout[:HINT_BYTES].split(b"\n")[:-1]:
+            raw, _, rest = found.partition(b"\0")
+            line, _, word = rest.partition(b":")
+            if not line.isdigit():  # a note about a binary file
+                continue
+            if raw not in spelling:
+                path = there(slashed(os.fsdecode(raw)))
+                file = None if path is None else normalized(path)
+                spelling[raw] = None if file is None else named.get(file, file)
+            if file := spelling[raw]:
+                seen.setdefault(word.decode(errors="replace"), set()).add((file, int(line)))
+        return False, []
+
+    if files := [path for path in paths if not os.path.isdir(path)]:
+        run(None, ["--", *files], str)
+    below_folders([path for path in paths if os.path.isdir(path)], run)
     return seen
 
 
@@ -5347,36 +5646,49 @@ def search_words(names: list[str], paths: list[str]) -> dict[str, set[str]] | No
     paths = [path for path in paths if os.path.isdir(path) or os.path.splitext(path)[1][1:] in WALKED]
     if not parts or not paths:
         return {}
-    command = ["rg", "--no-config", "--only-matching", "--no-line-number", "--with-filename", "--no-heading", "--null"]
+    command = ["--no-config", "--only-matching", "--no-line-number", "--with-filename", "--no-heading", "--null"]
     command += ["--ignore-case", "--word-regexp", "--no-unicode", "--hidden", "-g", "!.git"]
     command += ["--type-add", f"code:*.{{{','.join(sorted(WALKED))}}}", "--type", "code"]
-    command += ["-e", rf"[\w$]*(?:{'|'.join(parts)})[\w$]*", "--", *paths]
+    command += ["-e", rf"[\w$]*(?:{'|'.join(parts)})[\w$]*"]
     named = {normalized(path): path for path in paths}
     seen: dict[str, set[str]] = {}
     size = 0
-    try:
-        with subprocess.Popen(
-            command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL
-        ) as rg:
-            try:
-                for found in rg.stdout or []:
-                    size += len(found)
-                    if size > HINT_BYTES:
-                        rg.kill()
-                        return None
-                    if len(seen) > WORD_POOL:
-                        rg.kill()
-                        return None
-                    raw, null, word = found.rstrip(b"\n").partition(b"\0")
-                    if null:  # else a note about a binary file
-                        file = normalized(os.fsdecode(raw))
-                        seen.setdefault(word.decode(errors="replace"), set()).add(named.get(file, file))
-            except BaseException:  # leaving would wait for its end
-                rg.kill()
-                raise
-    except (OSError, MemoryError):
-        return None
-    return seen
+    cut = False
+
+    def run(cwd: str | None, last: list[str], there: Callable[..., str | None]) -> tuple[bool, list[str]]:
+        nonlocal size, cut
+        if cut:
+            return True, []
+        try:
+            with subprocess.Popen(
+                [program("rg"), *command, *last],
+                cwd=cwd,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.DEVNULL,
+            ) as rg:
+                try:
+                    for found in rg.stdout or []:
+                        size += len(found)
+                        if size > HINT_BYTES or len(seen) > WORD_POOL:
+                            rg.kill()
+                            cut = True
+                            break
+                        raw, null, word = found.rstrip(b"\n").partition(b"\0")
+                        if null and (path := there(slashed(os.fsdecode(raw)))) is not None:  # no note on a binary file
+                            file = normalized(path)
+                            seen.setdefault(word.decode(errors="replace"), set()).add(named.get(file, file))
+                except BaseException:  # leaving would wait for its end
+                    rg.kill()
+                    raise
+        except (OSError, MemoryError):
+            cut = True
+        return cut, []
+
+    if files := [path for path in paths if not os.path.isdir(path)]:
+        run(None, ["--", *files], str)
+    below_folders([path for path in paths if os.path.isdir(path)], run)
+    return None if cut else seen
 
 
 def ranked_by_words(names: list[str], pool: list[str]) -> dict[str, list[str]]:
@@ -5416,17 +5728,15 @@ def holds_unread_code(path: str) -> bool:
         return False
 
 
-def unread_files(
-    names: list[str], seen: dict[str, set[tuple[str, int]]], paths: list[str], listed: set[str] | None
-) -> dict[str, str]:
+def unread_files(names: list[str], seen: dict[str, set[tuple[str, int]]], paths: list[str]) -> dict[str, str]:
     """What to say about each of `names` that is a word in files under folders of `paths` whose code is not read.
 
-    `seen` is rg_words()'s, `listed` tree_files()'s.
+    `seen` is rg_words()'s.
     """
     said = {}
     for name in names:
         # A named file is reported as not searched already.
-        files = {file for file, _ in seen.get(name, ()) if listed is None or file in listed}
+        files = {file for file, _ in seen.get(name, ())}
         files = sorted(file for file in files - set(paths) if holds_unread_code(file))
         if files:
             more = f" and {len(files) - 3} more" if len(files) > 3 else ""
@@ -5438,14 +5748,13 @@ def unparsed_lines(
     names: list[str],
     seen: dict[str, set[tuple[str, int]]],
     paths: list[str],
-    listed: set[str] | None,
     *,
     checked: bool,
     refused: set[str],
 ) -> dict[str, list[str]]:
     """For each of `names`, as path:line:text, the first MATCHES lines that hold it as a word in code that is not
-    parsed: files of a language that is not read, and those of `refused`, which ast-grep did not search. `seen` and
-    `listed` as in unread_files(). Without `checked`, whether git ignores a file in a folder is not known, so only
+    parsed: files of a language that is not read, and those of `refused`, which ast-grep did not search. `seen` as
+    in unread_files(). Without `checked`, whether git ignores a file in a folder is not known, so only
     files in `paths` count.
     """
     said = {}
@@ -5469,7 +5778,7 @@ def unparsed_lines(
         for file, number in sorted(seen.get(name, ()), key=lambda at: (at[0] not in given, at)):
             if len(of_name) == MATCHES:
                 break
-            if file not in given and not (checked and (listed is None or file in listed)):
+            if file not in given and not checked:
                 continue
             if quotable(file):
                 of_name.append((file, number))
@@ -5531,24 +5840,19 @@ def hints(
 
     None when ast-grep fails.
     """
-    folders = [path for path in paths if os.path.isdir(path)]
     named = dict.fromkeys(path for path in paths if os.path.isfile(path))  # in order, and quick to search
     # ast-grep walked the folders, and has a status line for every file that it read.
     status = re.findall(r"^sg: entity\|file\|(.*): language=", OS_ERROR.sub("", stderr), re.M)
     walked = {normalized(file) for file in status} if candidates is None else None
-    # ripgrep reads some ignore files above a folder wrongly, here too.
-    listed = None if candidates is None else tree_files(folders)
 
     @functools.cache
     def searched(file: str) -> bool:
         if file in named:
             return True
-        if listed is not None and file not in listed:
-            return False
         known = os.path.splitext(file)[1][1:] in WALKED if walked is None else file in walked
         return known or bool(script_suffix(file))
 
-    unread = unread_files(names, seen, paths, listed)
+    unread = unread_files(names, seen, paths)
     more = search_words(names, paths)
     held = {word: sorted((f not in named, f, n) for f, n in at if searched(f)) for word, at in seen.items()}
     held = {word: at for word, at in held.items() if at}
@@ -5636,7 +5940,7 @@ def hints(
     states = status_lines(OS_ERROR.sub("", stderr), paths)
     refused = {normalized(path) for path, why, _ in states if why not in ("", "emptyFile")} | broke
     checked = candidates is not None
-    for name, lines in unparsed_lines(names, seen, paths, listed, checked=checked, refused=refused).items():
+    for name, lines in unparsed_lines(names, seen, paths, checked=checked, refused=refused).items():
         said[name] = "\n".join([said.get(name, ""), *lines])
     return said
 
@@ -5935,24 +6239,22 @@ def only_candidates(
 
 
 def hidden_by_syntax(name: str, seen: dict[str, set[tuple[str, int]]]) -> str:
-    """That a searched file that holds `name` as a word does not parse, which may hide its definition: each such
-    file with the line of its unparsed node nearest the word, at most three files. `seen` is rg_words()'s; SYNTAX
-    holds only the files error_spans() read for this name, so a file that was not searched says nothing."""
-    lines_of: dict[str, int] = {}
+    """That a searched file that holds `name` as a word does not parse there, which may hide its definition: each file
+    with an unparsed node that holds a line with the word, or is one line beside it, with the node's first line; at
+    most three files. An error farther from every such line cannot have taken the definition. `seen` is
+    rg_words()'s; SYNTAX holds only the files error_spans() read for this name, so a file that was not searched says
+    nothing."""
+    lines_of: dict[str, set[int]] = {}
     for word, at in seen.items():
         if word.casefold() == name.casefold():
             for file, line in at:
-                lines_of[file] = min(line, lines_of.get(file, line))
+                lines_of.setdefault(file, set()).add(line)
     hidden = []
-    for file, line in sorted(lines_of.items()):
-        spans = SYNTAX.get(os.path.realpath(file))
-        if not spans:
-            continue
-        near = min(
-            spans,
-            key=lambda span, at=line: 0 if span[0] <= at <= span[1] else min(abs(span[0] - at), abs(span[1] - at)),
-        )
-        hidden.append(f"{not_stdin(file)} near line {near[0]}")
+    for file, lines in sorted(lines_of.items()):
+        spans = SYNTAX.get(os.path.realpath(file), ())
+        near = next((a for line in sorted(lines) for a, b in spans if a - 1 <= line <= b + 1), None)
+        if near is not None:
+            hidden.append(f"{not_stdin(file)} near line {near}")
     return f"may be hidden by a syntax error in {', '.join(hidden[:3])}" if hidden else ""
 
 
@@ -6142,6 +6444,7 @@ def lookup(
         holding = {
             file
             for name in missed
+            if name not in away  # where it is defined is known
             for word, at in seen.items()
             if word.casefold() == name.casefold()
             for file, _ in at
@@ -6166,7 +6469,7 @@ def lookup(
                     defined = f"{name} {defined}"  # the container asked for may not be the one there
                 # What the given paths have is what was asked about, so it stays.
                 hint = f"{hint}; {defined}" if hint else defined
-            if hidden := hidden_by_syntax(name, seen):
+            if not defined and (hidden := hidden_by_syntax(name, seen)):
                 hint = f"{hint}; {hidden}" if hint else hidden
             said_of = f"readdef: not found: {request}{note}" + (f"; {hint}" if hint else "")
             missing.append(f"{said_of}\n{lines}" if lines else said_of)
@@ -7473,16 +7776,16 @@ def under(path: str, bases: list[str]) -> bool:
 
 def search_area(path: str) -> str | None:
     """The folder that stands for the project of `path`: the git repository that holds it, else the working folder
-    when the path is in it. None when there is neither, or the folder is not walkable().
+    when the path is in it, each only when it is walkable(). None when neither is.
     """
     area = repository(path)
-    if area is None:
-        try:
-            here = os.path.realpath(os.getcwd())
-        except OSError:  # a working folder that was deleted
-            return None
-        area = here if under(path, [here]) else None
-    return area if area and walkable(area) else None
+    if area and walkable(area):
+        return area
+    try:
+        here = os.path.realpath(os.getcwd())
+    except OSError:  # a working folder that was deleted
+        return None
+    return here if under(path, [here]) and walkable(here) else None
 
 
 # Set when search_nearby() gave folders in place of the paths of a call, which then reads nothing outside them.
@@ -7531,8 +7834,8 @@ def within_bytes(files: list[str], counts: Callable[[str], bool]) -> tuple[list[
 
 
 def same_names(bases: list[str]) -> dict[str, tuple[str, ...]]:
-    """For each base name, the files with exactly that name under the area readdef would search — the working
-    folder, or the git repository it is in — as a folder search there lists them (hidden ones too, gitignored ones
+    """For each base name, the files with exactly that name under search_area() of the working folder — the git
+    repository it is in, or the folder itself — as a folder search there lists them (hidden ones too, gitignored ones
     not, no link followed out of the area), relative to the working folder, sorted. Never a walk of a root folder
     or of one that holds the home folder, whether the password entry or $HOME names it. One walk of the area for
     all the base names, memoized per area and base name; the names are filtered in Python, because a positive
@@ -7542,28 +7845,18 @@ def same_names(bases: list[str]) -> dict[str, tuple[str, ...]]:
         here = os.getcwd()
     except OSError:  # a working folder that was deleted
         return {base: () for base in bases}
-    area = os.path.realpath(repository(here) or here)
-    if not walkable(area):
+    area = search_area(here)
+    if area is None:
         return {base: () for base in bases}
     todo = [base for base in dict.fromkeys(bases) if base and (area, base) not in _SAME_NAME]
     if todo:
-        command = ["rg", "--no-config", "--files", "--null", "--hidden", "-g", "!.git", "--", "."]
-        try:
-            # cwd is the area, so its ignore rules are a folder search's; stdin: rg reads it for a folder called "-".
-            r = subprocess.run(command, cwd=area, stdin=subprocess.DEVNULL, capture_output=True, check=False)
-        except (OSError, MemoryError):
-            r = None
         found: dict[str, list[str]] = {base: [] for base in todo}
-        if r is not None:
-            # What rg listed before it failed still suggests: an unreadable folder or one name that is not UTF-8
-            # must not switch off all the suggestions. Each name is decoded on its own, with surrogateescape.
-            wanted = set(todo)
-            for file in r.stdout.split(b"\0"):
-                if file:
-                    full = normalized(os.path.join(area, os.fsdecode(file)))
-                    base = os.path.basename(full)
-                    if base in wanted:
-                        found[base].append(slashed(os.path.relpath(full, here)))
+        # What rg listed before it failed still suggests: an unreadable folder or one name that is not UTF-8 must
+        # not switch off all the suggestions.
+        for full in file_list([area]) or []:
+            base = os.path.basename(full)
+            if base in found:
+                found[base].append(slashed(os.path.relpath(full, here)))
         for base in todo:
             _SAME_NAME[(area, base)] = tuple(sorted(found[base]))
     return {base: _SAME_NAME.get((area, base), ()) for base in bases}
@@ -7620,7 +7913,7 @@ def search_nearby(paths: list[str], gone: dict[str, str]) -> list[str]:
     if not walkable(here):
         return []
     folders: dict[str, None] = {}
-    listed: list[str] | None = None  # the files that a search of the current folder reads
+    files: list[str] | None = None  # the files that a search of the current folder reads
     for path in paths:
         # A glob, a REF:path, a mistyped option, and what a shell would expand to a place elsewhere are no mistyped
         # path in here.
@@ -7638,11 +7931,10 @@ def search_nearby(paths: list[str], gone: dict[str, str]) -> list[str]:
             if not under(real, [here]):
                 continue
             # A folder that is named is searched even when it is ignored: it has to be one that is not.
-            if listed is None:
-                found = matching(["--files"], ["."])
-                listed = [normalized(file) for file in (file_list(["."]) if found is None else found)]
+            if files is None:
+                files = file_list(["."]) or []
             below = slashed(os.path.relpath(real, here)) + "/"
-            if not any(file.startswith(below) for file in listed):
+            if not any(file.startswith(below) for file in files):
                 continue
         gone[path] += f"; searched {said_path(folder)} instead"
         folders[folder] = None
@@ -7676,27 +7968,34 @@ def rg_lines(pattern: str, paths: list[str], *, whole: bool = False) -> tuple[li
     search = ["--crlf", "--case-sensitive", "-e", pattern]
     listing = ["--files-with-matches", *search]
     folders = [path for path in paths if os.path.isdir(path)]
-    listed = matching(listing, folders) if folders else []
     errors: list[str] = []
+    listed = matching(listing, folders, errors=errors) if folders else []
 
     def run(command: list[str]) -> bytes:
-        r = subprocess.run(command, stdin=subprocess.DEVNULL, capture_output=True, check=False)
+        r = subprocess.run([program("rg"), *command], stdin=subprocess.DEVNULL, capture_output=True, check=False)
         if r.returncode == 2:  # else there are only warnings, about ignore files
             errors.extend(r.stderr.decode(errors="replace").splitlines())
+        elif r.returncode not in (0, 1):  # a signal or a crash
+            errors.append(f"rg ended with status {r.returncode}")
         return r.stdout
 
     if listed is None:
-        # shortcut: here ripgrep's own reading of the ignore files above a folder counts, which can differ from a
-        # search for a NAME, see in_repository(); give this search the same globs if that is missed.
-        out = run(["rg", "--no-config", "--null", "--hidden", "-g", "!.git", *listing, "--", *folders])
-        listed = [os.fsdecode(file) for file in out.split(b"\0") if file]
+        # shortcut: rg failed where it ran from above the folders; here its own reading of the ignore files above a
+        # folder counts, see rg_ways(). Search each folder from above on its own if that hides or shows too much.
+        errors.clear()  # they are of the runs that these replace, which say their own
+        listed = []
+        for flags in (), ("--no-require-git",):  # in no repository a .gitignore counts too
+            group = [folder for folder in folders if (repository(folder) is None) == bool(flags)]
+            if group:
+                out = run(["--no-config", "--null", "--hidden", "-g", "!.git", *flags, *listing, "--", *group])
+                listed += [os.fsdecode(file) for file in out.split(b"\0") if file]
     files: dict[str, str] = {}  # real path -> as it is shown
     for file in [path for path in paths if os.path.isfile(path)] + sorted(map(os.path.normpath, listed)):
         files.setdefault(os.path.realpath(file), not_stdin(file))
     found = []
     room = WINDOWS_LINE - len(pattern) if os.name == "nt" else BATCH
     for batch in batches(list(files.values()), room):
-        out = run(["rg", "--no-config", "--json", "--text", *search, "--", *batch])
+        out = run(["--no-config", "--json", "--text", *search, "--", *batch])
         for record in map(json.loads, out.splitlines()):
             if record["type"] != "match":
                 continue
@@ -8306,6 +8605,7 @@ def print_listed(
     rest = [hit for hit in hits[LISTED:] if not any(hit[0] == p and a <= hit[1] <= b for p, a, b in whole)]
     if not rest:
         return failed
+    HITS_LEFT.append(len(rest))
     counts = sorted(Counter(path for path, _, _ in rest).items(), key=lambda item: (rank(item[0]), -item[1], item[0]))
     print(f"readdef: hits left out: {len(rest)}, in {len(counts)} files")
     for path, count in counts[:LISTED]:
@@ -8322,9 +8622,9 @@ LOOK_AROUND = lazy(r"\(\?<?[=!](?:[^()\\]|\\.|\((?:[^()\\]|\\.)*\))*\)")
 
 def pattern_refused(pattern: str) -> str:
     """Why `pattern` cannot be searched for, as a line to print, or ""."""
-    command = ["rg", "--no-config", "--crlf", "-e", pattern, "--", "-"]
+    command = ["--no-config", "--crlf", "-e", pattern, "--", "-"]
     try:  # an empty input, not os.devnull: ripgrep on Windows cannot search NUL
-        r = subprocess.run(command, input=b"", capture_output=True, check=False)
+        r = subprocess.run([program("rg"), *command], input=b"", capture_output=True, check=False)
     except (OSError, MemoryError):
         return ""  # cannot tell: no refusal line; the search itself says what fails
     if r.returncode != 2:
@@ -8739,30 +9039,32 @@ IMPORT = lazy(r"\s*(?:from\s[^=]*\bimport\b|import\b|export\s*(?:type\s*)?[{*]|(
 REFERENCES = 10
 
 
-def why_no_call(
+def word_spot(match: dict) -> tuple[str, int, int]:
+    """The file as it is on disk, the line and the column where the last word of a match's name node stands: past a
+    qualifier and past the `r#` of a Rust raw identifier.
+    """
+    node = match["metaVariables"]["single"]["N"]
+    start = node["range"]["start"]  # the matches of a #define give no end of the name
+    word = node["text"].rsplit(".", 1)[-1].removeprefix("r#")
+    return os.path.realpath(match["file"]), start["line"] + 1, start["column"] + len(node["text"]) - len(word)
+
+
+def references(
     names: list[str],
     paths: list[str],
     files: dict,
-    only: dict[str, tuple],
-    refs: dict[str, list[tuple[str, int, str]]],
-) -> dict[str, str]:
-    """For each of `names` without a call under `paths` (in the lines of `files`, as of asked_lines()), why, where
-    that can be said: that lines refer to it without calling it, as one that passes a callback does, and `refs` gets
-    them, the lines that only import it last; or else where it is defined. A name with neither gets the near names of
-    a name lookup, when there are any, and `only` what not_found_hints() gives it.
+    called_at: set[tuple[str, int, int]] | frozenset = frozenset(),
+    listed: set[tuple[str, int]] | frozenset = frozenset(),
+) -> tuple[dict[str, list[tuple[str, int, str]]], dict[str, str]]:
+    """For each of `names`, the lines under `paths` (in the lines of `files`, as of asked_lines()) that have it as a
+    word in code, other than as a definition's own name or at a place of `called_at` (real path, line, column), and
+    not the lines of `listed` (real path, line); the lines that only import it last. Then name -> where its first
+    definition is, in a file that has such a line.
     """
-    found = find(names, paths)
-    matches = found[0] + found[3] if found else []
-    matches = [m for m in matches if "N" in m.get("metaVariables", {}).get("single", {})]
-    name_at: set[tuple[str, int, int]] = set()  # where a definition's own name stands
-    defined: dict[str, str] = {}  # name -> where its first definition is
-    for (path, name), spots in sorted(places(matches).items()):
-        name_at.update((os.path.realpath(path), line, column) for line, column in spots)
-        defined.setdefault(name, f"{rev_display(not_stdin(normalized(path)))}:{spots[0][0]}")
     # Whole lines: each name's note cuts them around its own reference.
     hits, _ = rg_lines(rf"(?:^|[^\w$])(?:{'|'.join(map(re.escape, names))})(?:[^\w$]|$)", paths, whole=True)
-    if files:
-        hits, _ = hits_in_lines(hits, files)
+    words = {name: re.compile(rf"(?<![\w$]){re.escape(name)}(?![\w$])") for name in names}
+    real = functools.cache(os.path.realpath)
     scanned: dict[str, list[str]] = {}  # file -> its lines without comments and literals, see blanked()
 
     def code_of(path: str) -> list[str]:
@@ -8773,22 +9075,55 @@ def why_no_call(
                 scanned[path] = []
         return scanned[path]
 
+    candidates: list[tuple[str, tuple[str, int, str], list[re.Match]]] = []  # name, its line, where it stands there
+    for path, number, text in hits:
+        if (real(path), number) in listed or number > len(code := code_of(path)):
+            continue
+        for name, word in words.items():
+            spots = [m for m in word.finditer(code[number - 1]) if (real(path), number, m.start()) not in called_at]
+            if spots:
+                candidates.append((name, (path, number, text), spots))
+    # Only the files with a candidate line are parsed for definitions: no file is no file to search.
+    found = find(names, list(dict.fromkeys(line[0] for _, line, _ in candidates))) if candidates else None
+    matches = found[0] + found[3] if found else []
+    matches = [m for m in matches if "N" in m.get("metaVariables", {}).get("single", {})]
+    name_at = {word_spot(m) for m in matches}  # where a definition's own name stands
+    defined: dict[str, str] = {}  # name -> where its first definition is
+    for (path, name), spots in sorted(places(matches).items()):
+        defined.setdefault(name, f"{rev_display(not_stdin(normalized(path)))}:{spots[0][0]}")
+    asked = set(hits_in_lines([line for _, line, _ in candidates], files)[0]) if files else None
+    entries: dict[str, list] = {}  # name -> (whether the line only imports, whether its file is set apart, the line)
+    for name, (path, number, text), spots in candidates:
+        ref = next((m for m in spots if (real(path), number, m.start()) not in name_at), None)
+        if ref is None or (asked is not None and (path, number, text) not in asked):
+            continue
+        line = path, number, cut_around(text, *ref.span())
+        entries.setdefault(name, []).append((IMPORT.match(text) is not None, set_apart(path), line))
+    refs = {}
+    for name in names:
+        if name in entries:
+            entries[name].sort(key=lambda entry: entry[:2])  # stable: by file and line within each
+            refs[name] = [line for _, _, line in entries[name]]
+    return refs, defined
+
+
+def why_no_call(
+    names: list[str],
+    paths: list[str],
+    files: dict,
+    only: dict[str, tuple],
+    refs: dict[str, list[tuple[str, int, str]]],
+) -> dict[str, str]:
+    """For each of `names` without a call under `paths` (in the lines of `files`, as of asked_lines()), why, where
+    that can be said: that lines refer to it without calling it, as one that passes a callback does, and `refs` gets
+    them, as references() gives them; or else where it is defined. A name with neither gets the near names of a name
+    lookup, when there are any, and `only` what not_found_hints() gives it.
+    """
+    referred, defined = references(names, paths, files)
+    refs.update(referred)
     said = {}
     for name in names:
-        word = re.compile(rf"(?<![\w$]){re.escape(name)}(?![\w$])")
-        listed = []  # (whether the line only imports, whether its file is set apart, the line)
-        for path, number, text in hits:
-            code = code_of(path)
-            real = os.path.realpath(path)
-            found_in = word.finditer(code[number - 1]) if number <= len(code) else ()
-            ref = next((m for m in found_in if (real, number, m.start()) not in name_at), None)
-            if ref is None:
-                continue
-            line = path, number, cut_around(text, *ref.span())
-            listed.append((IMPORT.match(text) is not None, set_apart(path), line))
-        if listed:
-            listed.sort(key=lambda entry: entry[:2])  # stable: by file and line within each
-            refs[name] = [line for _, _, line in listed]
+        if name in refs:
             # A call that the rules do not read, as in the body of a Rust macro, is still a call to the eye.
             written = re.search(rf"(?<![\w$]){re.escape(name)}\s*\(", refs[name][0][2]) is not None
             said[name] = "written only where calls are not read" if written else "referenced without a call"
@@ -8829,7 +9164,7 @@ def callers(argv: list[str], *, lines: bool = False) -> int:
     if not paths:
         return 2
     folders = [path for path in paths if os.path.isdir(path)]
-    candidates = with_names(names, folders) if folders else []
+    candidates, said = chosen_files(names, folders)
     if candidates is None:
         targets = paths + scripts_under(folders, names)
     else:
@@ -8846,7 +9181,7 @@ def callers(argv: list[str], *, lines: bool = False) -> int:
     unwalked = [
         path for path in candidates or [] if os.path.splitext(path)[1][1:] not in WALKED and not script_suffix(path)
     ]
-    failed = cut or bool(report_unsearched(stderr, paths, found, unwalked, lost))
+    failed = cut or said or bool(report_unsearched(stderr, paths, found, unwalked, lost))
     hits, called = call_hits(matches)
     hits.sort(key=lambda hit: set_apart(hit[0]))  # stable: by file and line within each
     hits, elsewhere = hits_in_lines(hits, files) if files else (hits, [])
@@ -8880,22 +9215,65 @@ def callers(argv: list[str], *, lines: bool = False) -> int:
             d = defs.get((path, number))
             print_hit(path, number, text, f"{path}:", d.name if d else "")
     elif hits:
+        HITS_LEFT.clear()  # the names before --callers may have left hits out of their own list
         failed |= present(hits, failed, sections=False, statements=False) == 2
+    # The other lines that have a called NAME. They are not searched when the call list is cut, by the size limit or
+    # with hits left out: the caller has to narrow the search then.
+    cut_list = sys.stdout.tell() >= (max_chars() or MAX_CHARS) or (not lines and bool(HITS_LEFT))
+    if called and not cut_list:
+        refs |= other_lines([n for n in names if n in called], paths, files, matches, hits)
+    outside = io.StringIO()  # printed last, but its size is needed before the other lines take the room that is left
+    if rest:
+        with contextlib.redirect_stdout(outside):
+            outside_calls(names, paths)
     if refs:  # after the calls, so that no call line reads as one of these
-        enclosing = innermost_defs([hit for listed in refs.values() for hit in listed[:REFERENCES]])
+        shown = [
+            hit
+            for name, listed in refs.items()
+            if name in missing or len(listed) <= REFERENCES
+            for hit in listed[:REFERENCES]
+        ]
+        enclosing = innermost_defs(shown) if shown else ({}, set(), False, {})  # no file is no file to search
         defs, _, more, _ = enclosing or ({}, set(), True, {})
         failed |= more
         for name, listed in refs.items():
-            no_call(name)
+            if name in missing:
+                no_call(name)
+            else:
+                count = f"{len(listed)} line{'s' if len(listed) != 1 else ''}"
+                said_of = f"readdef: {count} with {name} not listed as calls, imports included"
+                # These lines were not asked for, so they take only room that is left: over the limit, calls would be
+                # cut to keep them. 500 characters stay free, or what the lines of outside_calls() take where more.
+                left = (max_chars() or MAX_CHARS) - sys.stdout.tell() - max(500, len(outside.getvalue()))
+                size = len(said_of) + sum(
+                    len(path) + len(text) + len(d.name if (d := defs.get((path, number))) else "") + 16
+                    for path, number, text in listed[:REFERENCES]
+                )
+                if len(listed) > REFERENCES or size > left:
+                    summary = f"{said_of}, such as {listed[0][0]}:{listed[0][1]}"
+                    if len(summary) < left:
+                        print(summary)
+                    continue
+                print(f"{said_of}:")
             for path, number, text in listed[:REFERENCES]:
                 d = defs.get((path, number))
                 print_hit(path, number, text, f"{path}:", d.name if d else "")
             if len(listed) > REFERENCES:
                 print(f"readdef: {len(listed) - REFERENCES} more references to {name} not printed")
-    if rest:
-        outside_calls(names, paths)
+    sys.stdout.write(outside.getvalue())
     # Without a hit every NAME is missing, so the exit code is 1 then, as for a name that is not found.
     return 2 if failed else 1 if missing else 0
+
+
+def other_lines(
+    names: list[str], paths: list[str], files: dict, matches: list[dict], hits: list[tuple[str, int, str]]
+) -> dict[str, list[tuple[str, int, str]]]:
+    """For each of `names`, the lines that references() gives and that are not among the call `hits`. A call of
+    several lines is listed by its first one, so the callee name of each of the call `matches` is no reference.
+    """
+    called_at = {word_spot(m) for m in matches if "N" in m.get("metaVariables", {}).get("single", {})}
+    listed = {(os.path.realpath(path), number) for path, number, _ in hits}
+    return references(names, paths, files, called_at, listed)[0]
 
 
 def outside_calls(names: list[str], paths: list[str]) -> None:
@@ -8908,8 +9286,8 @@ def outside_calls(names: list[str], paths: list[str]) -> None:
         here = os.getcwd()
     except OSError:
         return
-    area = os.path.realpath(repository(here) or here)
-    if not walkable(area):
+    area = search_area(here)
+    if area is None:
         return
     outside, unlisted, unread = files_outside(names, [area], [*paths, *REV_WORKING])
     outside, left = within_bytes(outside, has_definitions)
@@ -8917,9 +9295,12 @@ def outside_calls(names: list[str], paths: list[str]) -> None:
     found = None
     per_name: dict[str, set[str]] = {}
     if outside:
-        with contextlib.redirect_stdout(io.StringIO()):
+        said = io.StringIO()
+        with contextlib.redirect_stdout(said):
             found = search(outside, call_rules(names), names, noun="call")
-        why = why if found is not None else "the search failed"
+        if found is None:
+            sys.stdout.write(said.getvalue())  # what ast-grep said
+            why = "the search failed"
     matches, _, _, cleaned, _ = found or ([], "", set(), [], False)
     for m in matches + cleaned:
         if not m.get("ruleId", "").endswith("-call"):
@@ -9061,38 +9442,51 @@ def some_notes(notes: list[str], cap: int) -> str:
     )
 
 
+# The most characters that hits_left() takes for lines to read next: further line numbers are not worth their room.
+NAMED_LINES = 1000
+
+
 def hits_left(hits: list[tuple[str, int, int, int]], room: int, cap: int) -> str:
-    """The line that names the places of HITS in `hits`, which are not printed: their lines as arguments for the next
-    call, and with their number the files whose lines do not fit in `room` or are not known. Of very many such files,
-    their folders are named instead, or in one folder the files that fit and how many more there are.
+    """The line that names the places of HITS in `hits`, which are not printed: their first lines as arguments for the
+    next call, as far as `room` and NAMED_LINES allow, and per file the number of those whose lines do not fit or are
+    not known. Of very many such files, their folders are named instead, or in one folder the files that fit and how
+    many more there are.
     """
     lines: dict[str, list[int]] = {}
-    held: Counter = Counter()  # path -> how many of `hits` its `lines` are of
+    firsts: dict[str, list[int]] = {}  # path -> the first line of each of `hits` that its `lines` are of
     counts: Counter = Counter()
     for path, first, last, count in hits:
         counts[path] += 0 if first else count
         if first:
             lines.setdefault(path, []).extend(range(first, last + 1))
-            held[path] += 1
+            firsts.setdefault(path, []).append(first)
     # One call has hit lines (-e) or definitions listed without their source (a NAME), never both.
     listed = any(first and not count for _, first, _, count in hits)
     what, number = ("definitions", "definitions") if listed else ("hit lines", "hits")
     said = [f"readdef: over {cap} characters; {what} not printed"]
     room -= len(said[0]) + len("; read next: ")  # the fixed words of the line
-    every = {
-        path: next_call([(path, ",".join(f"{a}-{b}" for a, b in line_spans(numbers)))])
-        for path, numbers in lines.items()
-    }
+    runs = {path: line_spans(numbers) for path, numbers in lines.items()}
+    every = {path: [f"{a}-{b}" for a, b in spans] for path, spans in runs.items()}
+    named = NAMED_LINES
     kept = 0  # for the files that are counted, when some will be
-    if any(counts.values()) or sum(len(place) + 1 for place in every.values()) > room:
+    length = sum(len(next_call([(path, ",".join(spans))])) + 1 for path, spans in every.items())
+    if any(counts.values()) or length > min(room, named):
         kept = max(min(naming_room(cap), room // 2), 0)
     places: list[str] = []
-    for path, place in every.items():
-        if len(place) < room - kept:
+    for path, spans in every.items():
+        taken = 0
+        size = len(next_call([(path, spans[0])]))
+        while taken < len(spans) and size < min(room - kept, named):
+            taken += 1
+            size += len(spans[taken]) + 1 if taken < len(spans) else 0
+        if taken:
+            place = next_call([(path, ",".join(spans[:taken]))])
             places.append(place)
             room -= len(place) + 1
-        else:
-            counts[path] += held[path]
+            named -= len(place) + 1
+        if taken < len(spans):
+            after = runs[path][taken - 1][1] if taken else 0
+            counts[path] += sum(first > after for first in firsts[path])
     if places:
         said.append(f"read next: {' '.join(places)}")
     if rest := {path: count for path, count in counts.items() if count}:
@@ -9412,9 +9806,12 @@ def main(argv: list[str]) -> int:
             here = []
         for path in here:
             name_paths([path])
-            found = source_first(file_list([path]))
-            if found:
-                locations += [(file, 1, 0) for file in found]
+            errors: list[str] = []
+            listed = file_list([path], errors)
+            if listed:
+                locations += [(file, 1, 0) for file in source_first(listed)]
+            elif listed is None:
+                gone[path] = not_listed([path], errors)
             else:
                 gone[path] = f"readdef: {path} is a folder with no files to print"
         paths = [path for path in paths if path not in here]
@@ -9508,10 +9905,14 @@ def main(argv: list[str]) -> int:
                 if said:  # as without a name: beside an argument that is not there a folder is not printed whole
                     print(f"readdef: not printed whole beside an argument that is not there: {folders[request]}")
                     continue
-                found = source_first(file_list([folders[request]]))
-                if found:
+                errors = []
+                listed = file_list([folders[request]], errors)
+                if listed:
                     print(f"readdef: {said_path(request)} is a folder, not a definition: its files are printed whole")
-                    locations += [(file, 1, 0) for file in found]
+                    locations += [(file, 1, 0) for file in source_first(listed)]
+                elif listed is None:
+                    missing.append(not_listed([folders[request]], errors))
+                    failed = True
                 else:
                     missing.append(f"readdef: {folders[request]} is a folder with no files to print")
         for request in files:
@@ -9546,7 +9947,7 @@ def main(argv: list[str]) -> int:
             os.path.realpath(match)
             for arg in argv
             if has_glob(arg) and not os.path.exists(arg)
-            for match in expand_glob(arg)
+            for match in expand_glob(arg) or []
         }
         locations = [spot for spot in locations if spot[2] != 0 or os.path.realpath(spot[0]) not in repeated]
     name_paths([*(file for file, _, _ in locations), *of_file], anew=False)
@@ -9707,7 +10108,7 @@ def answer(argv: list[str]) -> int:
         value = os.environ.get("READDEF_MAX_CHARS", str(MAX_CHARS))
         print(f"readdef: READDEF_MAX_CHARS is not a positive integer: {value!r}")
         return 2
-    if argv[:1] not in (["-h"], ["--help"]) and not shutil.which("rg"):
+    if argv[:1] not in (["-h"], ["--help"]) and not find_program("rg"):
         print("readdef: needs ripgrep (rg), which is not found on PATH")
         return 2
     try:

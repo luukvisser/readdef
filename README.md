@@ -263,10 +263,10 @@ What is found in each: [docs/languages.md](https://github.com/luukvisser/readdef
 
 ## When not to use it
 
-- To find every use of a function, also where it is passed on or renamed: use `rg`. `--callers` finds calls by name
-  only.
+- To follow a function that is also passed on or renamed: use `rg`. `--callers` finds calls by name only; it lists
+  the other lines that have the name when there are 10 or fewer, and else counts them.
 - To rename across a project: use a language server.
-- For a whole file, an image or PDF, or a file you are about to edit: use Read.
+- For a long file you need whole, an image or a PDF: use Read.
 
 ## Similar tools
 

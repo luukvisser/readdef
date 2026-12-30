@@ -57,7 +57,7 @@ CALLERS_LINE = "  - To list the calls of a function: `readdef --callers NAME PAT
 NOT_THERE = (
     " instead of Read with line ranges",
     ", not Grep",
-    "Use Read for a file you are about to edit, an image or PDF, or a long file you need whole. ",
+    "Use Read for an image or PDF, or a long file you need whole. ",
 )
 ROUNDS = 3
 SIZES = ((150, 300), (600, 900), (1800, 2600))  # lines of the small, the medium and the large module

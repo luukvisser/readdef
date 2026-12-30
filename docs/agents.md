@@ -144,7 +144,7 @@ Then give the agent these lines instead of the ones above, not both. `readdef-mc
 ```markdown
 When the task quotes an error message or text from the code, your first call is `mcp__readdef__read` with `pattern` set to its fixed words (for `unknown mode 'x'` search `unknown mode`), not Grep.
 To read code, use that tool instead of Read with line ranges, and give all you need in one call: `names` for definitions you know, not Grep (`*Backchannel` or `test_*` match a family), `locations` for lines you know, `calls` for where a name is called, `outline` only when you do not know the names.
-Use Read for a file you are about to edit, an image or PDF, or a long file you need whole. Ask for names rather than whole files or folders: output counts against your context.
+Use Read for an image or PDF, or a long file you need whole. Ask for names rather than whole files or folders: output counts against your context.
 ```
 
 ![Two agent sessions, each with its own readdef-mcp server; a main agent and two subagents share one; calls run side by side in two modes](assets/agents.svg)

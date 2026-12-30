@@ -7,6 +7,7 @@ import sys
 
 import pytest
 from helpers import DEFINITION, ROOT, answer, block, capped, readdef, real_rg
+from test_mcp import Client, install
 
 READDEF = ROOT / "src" / "readdef"
 
@@ -320,3 +321,98 @@ def test_a_signal_as_the_folder_for_a_revision_is_made_leaves_nothing(repo, tmp_
     )
     assert (done.returncode, done.stdout, done.stderr) == (128 + signal.SIGTERM, "", "")
     assert list(temporary.iterdir()) == []
+
+
+def loose_object(repo, spec):
+    """The file of the object that `spec` names, made writable."""
+    name = git(repo, "rev-parse", spec).stdout.strip()
+    file = repo / ".git" / "objects" / name[:2] / name[2:]
+    file.chmod(0o644)
+    return file
+
+
+def cannot_open(why):
+    return "readdef: git cannot open the repository for HEAD:src/a.py: %s\n" % why
+
+
+def test_a_repository_of_another_owner_says_so(repo, monkeypatch):
+    monkeypatch.setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
+    monkeypatch.setenv("HOME", str(repo.parent))  # no safe.directory of the user's
+    code, out = answer("HEAD:src/a.py", cwd=repo)
+    assert code == 2 and out.startswith(cannot_open("detected dubious ownership in repository at ").rstrip("\n")), out
+
+
+@pytest.mark.parametrize(
+    ("text", "why"),
+    [("gitdir: /nonexistent/x\n", "not a git repository: /nonexistent/x"), ("nonsense\n", "invalid gitfile format: ")],
+    ids=["lost", "garbage"],
+)
+def test_a_broken_git_file_says_why(tmp_path, text, why):
+    (tmp_path / ".git").write_text(text)
+    (tmp_path / "src").mkdir()
+    (tmp_path / "src" / "a.py").write_text(PAIR)
+    code, out = answer("HEAD:src/a.py", cwd=tmp_path)
+    assert code == 2 and out.startswith(cannot_open(why).rstrip("\n")), out
+
+
+@pytest.mark.parametrize(
+    ("spec", "start"),
+    [
+        ("HEAD", "readdef: git cannot open the repository for HEAD:src/a.py: "),
+        ("HEAD:src/a.py", "readdef: cannot read HEAD:src/a.py: "),
+    ],
+    ids=["commit", "blob"],
+)
+def test_a_corrupt_object_is_not_called_an_unknown_revision(repo, spec, start):
+    loose_object(repo, spec).write_bytes(b"nonsense")
+    code, out = answer("HEAD:src/a.py", cwd=repo)
+    assert code == 2 and out.startswith(start) and out.count("\n") == 1, out
+
+
+def test_a_bare_repository_is_read(repo, tmp_path):
+    git(tmp_path, "clone", "-q", "--bare", str(repo), "bare.git")
+    assert answer("HEAD:src/a.py", cwd=tmp_path / "bare.git") == (0, block("HEAD:src/a.py", CHANGED, 1, 6))
+    said = "readdef: cannot read HEAD:./a.py: relative path syntax can't be used outside working tree\n"
+    assert answer("HEAD:./a.py", cwd=tmp_path / "bare.git") == (2, said)
+
+
+def test_a_path_above_the_repository_is_outside_it(repo):
+    assert answer("HEAD:../a.py", cwd=repo) == (2, "readdef: ../a.py is outside the repository\n")
+
+
+def test_git_dir_and_work_tree_name_the_repository_of_a_folder_that_is_in_none(repo, tmp_path, monkeypatch):
+    monkeypatch.setenv("GIT_DIR", str(repo / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(repo))
+    (tmp_path / "elsewhere").mkdir()
+    assert answer("HEAD:src/a.py", cwd=tmp_path / "elsewhere") == (0, block("HEAD:src/a.py", CHANGED, 1, 6))
+
+
+def test_git_dir_does_not_count_in_a_folder_of_a_repository(repo, tmp_path, monkeypatch):
+    other = tmp_path / "other"
+    other.mkdir()
+    git(other, "init", "-q")
+    monkeypatch.setenv("GIT_DIR", str(other / ".git"))
+    monkeypatch.setenv("GIT_WORK_TREE", str(other))
+    assert answer("HEAD:src/a.py", cwd=repo) == (0, block("HEAD:src/a.py", CHANGED, 1, 6))
+
+
+@pytest.mark.parametrize("argument", ["HEAD:Makefile", "main:Makefile:3"])
+@pytest.mark.parametrize("without", ["repository", "git"])
+def test_a_ref_and_a_name_without_a_suffix_says_why_it_is_not_read(repo, tmp_path, monkeypatch, without, argument):
+    folder, said = repo, "readdef: git is not found on PATH\n"
+    if without == "repository":
+        folder, said = tmp_path / "plain", "readdef: not a git repository\n"
+        folder.mkdir()
+    else:
+        (tmp_path / "bin").mkdir()
+        monkeypatch.setenv("PATH", str(real_rg(tmp_path / "bin")))
+    done = readdef(argument, cwd=folder, path=os.environ["PATH"])
+    assert (done.returncode, done.stdout) == (2, said)
+
+
+def test_the_server_says_why_a_ref_is_not_read(tmp_path):
+    client = Client(install(tmp_path / "bin") / "readdef-mcp", tmp_path)
+    try:
+        assert client.call({"names": ["HEAD:Makefile"]}) == ("readdef: not a git repository\n", True)
+    finally:
+        client.close()

@@ -1,6 +1,6 @@
 """readdef: the warning about a file that does not parse where a definition is printed or a name is not found."""
 
-from helpers import answer, block
+from helpers import answer, block, repository_of
 
 # A missing `)` swallows the rest of the file into an ERROR node; the indentation error adds another.
 BROKEN_PY = (
@@ -46,6 +46,35 @@ def test_a_name_hidden_by_an_error_node_warns_python(tmp_path):
         1,
         "readdef: not found: indent; the word is at a.py:9; may be hidden by a syntax error in a.py near line 6\n",
     )
+
+
+# The stray `)` on the last line but two is an ERROR node of that line alone.
+STRAY = "# indent is only a word here\n\n\ndef fine():\n    return 1\n\n\nx = 1 )\n\n\ny = 2\n"
+
+
+def test_an_error_far_from_the_word_is_not_given_as_the_reason(tmp_path):
+    (tmp_path / "a.py").write_text(STRAY)
+    assert answer("indent", "a.py", cwd=tmp_path) == (1, "readdef: not found: indent; the word is at a.py:1\n")
+    (tmp_path / "b.py").write_text("x = 1 )\n\n# indent\n")  # two lines below the error
+    assert answer("indent", "b.py", cwd=tmp_path) == (1, "readdef: not found: indent; the word is at b.py:3\n")
+
+
+def test_any_line_with_the_word_beside_an_error_gives_the_reason(tmp_path):
+    (tmp_path / "a.py").write_text(STRAY.replace("x = 1 )\n", "x = 1 )\n# indent\n"))  # the second line is beside it
+    (tmp_path / "b.py").write_text("x = 1 )\n# indent\n")  # one line below the error
+    for file, words, near in (("a.py", "a.py:1, a.py:9", 8), ("b.py", "b.py:2", 1)):
+        assert answer("indent", file, cwd=tmp_path) == (
+            1,
+            f"readdef: not found: indent; the word is at {words};"
+            f" may be hidden by a syntax error in {file} near line {near}\n",
+        )
+
+
+def test_an_error_is_not_the_reason_for_a_name_that_is_defined_outside_the_paths(tmp_path):
+    repository_of(tmp_path, {"sub/a.py": "wanted = )\n", "other/b.py": "def wanted():\n    pass\n"})
+    code, out = answer("wanted", "sub", cwd=tmp_path)
+    assert code == 1 and "defined at other/b.py:1 (outside the given paths)" in out, out
+    assert "may be hidden" not in out, out
 
 
 def test_a_printed_definition_that_holds_a_missing_bracket_warns_go(tmp_path):

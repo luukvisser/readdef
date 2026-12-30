@@ -36,6 +36,7 @@ Stdout carries protocol messages only. Python stdlib only.
 """
 
 import contextlib
+import errno
 import importlib
 import json
 import math
@@ -74,7 +75,7 @@ AGENTS = (
     "To read code, use that tool instead of Read with line ranges, and give all you need in one call: `names` for "
     "definitions you know, not Grep (`*Backchannel` or `test_*` match a family), `locations` for lines you know, "
     "`calls` for where a name is called, `outline` only when you do not know the names.\n"
-    "Use Read for a file you are about to edit, an image or PDF, or a long file you need whole. "
+    "Use Read for an image or PDF, or a long file you need whole. "
     "Ask for names rather than whole files or folders: output counts against your context."
 )
 
@@ -239,18 +240,40 @@ def core_module() -> ModuleType:
     return readdef_core
 
 
+def core_if_there() -> ModuleType | None:
+    """core_module(), or None where there is none to import: the calls then go to a READDEF_BIN that has its own."""
+    try:
+        return core_module()
+    except ImportError:
+        return None
+
+
+def file_part(value: str) -> str:
+    """What stands before the first colon of `value` that is not the one of a Windows drive: without a core to read a
+    FILE:NAME or FILE:LINE, its FILE.
+    """
+    return re.split(r"(?<!\A[A-Za-z]):", value, maxsplit=1)[0]
+
+
 def looked_names(names: list[str], others: list[str]) -> list[str]:
     """Those of `names` that readdef looks up in `paths`, as its core reads each: not a FILE:NAME, a FILE:LINE or a
     path, which say where themselves. `others` are the other values that are arguments of the same run.
     """
-    core = core_module()
+    core = core_if_there()
+    if core is None:  # what is a file, or says one, is no name
+        return [name for name in names if "\0" not in name and not os.path.exists(file_part(name))]
     markdown = any(value.lower().endswith(core.MARKDOWN) and os.path.isfile(value) for value in [*names, *others])
     return [name for name in names if "\0" not in name and core.looked_up(name, markdown=markdown)]
 
 
 def named_file(value: str) -> str:
     """The FILE of a FILE:NAME, else `value` as it is."""
-    scoped = None if "\0" in value else core_module().scoped_in(value)
+    if "\0" in value:
+        return value
+    core = core_if_there()
+    if core is None:
+        return file if os.path.isfile(file := file_part(value)) else value
+    scoped = core.scoped_in(value)
     return scoped[0] if scoped else value
 
 
@@ -317,14 +340,12 @@ def forgiven(args: dict) -> tuple[dict, list[str]]:
         and (m := re.fullmatch(r"(.+):([^:]+)", names[0]))
         and not os.path.exists(names[0])
         and os.path.isfile(m[1])
+        and (core := core_if_there())
+        and m[1].lower().endswith(core.MARKDOWN)
+        and core.release_key(core.plain_title(m[2]))
+        and not core.scoped_in(names[0])
     ):
-        core = core_module()
-        if (
-            m[1].lower().endswith(core.MARKDOWN)
-            and core.release_key(core.plain_title(m[2]))
-            and not core.scoped_in(names[0])
-        ):
-            args["names"], args["paths"] = [m[2]], [m[1]]
+        args["names"], args["paths"] = [m[2]], [m[1]]
     return args, notes
 
 
@@ -653,6 +674,23 @@ def _command() -> str:
     except ImportError:
         return "readdef"
     return beside("readdef") or "readdef"
+
+
+def _located(binary: str) -> str:
+    """`binary` as it is started: a bare name is looked up on PATH as the core looks up rg, never in the working folder.
+    FileNotFoundError when it is not there.
+    """
+    if os.path.dirname(binary):
+        return binary
+    if core := core_if_there():
+        return core.program(binary)
+    name = binary + ".exe" if sys.platform == "win32" and not os.path.splitext(binary)[1] else binary
+    for folder in os.environ.get("PATH", os.defpath).split(os.pathsep):
+        folder = folder.strip('"') if sys.platform == "win32" else folder
+        path = os.path.join(folder, name)
+        if os.path.isabs(folder) and os.path.isfile(path) and os.access(path, os.X_OK):
+            return path
+    raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), binary)
 
 
 def _pdeathsig() -> Callable[[], None] | None:
@@ -1076,7 +1114,7 @@ class _Loop:
         out_r, out_w, err_r, err_w = _pipes()
         try:
             proc = subprocess.Popen(
-                [binary, *argv],
+                [_located(binary), *argv],
                 env=env,
                 stdin=subprocess.DEVNULL,
                 stdout=out_w,
@@ -1232,7 +1270,7 @@ def _run_sync(argv: list[str], limit: float) -> tuple[str, bool]:
     argv, env = command_line(argv)
     try:
         run = subprocess.run(
-            [binary, *argv],
+            [_located(binary), *argv],
             env=env,
             stdin=subprocess.DEVNULL,
             capture_output=True,

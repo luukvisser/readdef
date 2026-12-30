@@ -175,7 +175,17 @@ Installing: [README](../README.md#install). This page: [calls](#what-to-ask),
   ref resolves as a git revision is read at that revision, and one whose path
   looks like a path (`/`, a known suffix, a leading `./`) gets a one-line
   error when it does not — unknown revision, path not in that revision, not a
-  git repository, git not found. The blob is read with `git cat-file`, so no
+  git repository, git not found. Without git or a repository, an argument such
+  as `HEAD:Makefile` gets that line too, when no file stands before the colon;
+  one as `bin/tool:main`, whose first part looks like a path and is none, is
+  said to be no file, with git's reason.
+  Git finds the repository from the current folder, a bare one too, and in a
+  folder of a repository the variables that `git rev-parse --local-env-vars`
+  lists, such as `GIT_DIR` and `GIT_OBJECT_DIRECTORY`, do not count. When git
+  cannot open the repository or read the file, as in one of another owner or
+  with a corrupt object, the line gives git's first reason; a revision that git
+  cannot resolve in a repository it can open, as `HEAD@{99}`, is an unknown one.
+  The blob is read with `git cat-file`, so no
   textconv, filters or external programs run; a partial clone does not fetch,
   and replace objects are ignored. The output headers keep the `REF:path`
   form, so a follow-up call can reuse them; the language comes from the
@@ -415,20 +425,31 @@ the copy in it; so do `SIGSEGV`, `SIGBUS`, `SIGFPE`, `SIGILL` and `SIGTRAP`,
 which stand for such a crash, also when they are sent.
 
 `PATH` defaults to the current directory. In a folder, hidden files are searched
-and gitignored ones are not; a file you name is searched even when gitignored.
-ast-grep gets only the files in a folder that hold a `NAME` as a word,
-and `.rgignore` files count too. ripgrep 14 reads some patterns of an ignore file
-above the searched folder differently from git and ast-grep. So in a folder of a
-git repository, `rg` searches from the repository's root, only on the way to the
-folder and in it. There, and below any other folder with `.git`, `.gitignore`,
-`.ignore` or `.rgignore`, this step is skipped, so the search is not faster, when:
+and ignored ones are not: those that `.gitignore`, `.ignore` and `.rgignore`
+files and git's other excludes leave out, as ripgrep reads them, in a git
+repository or without one. In a repository, a `.gitignore` above it does not
+count. Without one, every `.gitignore` above the folder counts, and also inside a
+repository that lies below the folder. A file you name is searched even when
+ignored, and so is a folder you name when the ignore files above it would leave
+nothing of it. ripgrep 14 reads some patterns of an ignore file wrong when it
+searches below the folder of that file. So `rg` searches from the root of the git
+repository, or from a folder above with an ignore file that counts, only on the
+way to the named folder and in it; a pattern with a `/` in git's global excludes
+file counts from the repository's root. ast-grep gets only the files in a folder
+that hold a `NAME` as a word. When `rg` cannot choose them, ast-grep walks the
+folder and reads the ignore files its own way, so that `.rgignore` does not count
+then; in a folder of no repository where that would read more than the ignore
+files leave, readdef reads the files that `rg` lists instead. A name or call
+lookup does not search a file in a folder whose name is not UTF-8: where it is
+code or a script, one line says
+`readdef: not searched: PATH (file name is not UTF-8)`. When `rg` cannot list
+the files of a folder, `readdef: not searched: FOLDER (cannot list the files:
+WHY)` says so.
 
-- the folder is in no git repository;
-- a folder above the repository has `.ignore` or `.rgignore`;
-- an `.rgignore` file lies on the way to the folder or in it;
-- git's global ignore file has a pattern with a `/` that reads differently from
-  the current folder, when that is not the repository's root;
-- `rg` finds no file in the folder, as when the repository ignores the folder.
+`rg`, `git` and `ast-grep` run only from a folder that `PATH` gives as an
+absolute path. So a program of that name in the working folder or in a searched
+one does not run, unless `PATH` names that folder so; an empty or relative entry
+of `PATH` is passed over.
 
 ## Markdown sections
 
@@ -571,7 +592,11 @@ of `NAME`: every real call expression whose callee's last name is one of the
 names, for `a.b.c(1)` that is `c`, found with ast-grep in every language
 readdef reads. A comment or a string with the word is not a match, and a call
 spread over lines is found. A constructor counts: `Thing()` and `new Thing()`
-are calls of `Thing`, also `new Outer.Thing()` in Java. The names are split by
+are calls of `Thing`, also `new Outer.Thing<>()` in Java and
+`new ns::Thing<int>` in C++; a C++ object that is made without `new`, as
+`Thing x(1);` or `Thing{1}`, is no call. In JavaScript and TypeScript
+parentheses, `!` and `as` around the name do not hide a call, as in
+`send!(1)` and `(send as any)(1)`. The names are split by
 spaces or commas; a qualified name such as `Class.method` is taken as its last
 name, since the match is by the callee's last name only — it cannot tell
 `Class.method` apart from `other.method` or `self.method` in another class.
@@ -606,6 +631,20 @@ rest. Else the line says
 with neither gets the near names of a name lookup. A file that is not searched
 is reported as elsewhere.
 
+A NAME with calls can have other lines too: one that passes it as a callback,
+an import, a call in the body of a Rust macro. When there are at most 10, they
+follow the calls under `readdef: N lines with NAME not listed as calls, imports
+included:`, each as above; with more, one line gives their number and one of
+them, `..., imports included, such as path:line`. They are the lines that have
+the word in code and no listed call, and not the definition's own name: some can
+be calls that are not read, and in JavaScript, TypeScript, Kotlin and bash a
+plain string with the word counts too. They are not searched when the list of
+calls is cut, by the size limit or with hits left out: narrow the paths then.
+They take only the room that the calls leave under the limit, less 500
+characters, or less what the lines on calls outside the paths take where that is
+more: where the lines do not fit, the one line stands for them, and where that
+does not fit either, nothing is said.
+
 `readdef --call-lines NAME [NAME...] [PATH...]` (experimental) finds the same
 calls and prints one line per call and nothing around them: every call gets its
 line, since the 250-line and 50-hit limits of the blocks do not apply, only the
@@ -617,8 +656,8 @@ definition up again; a call in no function, at module or class level or in a
 field initializer, keeps the bare `path:line:text`. Its limit is `--callers`'
 own: it matches by the callee's last name only, so an alias or a call through a
 variable is missed. Calls inside a Rust macro body and a Go generic call like
-`f[int](x)` are not listed either. A NAME with no call gets the same line as
-with `--callers`.
+`f[int](x)` are not listed as calls either. A NAME with no call gets the same
+line as with `--callers`, and the other lines of a called NAME follow as there.
 
 Names given before `--callers` or `--call-lines` are looked up as definitions in
 the same call, in the same paths: `readdef user --call-lines helper src` prints
@@ -629,7 +668,9 @@ spelled as a name could be, such as `src`, gets
 `readdef: src is a folder, not looked up as a name: calls are searched in it`. When paths
 are given, a called name that has calls outside them gets one line saying so —
 `readdef: NAME has calls outside the given paths, in N files, such as FILE (not printed)`
-— found by searching the rest of the working folder or its repository for the
+— found by searching the rest of the working folder's repository, or of the
+folder itself when that is in none or the repository is a root folder or holds the
+home folder, for the
 name as a word and running the call rules on those files, under the same bounds
 as a name lookup's elsewhere search. When a bound skips or stops it, one line says
 `readdef: calls outside the paths not searched: WHY`, when a name has no call
@@ -738,12 +779,12 @@ then says after which line and names the rest as `FILE:A-B`; where a class's lis
 of members is cut, it names the whole class that way. A single line that is too
 long ends in `[cut]`. Messages such as "not found", the hit lines of `-e` and the
 places of definitions listed without source are kept before blocks, messages
-first. Such hit lines and places that do not fit are named as `FILE:A-B,C` for the
-next call, or, when these do not fit either, by file with their number. A list
-of files too long for its share of the limit is cut short: by folder with their
-counts, or the first ones and how many more there are (`and 80 more in 80
-files`). Of a very long list of other messages, a line counts those left out. The
-limit changes no exit code. Only a limit of a few hundred characters or less can
+first. Such hit lines and places that do not fit are named as `FILE:A-B,C-D` for
+the next call, the first of them in about 1,000 characters at most; the others
+are counted by file. A list of files too long for its share of the limit is cut
+short: by folder with their counts, or the first ones and how many more there are
+(`and 80 more in 80 files`). Of a very long list of other messages, a line counts
+those left out. The limit changes no exit code. Only a limit of a few hundred characters or less can
 be exceeded, so that each call still gets further.
 
 In these next calls, a name that is not UTF-8 is written as `$'b\351.py:2-4'`,
@@ -769,9 +810,10 @@ printed whole instead, as `FILE:1-<last line>` would be (see
   not looked for: `rg` looks for the name itself only, in any case.
 - Where it is defined outside the `PATH`s you named, three places at most:
   `readdef: not found: NAME; defined at a.c:5 (outside the given paths)`. Searched
-  is the git repository of a `PATH`, or without one the working folder, when the
-  `PATH` is in it; never a root folder or one that holds the home folder. It
-  replaces `the word is at`; a `near:` list stays before it. This needs `rg`,
+  is the git repository of a `PATH`, else the working folder, when the `PATH` is
+  in it; never a root folder or one that holds the home folder. So a `PATH`
+  outside the working folder that is in no such repository has no search outside
+  it. The line replaces `the word is at`; a `near:` list stays before it. This needs `rg`,
   leaves out ignored files. When this search is skipped or stopped and a name is
   left without a place, one line says `readdef: not searched outside the paths:
   WHY`: a code file over 800,000 bytes that may define it is not parsed, the
@@ -779,10 +821,12 @@ printed whole instead, as `FILE:1-<last line>` would be (see
   search failed, or `N files could not be read` for lack of permission, a folder
   counting as one; the rest is searched. Two reasons are joined with `; `. A file
   over 8,000,000 bytes is not read at all, and that is not said.
-- A searched file that holds the word and does not parse, so the definition may
-  be hidden by a syntax error: `...; may be hidden by a syntax error in a.py near
-  line 6`, with the line of its unparsed node nearest the word, three files at
-  most. This is said in every language, C and C++ included.
+- A searched file that does not parse where it holds the word, so the definition
+  may be hidden by a syntax error: `...; may be hidden by a syntax error in a.py
+  near line 6`, three files at most. Only an unparsed node that holds a line with
+  the word, or is one line beside it, counts, and the line number is that node's
+  first; a name that is defined outside the paths gets no such reason. This is
+  said in every language, C and C++ included.
 
 The line also names at most three files in searched folders that hold
 the word and code in a language that is not read, such as Ruby, PHP, Lua, C# or
@@ -883,9 +927,9 @@ or when it is closed, one line on stderr says so and the exit code is 2; a close
 pipe ends readdef by `SIGPIPE` without a message.
 
 Files are read as UTF-8 and the output is UTF-8, whatever the locale or the
-Windows code page. Each line of the output ends in LF, so a line of a CRLF file
-ends in CRLF, as it does there. Paths are printed with `/` between their parts on
-every platform.
+Windows code page. Each line of the output ends in LF, also a line of a CRLF
+file: the CR of its CRLF is not printed, and any other CR in a line is. Paths are
+printed with `/` between their parts on every platform.
 
 Bytes that are not UTF-8, in a source line or a file name, are printed as U+FFFD.
 For source lines, `readdef: not UTF-8: PATH, replaced characters in lines 3, 7-9`
@@ -1026,9 +1070,9 @@ same limit, environment and temporary-folder cleanup as the command, and the ser
 the limit passes; a crash ends only that call.
 
 `READDEF_STAY_ALIVE=0` on the server process starts the readdef command per call instead: the one installed beside
-the server, or else the one on `PATH`. The server does the same
+the server, or else the one on `PATH`, in a folder it gives as an absolute path. The server does the same
 
-- with `READDEF_BIN`, which names the readdef to run;
+- with `READDEF_BIN`, which names the readdef to run; the server needs no readdef_core beside it then;
 - without `os.fork` (Windows);
 - when readdef_core cannot be imported, with a warning on stderr;
 - from the first call that finds readdef_core.py replaced on disk, as by an upgrade, with a line on stderr, so that

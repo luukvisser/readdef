@@ -50,16 +50,21 @@
   and the result says so, unless it only says where those files are.
 - `readdef --call-lines NAME...` (experimental), and `calls` in the MCP tool: one line per call of NAME, not the
   code around each, as `path:line: name: text` with the name of the innermost function or method around the call
-  (a call in no function keeps the bare `path:line:text`); a NAME that is referred to but never called gets up to
-  10 of those lines, and one that is neither, and a `-e` pattern with no hit, get the near defined names a name
-  lookup suggests for it. In the MCP tool `calls` goes with `names` and
-  `locations` in one request, and takes the name from a `path:line: name: text` result line given back to it,
+  (a call in no function keeps the bare `path:line:text`). A `new` expression is a call, with type arguments or a
+  qualified type too (Java, C++), and so is a JavaScript or TypeScript call with parentheses, `!`, `as`, `await` or
+  another operator around its name, as in `(send as any)(x)`. The other lines with a called NAME, such as imports and
+  lines that pass it on, follow as not listed as calls: all of them when there are at most 10, else their number and
+  one of them; not after a list of calls that is cut, and only in the room the calls leave under the size limit. A
+  NAME that is referred to but never called gets up to 10 of those lines, and one that is neither, and a `-e`
+  pattern with no hit, get the near defined names a name lookup suggests for it. In the MCP tool `calls` goes with
+  `names` and `locations` in one request, and takes the name from a `path:line: name: text` result line given back to it,
   and from a name after its place (`path:line: name`, `path:A-B: name`, `path:name: name`), without narrowing the
   search to that path. With `pattern`, `calls` in the same request runs too: the hits, then the calls. A path
   given in `calls` is taken as one of `paths`.
 - `readdef --agents`: the lines that tell an agent when to use it.
 - `readdef-mcp`, optional and registered nowhere by itself: an MCP server with one tool, `read`, that runs
-  readdef. `readdef-mcp --agents` prints the lines for an agent that has the tool. Its `initialize` result has
+  readdef. `readdef-mcp --agents` prints the lines for an agent that has the tool, which name Read only for an
+  image, a PDF or a long file that is needed whole. Its `initialize` result has
   `instructions` of at most 250 characters, which say when to search for the tool.
 - The MCP tool reads one non-empty string given for `names`, `locations`, `calls`, `outline` or `paths` as a
   list of that one string (`{"calls": "cleverMerge"}`), not split on commas or spaces beyond what a list
@@ -81,8 +86,9 @@
   per call, as do `READDEF_BIN`, a system without `os.fork`, a readdef_core that cannot be imported and a server
   under which readdef is upgraded.
 - A warning when a printed definition holds code the grammar could not parse (not in C or C++), and a hint that a
-  name not found may be hidden by a syntax error in a file that holds it. The check rides along in searches of at
-  most 2 MB and otherwise runs once over the files whose blocks are printed.
+  name not found may be hidden by a syntax error: in a file where a line with the name lies in unparsed code or one
+  line beside it, and not for a name that is defined outside the paths. The check rides along in searches of at most
+  2 MB and otherwise runs once over the files whose blocks are printed.
 - In Python, that warning is not given for a node whose file the running Python compiles, or whose one logical
   line compiles alone: valid newer syntax the bundled grammar cannot read yet, such as 3.13 type-parameter
   defaults. An older running Python keeps the warning rather than hide a real error.
@@ -118,11 +124,17 @@
 - `REF:path`, `REF:path:LINE`, `REF:path:A-B`: a file as it is at a git revision, where a file argument works
   today — as a `PATH`, the `FILE` of a `FILE:LINE` or range, in `--outline`, and in the MCP tool's `locations`,
   `paths` and `outline`. `REF:path` is relative to the repository root, `REF:./path` to the current folder, as in
-  `git show`. An argument naming an existing file or folder keeps its current meaning. The blob is read with
+  `git show`. An argument naming an existing file or folder keeps its current meaning. Git finds the repository
+  from the current folder, a bare one too; in a folder of a repository the variables that
+  `git rev-parse --local-env-vars` lists, such as `GIT_DIR` and `GIT_OBJECT_DIRECTORY`, do not count. The blob is
+  read with
   `git cat-file` (no textconv, filters or external programs; a partial clone does not fetch, replace objects are
   ignored), and a ref or path starting with `-` is refused. The output headers keep the `REF:path` form; the
   language comes from the suffix, and the same size limit and skipped-file-type rules apply as for a file on
-  disk. One-line errors: unknown revision, path not in that revision, not a git repository, git not found.
+  disk. One-line errors: unknown revision, path not in that revision, not a git repository, git not found, and
+  git's own first reason when it cannot open the repository or read the file, as for another owner or a corrupt
+  object. Without git or a repository, `HEAD:Makefile` gets such a line too, not the usage text, and a mistyped
+  `bin/tool:main` is said to be no file.
 - An option readdef does not know gets one line: the command without it when every argument left is a real name or
   path, else the valid forms, not the whole usage.
 - At most one `tip: <command>` line after the answer, shell-quoted, when a better command exists: a misspelled
@@ -149,7 +161,8 @@
 - The size limit is 24,000 characters; the block that crosses it is finished when the total stays within
   29,000, so a small overflow costs no second call. Outlines of a folder or glob stay within 24,000, and an
   env-set `READDEF_MAX_CHARS` is not passed from about 1,000 up; below that, the lines that say what is left out
-  can pass it.
+  can pass it. The hit lines of `-e` and the listed places that do not fit are named as `FILE:A-B` arguments for the
+  next call in about 1,000 characters at most; the others are counted by file.
 - A `FILE:LINE` far down a definition too large for the limit prints its head and the lines around the one asked.
 - Go closures (`name := func ...`) and blocks that a Rust macro declares, such as `rgtest!(name, ...)`, are found
   by name and outlined.
@@ -265,6 +278,24 @@
 - A Rust `mod` is found beside a folder of its name when other paths are given; a Rust raw identifier is found with
   and without `r#`; a `//!` or `/*!` comment is not printed as the comment of the item below it.
 - A bracket in a Kotlin string no longer cuts a class short.
+- A search gives the same answer in a folder that is no repository, without git, in a repository inside another,
+  in a submodule or a worktree, and below an ignore file: `rg` chooses the files of every folder, running where it
+  reads the ignore files above that folder right. Before, several of these printed `not searched outside the
+  paths: the search failed`, dropped hits in languages that are not read, or were many times slower.
+- `.rgignore` files count for a `NAME` as they do for `-e`, and a git ignore pattern with a `/` in the global
+  file is read from the repository's root, as git reads it, from whatever folder.
+- A file name that is not UTF-8 no longer drops the ignore files of its folder: a name or call lookup does not
+  search that file, and one line says so.
+- When `rg` cannot list the files of a folder, a line says that they are not searched, not that there are none.
+- A folder in no git repository leaves out what its `.gitignore` files and git's global excludes leave out, as in a
+  repository, so a project without `.git` no longer prints what it ignores.
+- `rg`, `git` and `ast-grep`, and a readdef that the server looks up by name, start only from a folder that `PATH`
+  gives as an absolute path. Before, on Windows a program of that name in the working folder could run instead, and
+  elsewhere an empty or relative entry of `PATH` ran one from there.
+- A name pattern such as `*name` no longer crashes where ast-grep walks a folder with C or C++ files.
+- In a repository that is the home folder, a project without `.git` of its own is searched outside the named
+  paths, and a missing path gets its `same name` files, as without any repository.
+- When ast-grep fails in the search for calls outside the named paths, its message is printed, not dropped.
 - Printing many files whole takes time in proportion to their number.
 - Before `--callers`, a path that does not exist no longer prints the other files whole, and a folder spelled like a
   name is said to be taken as a folder.

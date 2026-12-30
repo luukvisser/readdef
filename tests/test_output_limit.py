@@ -842,3 +842,18 @@ def test_many_files_in_many_folders_stay_in_the_limit_and_are_counted(tmp_path, 
     for folder, count in re.findall(r"(pk[\w./-]*) \((\d+)\)", out):
         holds = len(list((tmp_path / folder).rglob("*.py"))) if (tmp_path / folder).is_dir() else 1
         assert int(count) <= holds, out
+
+
+def test_the_lines_to_read_next_are_a_short_list_and_the_hits_beyond_it_are_counted(tmp_path):
+    (tmp_path / "a.py").write_text("send()\n\n" * 3000)
+    (tmp_path / "b.py").write_text("send()\n" * 100)
+    code, out = answer("--call-lines", "send", "a.py", "b.py", cwd=tmp_path)
+    last = out.splitlines()[-1]
+    named = re.search(r"; read next: a\.py:([\d,-]+); number of hits in: a\.py \((\d+)\), b\.py \(100\)$", last)
+    assert code == 0 and named, last
+    assert len(named[1]) < 1000
+    # The list goes on where the printed lines end, and every hit is printed, listed or counted.
+    printed = len(re.findall(r"^a\.py:\d+:send", out, re.MULTILINE))
+    spots = named[1].split(",")
+    assert spots[0] == f"{2 * printed + 1}-{2 * printed + 1}"
+    assert printed + len(spots) + int(named[2]) == 3000

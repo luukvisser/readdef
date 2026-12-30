@@ -156,7 +156,7 @@ def test_a_match_that_cannot_be_read_does_not_stop_the_others(tmp_path):
             f.write(DEFINITION)
     done = readdef("plain", cwd=tmp_path)
     assert done.returncode == 0
-    assert done.stdout.startswith("readdef: cannot read "), done.stdout
+    assert done.stdout.startswith("readdef: not searched: a\ufffd.py (file name is not UTF-8)\n"), done.stdout
     assert "\n== z.py:1-2\n" in done.stdout.replace("== ./", "== "), done.stdout
 
 
@@ -196,6 +196,7 @@ def test_an_ignore_file_above_the_target_of_a_linked_folder_counts(tmp_path):
     subprocess.run(["git", "init", "-q"], cwd=tmp_path / "repo", check=True)
     (tmp_path / "repo" / ".gitignore").write_text("/sub/deep/*.py\n")
     (tmp_path / "repo" / "sub" / "deep" / "x.py").write_bytes(DEFINITION)
+    (tmp_path / "repo" / "sub" / "kept.py").write_text("")  # else all of the named folder is ignored, and searched
     (tmp_path / "link").symlink_to(tmp_path / "repo" / "sub")
     assert readdef("plain", "link", cwd=tmp_path).returncode == 1
 

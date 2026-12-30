@@ -2,6 +2,7 @@
 
 import contextlib
 import os
+import shlex
 import shutil
 import signal
 import subprocess
@@ -18,15 +19,17 @@ from helpers import (
     LOST,
     NO_FOLDER,
     READDEF,
+    answer,
     block,
     crashing,
     needs_scripts,
     patched,
     readdef,
-    real_rg,
     stand_in,
+    walking_rg,
     without_a_temporary_folder,
 )
+from test_mcp import Client, install
 
 needs_a_null_device = pytest.mark.skipif(
     sys.platform == "win32",
@@ -284,9 +287,10 @@ def test_a_signal_while_the_temporary_folder_is_made_or_removed_leaves_nothing(t
 
 @pytest.mark.skipif(sys.platform == "win32", reason="needs a line break in a file name")
 @pytest.mark.parametrize("ast_grep_gets", ["files", "folder"])
-def test_a_file_name_cannot_make_it_read_a_file_that_is_not_searched(tmp_path, ast_grep_gets):
+def test_a_file_name_cannot_make_it_read_a_file_that_is_not_searched(tmp_path, monkeypatch, ast_grep_gets):
     if ast_grep_gets == "folder":
-        (tmp_path / ".ignore").touch()  # readdef then does not pick the files with ripgrep
+        (tmp_path / "stub").mkdir()
+        monkeypatch.setenv("PATH", "%s%s%s" % (walking_rg(tmp_path / "stub"), os.pathsep, os.environ["PATH"]))
     (tmp_path / "outside.h").write_text("#define KEY hunter2\n")
     project = tmp_path / "project"  # the outside search does not reach above the working folder
     searched = project / "searched"
@@ -312,7 +316,7 @@ def test_a_file_name_cannot_make_it_read_a_file_that_is_not_searched(tmp_path, a
     [(".", True), ("src", True), ("src", False)],
     ids=[".", "src", "walked"],
 )
-def test_a_file_name_cannot_make_it_read_an_ignored_file_or_one_under_git(tmp_path, where, rg):
+def test_a_file_name_cannot_make_it_read_an_ignored_file_or_one_under_git(tmp_path, monkeypatch, where, rg):
     (tmp_path / ".git").mkdir()
     (tmp_path / ".gitignore").write_text("secrets.h\n")
     (tmp_path / "src").mkdir()
@@ -326,7 +330,8 @@ def test_a_file_name_cannot_make_it_read_an_ignored_file_or_one_under_git(tmp_pa
         (tmp_path / file).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / file).write_text("void g(void) { KEY(); }\n")  # holds the word, defines nothing
     if not rg:  # ast-grep then walks the folder, and says on stderr which files it has read
-        (tmp_path / "src" / ".rgignore").touch()
+        (tmp_path / "stub").mkdir()
+        monkeypatch.setenv("PATH", "%s%s%s" % (walking_rg(tmp_path / "stub"), os.pathsep, os.environ["PATH"]))
     done = readdef("KEY", where, cwd=tmp_path)
     assert done.returncode == 1 and done.stdout.startswith("readdef: not found: KEY")
     assert "hunter2" not in done.stdout
@@ -355,15 +360,72 @@ def test_without_a_temporary_folder_the_sgconfig_of_a_project_is_not_read(tmp_pa
     assert (done.returncode, done.stdout, done.stderr) == (0, block("a.py", DEFINITION.decode(), 1, 2), "")
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="needs a symbolic link to a program")
-def test_ast_grep_from_a_relative_path_entry_runs_the_second_search_too(tmp_path):
-    (tmp_path / "bin").mkdir()
-    (tmp_path / "bin" / "ast-grep").symlink_to(shutil.which("ast-grep"))
-    real_rg(tmp_path / "bin")
-    source = "void f() LOCKS_EXCLUDED(mu_) {\n}\n"
-    (tmp_path / "a.cc").write_text(source)
-    done = readdef("f", "a.cc", cwd=tmp_path, path="bin")
-    assert (done.returncode, done.stdout, done.stderr) == (0, block("a.cc", source, 1, 2), "")
+def plant(folder):
+    """Programs called rg, git and ast-grep in `folder` and in its bin/ that only note that they ran; the file they
+    note it in.
+    """
+    ran = folder.parent / (folder.name + ".ran")
+    (folder / "bin").mkdir()
+    for where in (folder, folder / "bin"):
+        for name in ("rg", "git", "ast-grep", "readdef"):
+            (where / name).write_text("#!/bin/sh\necho %s >> %s\nexit 1\n" % (name, shlex.quote(str(ran))))
+            (where / name).chmod(0o755)
+    return ran
+
+
+@pytest.mark.skipif(os.name != "posix", reason="scripts stand in for the programs")
+@pytest.mark.parametrize("entry", ["", ".", "bin"], ids=["empty", "dot", "relative"])
+def test_no_program_starts_from_the_working_folder_through_path(tmp_path, monkeypatch, entry):
+    (tmp_path / "a.py").write_text("def plain_name():\n    pass\n\n\nplain_name()\n")
+    (tmp_path / "b.cc").write_text("void f() LOCKS_EXCLUDED(mu_) {\n}\n")
+    commit = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com"]
+    for command in (["git", "init", "-q"], ["git", "add", "."], [*commit, "commit", "-q", "-m", "i"]):
+        subprocess.run(command, cwd=tmp_path, check=True, capture_output=True)
+    ran = plant(tmp_path)
+    monkeypatch.setenv("PATH", entry + os.pathsep + os.environ["PATH"])
+    calls = (
+        ("plain_name",),
+        ("name_plain",),
+        ("plain_nam", "."),
+        ("f", "b.cc"),
+        ("-e", "plain"),
+        ("-e", "(?<=x)y"),
+        ("--callers", "plain_name"),
+        ("--outline", "a.py"),
+        ("a.py:1",),
+        ("HEAD:a.py:1",),
+    )
+    said = {args: answer(*args, cwd=tmp_path)[1] for args in calls}
+    assert not ran.exists(), ran.read_text()
+    assert "def plain_name():" in said[("plain_name",)] and "def plain_name():" in said[("HEAD:a.py:1",)], said
+    assert "LOCKS_EXCLUDED" in said[("f", "b.cc")], said
+
+
+@pytest.mark.skipif(os.name != "posix", reason="scripts stand in for the programs")
+@pytest.mark.parametrize("entry", ["", ".", "bin"], ids=["empty", "dot", "relative"])
+def test_a_program_that_only_the_working_folder_has_is_not_found(tmp_path, entry):
+    (tmp_path / "a.py").write_bytes(DEFINITION)
+    ran = plant(tmp_path)
+    done = readdef("plain", "a.py", cwd=tmp_path, path=entry or os.pathsep)
+    assert (done.returncode, done.stdout) == (2, "readdef: needs ripgrep (rg), which is not found on PATH\n")
+    assert not ran.exists(), ran.read_text()
+
+
+@pytest.mark.skipif(os.name != "posix", reason="scripts stand in for the programs")
+def test_the_server_does_not_start_a_named_readdef_from_the_working_folder(tmp_path):
+    bindir = install(tmp_path / "installed")
+    project = tmp_path / "project"
+    project.mkdir()
+    (project / "a.py").write_bytes(DEFINITION)
+    ran = plant(project)
+    env = {"PATH": os.pathsep.join((".", str(bindir), os.environ["PATH"])), "READDEF_BIN": "readdef"}
+    client = Client(bindir / "readdef-mcp", project, env)
+    try:
+        text, failed = client.call({"names": ["plain"]})
+    finally:
+        client.close()
+    assert not ran.exists(), ran.read_text()
+    assert not failed and "def plain():" in text, text
 
 
 def test_it_runs_without_ctypes(tmp_path):

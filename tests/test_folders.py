@@ -51,13 +51,22 @@ def test_output_that_cannot_be_written_is_an_error(tmp_path, lines):
 
 @pytest.mark.parametrize(
     ("file", "target", "folders"),
-    [("a.py", "a.py", 0), ("a.h", "a.h", 1), ("a.c", "a.c", 1), ("tool", "tool", 1), ("w/a.py", "w", 1)],
+    [
+        ("a.py", "a.py", 0),
+        ("a.h", "a.h", 1),
+        ("a.c", "a.c", 1),
+        ("tool", "tool", 1),
+        pytest.param("w/a.py", "w", 1, marks=needs_scripts),
+    ],
     ids=["named", "header", "c", "script", "walked"],
 )
 def test_a_temporary_folder_is_made_only_for_what_needs_one(tmp_path, file, target, folders):
     (tmp_path / file).parent.mkdir(exist_ok=True)
     (tmp_path / file).write_text("#!/usr/bin/env python3\n" if file == "tool" else "")
-    (tmp_path / ".ignore").write_text("")  # above a folder, so that ast-grep walks it
+    path = os.environ["PATH"]
+    if "/" in file:  # the folder, which ast-grep walks here
+        (tmp_path / "bin").mkdir()
+        path = "%s%s%s" % (walking_rg(tmp_path / "bin"), os.pathsep, path)
     before = sorted(tmp_path.rglob("*"))
     code = (
         "import runpy, sys; "
@@ -68,7 +77,7 @@ def test_a_temporary_folder_is_made_only_for_what_needs_one(tmp_path, file, targ
     done = subprocess.run(
         [sys.executable, "-I", "-c", code, str(READDEF), "plain", target],
         cwd=tmp_path,
-        env={**os.environ, "TMPDIR": str(tmp_path)},
+        env={**os.environ, "TMPDIR": str(tmp_path), "PATH": path},
         capture_output=True,
         text=True,
         check=False,
@@ -139,36 +148,20 @@ def test_names_beside_the_folder_that_read_as_globs_leave_it_in(tmp_path, monkey
         ("repo", "sub", {"repo/.gitignore": "sub/d/x.py\n"}),
         ("repo", "sub", {"repo/.gitignore": "*.py\n!sub/a.py\n"}),
         ("repo", "sub", {"repo/.git/info/exclude": "/sub/d/x.py\n"}),
-        # ast-grep does not read these.
-        ("repo", "sub", {"repo/.rgignore": "x.py\n"}),
-        ("repo", "sub", {"repo/sub/.rgignore": "d/\n"}),
-        ("repo", "sub", {"repo/sub/d/.rgignore": "x.py\n"}),
         # A folder that is left out is searched all the same when it is asked for.
         ("repo", "sub", {"repo/.gitignore": "sub/\n"}),
         ("repo", "sub/d", {"repo/.gitignore": "sub/\n"}),
         ("repo", "sub", {".ignore": "repo/sub/d/x.py\n"}),
         ("repo", "sub", {".gitignore": "repo/sub/d/x.py\n"}),
-        # Git's global file is read from the current folder.
-        ("repo/sub", ".", {"home/.config/git/ignore": "/d/x.py\n"}),
-        ("repo/sub", ".", {"home/.config/git/ignore": "**/sub/d/x.py\n"}),
-        ("repo/sub", ".", {"home/.config/git/ignore": "**/s?b/d/x.py\n"}),
-        ("repo/sub", ".", {"home/.gitconfig": "[core]\n\texcludesFile = ~/no\n", "home/no": "d/x.py\n"}),
     ],
     ids=[
         "anchored",
         "negated",
         "exclude",
-        "rgignore-root",
-        "rgignore-on-the-way",
-        "rgignore-below",
         "folder-ignored",
         "above-ignored",
         "ignore-above-the-repository",
         "gitignore-above-the-repository",
-        "global",
-        "global-anywhere",
-        "global-wildcard",
-        "global-configured",
     ],
 )
 def test_a_folder_of_a_repository_reads_as_a_walk_does(tmp_path, monkeypatch, cwd, folder, files):
@@ -176,21 +169,33 @@ def test_a_folder_of_a_repository_reads_as_a_walk_does(tmp_path, monkeypatch, cw
     same_as_a_walk(tmp_path, tmp_path / cwd, "plain", folder)
 
 
+@pytest.mark.parametrize("file", [".rgignore", "sub/.rgignore", "sub/d/.rgignore"])
+def test_an_rgignore_file_counts_for_a_name_as_for_a_pattern(tmp_path, monkeypatch, file):
+    repository(tmp_path, monkeypatch, {"repo/" + file: "x.py\n"})
+    for args in (("plain",), ("-e", "def plain")):
+        out = readdef(*args, "sub", cwd=tmp_path / "repo").stdout
+        assert "sub/a.py" in out and "x.py" not in out, out
+
+
 @pytest.mark.parametrize(
-    ("cwd", "folder", "pattern"),
+    "files",
     [
-        ("repo", "sub", "/d/x.py\n"),
-        ("repo/sub", ".", "**/.claude/settings.local.json\n"),
-        ("repo/sub", ".", "x.log\nbuild/\n"),
+        {"home/.config/git/ignore": "/sub/d/x.py\n"},
+        {"home/.config/git/ignore": "/d/x.py\n"},
+        {"home/.config/git/ignore": "**/sub/d/x.py\n"},
+        {"home/.config/git/ignore": "**/s?b/d/x.py\n"},
+        {"home/.config/git/ignore": "x.log\nbuild/\n"},
+        {"home/.gitconfig": "[core]\n\texcludesFile = ~/no\n", "home/no": "d/x.py\n"},
     ],
-    ids=["from-the-root", "anywhere", "not-anchored"],
+    ids=["anchored", "of-no-file", "anywhere", "wildcard", "not-anchored", "configured"],
 )
-def test_a_global_ignore_file_that_reads_the_same_leaves_the_choice_to_ripgrep(
-    tmp_path, monkeypatch, cwd, folder, pattern
-):
-    repository(tmp_path, monkeypatch, {"home/.config/git/ignore": pattern})
-    assert chosen_by_ripgrep(monkeypatch, tmp_path / cwd, [folder]) is not None
-    same_as_a_walk(tmp_path, tmp_path / cwd, "plain", folder)
+def test_a_global_ignore_file_is_read_as_git_reads_it_from_any_folder(tmp_path, monkeypatch, files):
+    repository(tmp_path, monkeypatch, files)
+    command = ["git", "ls-files", "--others", "--exclude-standard", "--", "sub"]
+    kept = subprocess.run(command, cwd=tmp_path / "repo", capture_output=True, text=True, check=True).stdout.split()
+    for cwd, folder in (("repo", "sub"), ("repo/sub", ".")):
+        read = chosen_by_ripgrep(monkeypatch, tmp_path / cwd, [folder])
+        assert [os.path.relpath(tmp_path / cwd / file, tmp_path / "repo").replace(os.sep, "/") for file in read] == kept
 
 
 def test_a_hint_in_a_folder_of_a_repository_names_no_ignored_file(tmp_path, monkeypatch):
@@ -346,7 +351,7 @@ def test_a_folder_that_ast_grep_gets_whole_and_crashes_on_is_not_searched_and_no
     git.chmod(0o755)
     tree(tmp_path, {"src/a.py": DEFINITION, "src/bad.py": b"# crash_marker\n"})
     (tmp_path / ".git").mkdir()
-    (tmp_path / "src" / ".rgignore").touch()  # ripgrep might then leave out more than ast-grep
+    walking_rg(tmp_path / "bin")
     path += os.pathsep + os.environ["PATH"]
     done = readdef("plain", "src", cwd=tmp_path, path=path)
     expected = NOT_LISTED % "src" + "readdef: not found: plain (a folder was not searched)\n"

@@ -158,7 +158,8 @@ def test_the_size_limit_holds(tmp_path, monkeypatch):
 
 
 # One sample per language: a call of `target` in a function, and the word in a comment and a string outside any
-# function, which are not calls and so print nothing. The whole output is compared.
+# function, which are not calls. The comment prints nothing; a plain string of JavaScript, TypeScript, Kotlin and bash
+# is read as code, so its line is listed apart from the calls. The whole output is compared.
 SAMPLES = {
     "a.js": (
         """\
@@ -174,6 +175,8 @@ function caller() {
 4:function caller() {
 5:  return target(1) + obj.target(2);
 6:}
+readdef: 1 line with target not listed as calls, imports included:
+a.js:2:const s = "target(8) in a string";
 """,
     ),
     "a.ts": (
@@ -193,6 +196,8 @@ class Thing { method(): number { return 1; } }
 5:  const t = new Thing();
 6:  return target(1) + t.method();
 7:}
+readdef: 1 line with target not listed as calls, imports included:
+a.ts:2:const s = "target(8) in a string";
 """,
     ),
     "a.tsx": (
@@ -209,6 +214,8 @@ export function Widget() {
 4:export function Widget() {
 5:  return <div>{target(1)}</div>;
 6:}
+readdef: 1 line with target not listed as calls, imports included:
+a.tsx:2:const s = "target(8) in a string";
 """,
     ),
     "a.go": (
@@ -310,6 +317,8 @@ fun caller(): Int {
 4:fun caller(): Int {
 5:    return target(1) + t.target(2)
 6:}
+readdef: 1 line with target not listed as calls, imports included:
+a.kt:2:const val s = "target(8) in a string"
 """,
     ),
     "a.sh": (
@@ -327,6 +336,8 @@ caller() {
 5:caller() {
 6:  target 1
 7:}
+readdef: 1 line with target not listed as calls, imports included:
+a.sh:3:s="target 8 in a string"
 """,
     ),
 }
@@ -336,7 +347,6 @@ caller() {
 def test_one_language(name, tmp_path):
     source, expected = SAMPLES[name]
     (tmp_path / name).write_text(source)
-    # The comment and the string outside any function are not calls: nothing prints for them.
     assert answer("--callers", "target", name, cwd=tmp_path) == (0, expected)
 
 
@@ -378,7 +388,8 @@ def test_a_call_through_a_macro_in_rust_is_not_seen(tmp_path):
         "}\n"
         "fn target(a: i32) -> i32 { a }\n"
     )
-    # `t!()` is a macro invocation, not a call expression; the call inside the macro is not read either.
+    # `t!()` is a macro invocation, not a call expression; the call inside the macro is not read either, and its
+    # line is listed apart from the calls.
     assert answer("--callers", "target", "a.rs", cwd=tmp_path) == (
         0,
         """\
@@ -387,6 +398,8 @@ def test_a_call_through_a_macro_in_rust_is_not_seen(tmp_path):
 3:    t!();
 4:    target(2)
 5:}
+readdef: 1 line with target not listed as calls, imports included:
+a.rs:1:macro_rules! t { () => { target(1) } }
 """,
     )
 
@@ -419,7 +432,13 @@ def test_call_lines_skips_rust_macro_bodies_and_go_generic_calls(tmp_path):
         'fn target() {}\nfn caller() {\n    target();\n    let v = vec![target()];\n    println!("{}", target());\n}\n'
     )
     # A call inside a macro invocation's token tree is not a call expression.
-    assert answer("--call-lines", "target", "a.rs", cwd=tmp_path) == (0, "a.rs:3: caller:     target();\n")
+    assert answer("--call-lines", "target", "a.rs", cwd=tmp_path) == (
+        0,
+        "a.rs:3: caller:     target();\n"
+        "readdef: 2 lines with target not listed as calls, imports included:\n"
+        "a.rs:4: caller:     let v = vec![target()];\n"
+        'a.rs:5: caller:     println!("{}", target());\n',
+    )
     (tmp_path / "b.go").write_text(
         "package main\n\n"
         "func target[T any](x T) T { return x }\n\n"
@@ -430,6 +449,8 @@ def test_call_lines_skips_rust_macro_bodies_and_go_generic_calls(tmp_path):
     assert answer("--call-lines", "target", "b.go", cwd=tmp_path) == (
         0,
         "b.go:6: caller:     target(1)\n"
+        "readdef: 1 line with target not listed as calls, imports included:\n"
+        "b.go:7: caller:     target[int](2)\n"
         "readdef: target has calls outside the given paths, in 1 file, such as a.rs (not printed)\n",
     )
 
@@ -744,3 +765,227 @@ def test_the_references_of_a_name_come_after_the_calls_of_another(tmp_path):
         "a.py:8:run()\nreaddef: no call found: LIMIT; referenced without a call:\na.py:5: run:     return LIMIT\n"
     )
     assert answer("--call-lines", "LIMIT,run", "a.py", cwd=tmp_path) == (0, expected)
+
+
+# The TypeScript grammar reads type arguments after an operator as a call of the whole: `await send<T>(1)` calls
+# `await send`. Each line is one statement, and all but the last three call `send`.
+WRAPPED = """\
+await send<T>(1);
+await client.send<T>(2);
+!send<T>(3);
+!!send<T>(4);
+typeof send<T>(5);
+void send<T>(6);
+delete send<T>(7);
+-send<T>(8);
+!await send<T>(9);
+a + send<T>(10);
+a ?? await send<T>(11);
+x = y && !await a.b.send<T>(12);
+++send<T>(13);
+send!(14);
+send!!(15);
+send!<T>(16);
+await send!<T>(17);
+a.send!(18);
+a + send!<T>(19);
+(send as any)(20);
+(a.send as any)(21);
+(send satisfies F)(22);
+((send as unknown) as F)(23);
+(send)(24);
+(send!)(25);
+(await send)<T>(26);
+new (send as any)(27);
+await send(other!, await other<T>(28));
+other(send)(29);
+send(x)!(30);
+"""
+
+
+@pytest.mark.parametrize("suffix", ["ts", "tsx"])
+def test_a_typescript_call_is_listed_with_what_the_grammar_puts_around_its_name(tmp_path, suffix):
+    (tmp_path / f"a.{suffix}").write_text(WRAPPED)
+    lines = WRAPPED.splitlines()
+    listed = [n for n in range(1, len(lines) + 1) if n != 29]  # line 29 passes send, and calls what other() gives
+    expected = "".join(f"a.{suffix}:{n}:{lines[n - 1]}\n" for n in listed)
+    expected += f"readdef: 1 line with send not listed as calls, imports included:\na.{suffix}:29:{lines[28]}\n"
+    assert answer("--call-lines", "send", f"a.{suffix}", cwd=tmp_path) == (0, expected)
+
+
+def test_a_javascript_call_of_a_name_in_parentheses_is_listed(tmp_path):
+    (tmp_path / "a.js").write_text("(send)(1);\n(client.send)(2);\nother(send)(3);\n")
+    assert answer("--call-lines", "send", "a.js", cwd=tmp_path) == (
+        0,
+        "a.js:1:(send)(1);\na.js:2:(client.send)(2);\n"
+        "readdef: 1 line with send not listed as calls, imports included:\na.js:3:other(send)(3);\n",
+    )
+
+
+def test_a_java_constructor_with_type_arguments_is_a_call(tmp_path):
+    made = [
+        "new Thing<>();",
+        "new Thing<String>();",
+        "new Outer.Thing<>();",
+        "new a.b.Thing<Map<K, V>>() {};",
+        "new Box<Thing>();",  # a Box, not a Thing
+        "new Thing<String>.Part();",  # a Part
+        "outer.new Thing<>();",
+    ]
+    (tmp_path / "A.java").write_text("class A {\n  void f() {\n    " + "\n    ".join(made) + "\n  }\n}\n")
+    expected = "".join(f"A.java:{n}: f:     {made[n - 3]}\n" for n in (3, 4, 5, 6, 9))
+    expected += "readdef: 2 lines with Thing not listed as calls, imports included:\n"
+    expected += "".join(f"A.java:{n}: f:     {made[n - 3]}\n" for n in (7, 8))
+    assert answer("--call-lines", "Thing", "A.java", cwd=tmp_path) == (0, expected)
+
+
+def test_a_cpp_new_expression_is_a_call(tmp_path):
+    made = [
+        "new Thing();",
+        "new Thing;",
+        "new Thing<int>();",
+        "new ns::Thing();",
+        "new a::b::Thing<int>{1};",
+        "new ::Thing();",
+        "new (buffer) Thing(1);",
+        "new Thing[3];",
+        "new Box<Thing>();",  # a Box, not a Thing
+        "new Thing::Part();",  # a Part
+    ]
+    (tmp_path / "a.cc").write_text("void f() {\n  " + "\n  ".join(made) + "\n}\n")
+    expected = "".join(f"a.cc:{n}: f:   {made[n - 2]}\n" for n in range(2, 10))
+    expected += "readdef: 2 lines with Thing not listed as calls, imports included:\n"
+    expected += "".join(f"a.cc:{n}: f:   {made[n - 2]}\n" for n in (10, 11))
+    assert answer("--call-lines", "Thing", "a.cc", cwd=tmp_path) == (0, expected)
+
+
+PASSED = """\
+from mod import send
+
+
+def send(x):
+    return x
+
+
+def f(queue):
+    send(1)
+    queue.put(send)
+    # send in a comment
+    return "send in a string"
+
+
+HANDLERS = [send]
+"""
+
+
+def test_the_lines_that_have_a_called_name_otherwise_are_listed_after_its_calls(tmp_path):
+    (tmp_path / "a.py").write_text(PASSED)
+    # Not the call, the definition, the comment or the string; the import last.
+    also = (
+        "readdef: 3 lines with send not listed as calls, imports included:\n"
+        "a.py:10: f:     queue.put(send)\n"
+        "a.py:15:HANDLERS = [send]\n"
+        "a.py:1:from mod import send\n"
+    )
+    assert answer("--call-lines", "send", "a.py", cwd=tmp_path) == (0, "a.py:9: f:     send(1)\n" + also)
+    assert answer("--callers", "send", "a.py", cwd=tmp_path) == (0, block("a.py", PASSED, 8, 12) + also)
+
+
+@pytest.mark.parametrize("others", [10, 11])
+def test_more_than_ten_other_lines_of_a_called_name_are_counted_with_one_of_them(tmp_path, others):
+    lines = ["send(0)", *[f"queue{n}.put(send)" for n in range(others)]]
+    (tmp_path / "a.py").write_text("\n".join(lines) + "\n")
+    if others == 10:
+        also = "readdef: 10 lines with send not listed as calls, imports included:\n"
+        also += "".join(f"a.py:{n}:{lines[n - 1]}\n" for n in range(2, 12))
+    else:
+        also = "readdef: 11 lines with send not listed as calls, imports included, such as a.py:2\n"
+    assert answer("--call-lines", "send", "a.py", cwd=tmp_path) == (0, "a.py:1:send(0)\n" + also)
+
+
+def test_the_name_of_a_call_of_several_lines_is_no_other_line(tmp_path):
+    # The call starts on line 2 and is listed there; its name is on line 3, after characters of two and four bytes.
+    (tmp_path / "a.py").write_text('def f(client):\n    return (client\n            ["\u00e9\U0001f600"].send(1))\n')
+    assert answer("--call-lines", "send", "a.py", cwd=tmp_path) == (0, "a.py:2: f:     return (client\n")
+
+
+def test_each_name_of_one_search_has_its_own_other_lines(tmp_path):
+    (tmp_path / "a.py").write_text("send(1)\nqueue.put(send)\nqueue.put(stop)\n")
+    assert answer("--call-lines", "send,stop", "a.py", cwd=tmp_path) == (
+        0,
+        "a.py:1:send(1)\n"
+        "readdef: no call found: stop; referenced without a call:\n"
+        "a.py:3:queue.put(stop)\n"
+        "readdef: 1 line with send not listed as calls, imports included:\n"
+        "a.py:2:queue.put(send)\n",
+    )
+
+
+def test_no_other_lines_are_listed_after_a_call_list_that_is_cut(tmp_path, monkeypatch):
+    calls = "".join(f"send({n})\n" for n in range(300))
+    (tmp_path / "a.py").write_text(calls + "queue.put(send)\n")
+    # Cut by size.
+    _, out = capped("--call-lines", "send", "a.py", cwd=tmp_path, cap=300, monkeypatch=monkeypatch)
+    assert "not listed as calls" not in out
+    monkeypatch.delenv("READDEF_MAX_CHARS")
+    # Cut by --callers, which over 250 lines counts the hits past the first 50 instead of printing them.
+    code, out = answer("--callers", "send", "a.py", cwd=tmp_path)
+    assert "hits left out: 250" in out
+    assert "not listed as calls" not in out
+    # Whole with --call-lines: there the other line follows.
+    code, out = answer("--call-lines", "send", "a.py", cwd=tmp_path)
+    assert (code, out.splitlines()[-2:]) == (
+        0,
+        ["readdef: 1 line with send not listed as calls, imports included:", "a.py:301:queue.put(send)"],
+    )
+
+
+def test_the_other_lines_take_only_the_room_that_the_calls_leave_under_the_limit(tmp_path, monkeypatch):
+    body = "".join(f"    v{n} = {n}  # {'x' * 100}\n" for n in range(12))
+    others = "".join(f"keep{n} = [send]  # {'y' * 100}\n" for n in range(10))
+    (tmp_path / "a.py").write_text(f"def g():\n{body}    send()\n\n\n{others}")
+    # No room for the ten lines beside the block of the call: one line stands for them.
+    code, out = capped("--callers", "send", "a.py", cwd=tmp_path, cap=3000, monkeypatch=monkeypatch)
+    assert code == 0 and "    send()\n" in out and "over 3000" not in out, out
+    assert out.endswith("\nreaddef: 10 lines with send not listed as calls, imports included, such as a.py:17\n"), out
+    # No room for that line either.
+    code, out = capped("--callers", "send", "a.py", cwd=tmp_path, cap=2000, monkeypatch=monkeypatch)
+    assert code == 0 and "    send()\n" in out and "over 2000" not in out, out
+    assert "not listed as calls" not in out, out
+
+
+def test_the_other_lines_follow_a_list_of_more_than_50_calls_that_is_whole(tmp_path):
+    (tmp_path / "a.py").write_text("".join(f"send({n})\n" for n in range(60)) + "queue.put(send)\n")
+    code, out = answer("--callers", "send", "a.py", cwd=tmp_path)
+    assert (code, out.splitlines()[-3:]) == (
+        0,
+        [
+            "a.py:60:send(59)",
+            "readdef: 1 line with send not listed as calls, imports included:",
+            "a.py:61:queue.put(send)",
+        ],
+    )
+
+
+def test_a_cpp_new_of_an_elaborated_type_is_a_call(tmp_path):
+    (tmp_path / "a.cc").write_text("void f() {\n  new struct Thing();\n  new class Thing;\n}\n")
+    assert answer("--call-lines", "Thing", "a.cc", cwd=tmp_path) == (
+        0,
+        "a.cc:2: f:   new struct Thing();\na.cc:3: f:   new class Thing;\n",
+    )
+
+
+def test_the_other_lines_leave_room_for_every_name_with_calls_outside_the_paths(tmp_path, monkeypatch):
+    names = [f"send{n:02}" for n in range(12)]
+    calls = "".join(f"{name}()\n" for name in names)
+    others = "".join(f"keep{n} = [{name}]  # {'y' * 60}\n" for n, name in enumerate(names))
+    (tmp_path / "sub").mkdir()
+    (tmp_path / "sub" / "a.py").write_text(calls + others)
+    (tmp_path / "outer.py").write_text(calls)
+    code, out = capped("--call-lines", ",".join(names), "sub", cwd=tmp_path, cap=2200, monkeypatch=monkeypatch)
+    assert code == 0 and "over 2200" not in out, out
+    assert out.count("has calls outside the given paths") == 12, out
+    lines = out.splitlines()
+    for at, line in enumerate(lines):
+        if line.endswith("imports included:"):
+            assert lines[at + 1].startswith("sub/a.py:"), out

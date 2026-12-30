@@ -837,6 +837,9 @@ def test_agents_prints_the_text_that_the_docs_show(command, tree):
     done = subprocess.run([str(command), "--agents"], cwd=tree, capture_output=True, text=True, check=False, timeout=60)
     assert (done.returncode, done.stderr) == (0, "")
     assert "```markdown\n%s```\n" % done.stdout in (ROOT / "docs" / "agents.md").read_text(encoding="utf-8")
+    # A file that is about to be edited is read like any other: Read is named for what readdef cannot print well.
+    assert "image or PDF" in done.stdout
+    assert "edit" not in done.stdout
     assert (
         done.stdout
         != subprocess.run(
@@ -1384,3 +1387,32 @@ def test_a_line_or_range_in_names_is_read_as_a_location(client):
     for place in ("sample.py:7", "sample.py:6-8"):
         assert client.call({"names": [place]}) == client.call({"locations": [place]})
         assert client.call({"names": [place], "paths": ["sample.py"]}) == client.call({"locations": [place]})
+
+
+def test_a_server_without_a_core_beside_it_runs_the_named_readdef(tree, tmp_path):
+    lone = tmp_path / "lone"
+    lone.mkdir()
+    for name in ("readdef_mcp.py", "readdef_start.py"):
+        shutil.copy(ROOT / "src" / name, lone)
+    (lone / "readdef_core.py").write_text("raise ImportError('no core here')\n")
+    command = lone / "readdef-mcp"
+    command.write_text(
+        "#!%s\nimport sys\nsys.path.insert(0, %r)\nfrom readdef_start import mcp\nsys.exit(mcp())\n"
+        % (sys.executable, str(lone))
+    )
+    command.chmod(0o755)
+    (tmp_path / "bin").mkdir()
+    stub(tmp_path / "bin" / "named-readdef", 'echo "ran: $*"')
+    client = Client(command, tree, env={"PATH": str(tmp_path / "bin"), "READDEF_BIN": "named-readdef"})
+    try:
+        for arguments, ran in (
+            ({"outline": ["sample.py"]}, "--outline sample.py"),
+            ({"names": ["greet"], "paths": ["sample.py"]}, "greet sample.py"),
+            ({"names": ["sample.py:greet"], "paths": ["."]}, "sample.py:greet"),
+            ({"names": ["sample.py:1.2.3"]}, "sample.py:1.2.3"),
+        ):
+            text, failed = client.call(arguments)
+            assert not failed, text
+            assert f"ran: {ran}\n" in text + "\n", (arguments, text)
+    finally:
+        client.close()
