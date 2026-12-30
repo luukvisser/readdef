@@ -126,8 +126,8 @@ Tool: lazy by default, called through the built-in `call_mcp_tool` (server `read
 
 `readdef-mcp`, installed with readdef, is an MCP server with one tool, `read`, that runs readdef. Installing
 registers nothing. It is the default way to use readdef. On Claude Haiku's lookup questions it cost less than
-the command (33 % against 24 % cheaper than reading without readdef; on whole tasks no saving is shown), and with
-`READDEF_STAY_ALIVE=1` it answers faster (24 ms against 59 ms in a named file, on an earlier build).
+the command (33 % against 24 % cheaper than reading without readdef; on whole tasks no saving is shown), and it
+answers faster (24 ms against 59 ms in a named file, on an earlier build).
 
 In Claude Code, register it under the name `readdef`, so that the tool is `mcp__readdef__read`:
 

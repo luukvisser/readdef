@@ -119,9 +119,10 @@ def tree(tmp_path):
     return folder
 
 
-@pytest.fixture
-def client(command, tree):
-    instance = Client(command, tree)
+@pytest.fixture(params=[{}, {"READDEF_STAY_ALIVE": "0"}], ids=["fork", "subprocess"])
+def client(command, tree, request):
+    """One server per backend; without os.fork both are the subprocess one."""
+    instance = Client(command, tree, request.param)
     yield instance
     instance.close()
 
@@ -796,10 +797,11 @@ def test_the_readdef_beside_the_command_runs_unless_another_is_named(command, tr
         assert expected in text
 
 
-def call_with_pythonpath(command, tree):
+def call_with_pythonpath(command, tree, stay_alive):
     """The result of one call to a server whose environment has the searched folder in PYTHONPATH."""
     env = {key: value for key, value in os.environ.items() if not key.startswith("READDEF_")}
     env["PYTHONPATH"] = "."
+    env["READDEF_STAY_ALIVE"] = stay_alive
     call = {"jsonrpc": "2.0", "id": 1, "method": "tools/call"}
     call["params"] = {"name": "read", "arguments": {"names": ["greet"], "paths": ["sample.py"]}}
     done = subprocess.run(
@@ -816,18 +818,20 @@ def call_with_pythonpath(command, tree):
     return json.loads(done.stdout)["result"]
 
 
-def test_a_module_of_the_searched_folder_does_not_stand_for_one_of_python(command, tree):
+@pytest.mark.parametrize("stay_alive", ["0", "1"])
+def test_a_module_of_the_searched_folder_does_not_stand_for_one_of_python(command, tree, stay_alive):
     # Modules that the server or readdef import and that a start of Python does not.
     for name in ("json", "subprocess", "selectors", "bisect", "readdef_mcp", "readdef_core"):
         (tree / (name + ".py")).write_text("raise SystemExit('a module of the project was imported')\n")
-    result = call_with_pythonpath(command, tree)
+    result = call_with_pythonpath(command, tree, stay_alive)
     assert (result["isError"], "def greet(name):" in result["content"][0]["text"]) == (False, True), result
 
 
-def test_the_started_readdef_does_not_get_pythonpath(command, tree):
+@pytest.mark.parametrize("stay_alive", ["0", "1"])
+def test_the_started_readdef_does_not_get_pythonpath(command, tree, stay_alive):
     # A start of Python runs sitecustomize before any line of readdef: the server's own start does, its readdef's not.
     (tree / "sitecustomize.py").write_text("with open('starts', 'a') as log:\n    print('start', file=log)\n")
-    assert not call_with_pythonpath(command, tree)["isError"]
+    assert not call_with_pythonpath(command, tree, stay_alive)["isError"]
     assert (tree / "starts").read_text() == "start\n"
 
 

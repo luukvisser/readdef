@@ -1,4 +1,4 @@
-"""readdef-mcp with READDEF_STAY_ALIVE=1, a forked worker per call, and the calls side by side in both modes."""
+"""readdef-mcp's stay-alive backend, a forked worker per call, the default, and the calls side by side in both."""
 
 import contextlib
 import json
@@ -20,6 +20,7 @@ pytestmark = [
     pytest.mark.skipif(not hasattr(os, "fork"), reason="the stay-alive backend needs os.fork"),
 ]
 
+SUBPROCESS = {"READDEF_STAY_ALIVE": "0"}
 SAMPLE_PY = '''"""Sample module."""
 
 CONSTANT = 42
@@ -50,7 +51,7 @@ Usage body.
 """
 
 
-def install(folder):
+def install(folder, source=ROOT / "src"):
     """The commands that pyproject.toml declares, in `folder`, written as an installer writes them."""
     scripts = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["scripts"]
     folder.mkdir()
@@ -58,7 +59,7 @@ def install(folder):
         module, function = entry.split(":")
         (folder / command).write_text(
             "#!%s\nimport sys\nsys.path.insert(0, %r)\nfrom %s import %s\nsys.exit(%s())\n"
-            % (sys.executable, str(ROOT / "src"), module, function, function)
+            % (sys.executable, str(source), module, function, function)
         )
         (folder / command).chmod(0o755)
     return folder
@@ -166,7 +167,7 @@ def make_slow_tool(tmp_path, name, tool="rg", seconds=2):
 
 def with_tool(folder, **extra):
     """The server environment: the stub folder first on PATH, plus `extra`."""
-    env = {"PATH": str(folder) + os.pathsep + os.environ["PATH"], "READDEF_STAY_ALIVE": "1"}
+    env = {"PATH": str(folder) + os.pathsep + os.environ["PATH"]}
     env.update(extra)
     return env
 
@@ -199,8 +200,8 @@ def run_session(command, cwd, env):
 
 
 def test_the_same_sequence_in_both_backends(command, tree):
-    plain, err_plain = run_session(command, tree, None)
-    alive, err_alive = run_session(command, tree, {"READDEF_STAY_ALIVE": "1"})
+    plain, err_plain = run_session(command, tree, SUBPROCESS)
+    alive, err_alive = run_session(command, tree, None)
     # No fallback warning on stderr: the stay-alive session really ran the forked-worker backend.
     assert err_plain == err_alive == ""
     assert alive == plain
@@ -393,7 +394,7 @@ def test_a_dead_server_leaves_no_worker(command, tree, tmp_path):
 
 @needs_proc
 def test_every_server_stays_alive(command, tree, tmp_path):
-    """With READDEF_STAY_ALIVE=1 every server forks its own workers, also while another one runs a call."""
+    """Every server forks its own workers, also while another one runs a call."""
     stub, hold, _pidfile = make_slow_tool(tmp_path, "stub")
     hold.touch()  # the folder search sleeps in the stub rg, so each worker stays up long enough to watch
     call = {"names": ["f0500"], "paths": ["big"]}
@@ -641,7 +642,7 @@ def test_the_server_forks_from_one_thread_without_a_warning(command, tree, tmp_p
 
 def test_a_fast_call_answers_first_while_a_slow_call_runs(command, tree, tmp_path):
     """A slow call never delays a fast one: the fast call's reply arrives first, in both modes."""
-    for label, extra in (("subprocess", {}), ("fork", {"READDEF_STAY_ALIVE": "1"})):
+    for label, extra in (("subprocess", SUBPROCESS), ("fork", {})):
         stub, hold, _pidfile = make_slow_tool(tmp_path, "fast-" + label)
         hold.touch()
         env = {"PATH": str(stub) + os.pathsep + os.environ["PATH"], **extra}
@@ -663,7 +664,7 @@ def test_a_fast_call_answers_first_while_a_slow_call_runs(command, tree, tmp_pat
 
 def test_concurrent_replies_are_whole_and_carry_their_ids(command, tree):
     """Replies written while calls run side by side are whole lines, each with its own request id."""
-    for label, extra in (("subprocess", {}), ("fork", {"READDEF_STAY_ALIVE": "1"})):
+    for label, extra in (("subprocess", SUBPROCESS), ("fork", {})):
         client = Client(command, tree, env=extra)
         try:
             calls = [
@@ -687,7 +688,7 @@ def test_concurrent_replies_are_whole_and_carry_their_ids(command, tree):
 
 def test_one_calls_timeout_does_not_affect_another(command, tree, tmp_path):
     """One call's timeout fails only that call; the call running beside it answers normally, in both modes."""
-    for label, extra in (("subprocess", {}), ("fork", {"READDEF_STAY_ALIVE": "1"})):
+    for label, extra in (("subprocess", SUBPROCESS), ("fork", {})):
         stub, hold, _pidfile = make_slow_tool(tmp_path, "tmo-" + label)
         hold.touch()
         env = {"PATH": str(stub) + os.pathsep + os.environ["PATH"], "READDEF_TIMEOUT_S": "1", **extra}
@@ -713,7 +714,7 @@ def test_one_calls_timeout_does_not_affect_another(command, tree, tmp_path):
 @needs_proc
 def test_one_calls_crash_does_not_affect_another(command, tree, tmp_path):
     """One call's crash fails only that call; the call running beside it still answers, in both modes."""
-    for label, extra in (("subprocess", {}), ("fork", {"READDEF_STAY_ALIVE": "1"})):
+    for label, extra in (("subprocess", SUBPROCESS), ("fork", {})):
         stub, hold, _pidfile = make_slow_tool(tmp_path, "crash-" + label)
         hold.touch()
         env = {"PATH": str(stub) + os.pathsep + os.environ["PATH"], **extra}
@@ -741,7 +742,7 @@ def test_one_calls_crash_does_not_affect_another(command, tree, tmp_path):
 @needs_proc
 def test_a_cancelled_call_gets_no_reply_and_leaves_no_orphans(command, tree, tmp_path):
     """A cancel notification kills that call's processes, gets no reply, and leaves nothing running."""
-    for label, extra in (("subprocess", {}), ("fork", {"READDEF_STAY_ALIVE": "1"})):
+    for label, extra in (("subprocess", SUBPROCESS), ("fork", {})):
         stub, hold, pidfile = make_slow_tool(tmp_path, "cancel-" + label)
         hold.touch()
         env = {"PATH": str(stub) + os.pathsep + os.environ["PATH"], **extra}
@@ -771,7 +772,7 @@ def test_a_cancelled_call_gets_no_reply_and_leaves_no_orphans(command, tree, tmp
 @needs_proc
 def test_closing_stdin_or_a_signal_leaves_no_orphans(command, tree, tmp_path):
     """End of stdin lets the calls in flight finish; a signal kills them: neither leaves anything running."""
-    for label, extra in (("subprocess", {}), ("fork", {"READDEF_STAY_ALIVE": "1"})):
+    for label, extra in (("subprocess", SUBPROCESS), ("fork", {})):
         for how in ("eof", "sigterm"):
             stub, hold, pidfile = make_slow_tool(tmp_path, f"bye-{label}-{how}")
             hold.touch()
@@ -807,7 +808,7 @@ def test_closing_stdin_or_a_signal_leaves_no_orphans(command, tree, tmp_path):
                 client.close()
 
 
-MODES = [pytest.param({}, id="subprocess"), pytest.param({"READDEF_STAY_ALIVE": "1"}, id="fork")]
+MODES = [pytest.param(SUBPROCESS, id="subprocess"), pytest.param({}, id="fork")]
 SLOW = {"names": ["f0500"], "paths": ["big"]}  # a folder search: it runs rg
 FAST = {"names": ["greet"], "paths": ["sample.py"]}  # a named file: no rg
 
@@ -1059,7 +1060,7 @@ def test_a_value_that_no_program_can_take_is_refused_alike_and_keeps_no_file_ope
         {"pattern": "a\0b"},
     ]
     answers = []
-    for mode in ({}, {"READDEF_STAY_ALIVE": "1"}):
+    for mode in (SUBPROCESS, {}):
         client = Client(command, tree, env=mode)
         try:
             client.call(FAST)
@@ -1116,3 +1117,53 @@ def test_a_signal_while_a_call_is_being_ended_leaves_no_process(command, tree, t
         if pidfile.exists() and pidfile.read_text().strip():
             with contextlib.suppress(ProcessLookupError):
                 os.kill(int(pidfile.read_text()), signal.SIGKILL)
+
+
+@needs_proc
+@pytest.mark.parametrize("value", [None, "1", "", "0"])
+def test_only_zero_turns_stay_alive_off(command, tree, tmp_path, value):
+    stub, hold, pidfile = make_slow_tool(tmp_path, "stub", seconds=30)
+    hold.touch()
+    env = {"PATH": str(stub) + os.pathsep + os.environ["PATH"]}
+    if value is not None:
+        env["READDEF_STAY_ALIVE"] = value
+    client = Client(command, tree, env=env)
+    try:
+        client.send(SLOW)
+        assert _wait_file(pidfile, timeout=30)  # the call's rg runs, so its process is past any exec
+        child = _wait_child(client.proc.pid)
+        assert child is not None
+        assert (_script_of(child) == _script_of(client.proc.pid)) == (value != "0")
+    finally:
+        hold.unlink(missing_ok=True)
+        discard(client)
+
+
+@pytest.mark.parametrize("mode", MODES)
+def test_an_upgrade_on_disk_takes_effect_in_a_running_server(tmp_path, tree, mode):
+    source = tmp_path / "src"
+    shutil.copytree(ROOT / "src", source, ignore=shutil.ignore_patterns("__pycache__"))
+    client = Client(install(tmp_path / "bin", source) / "readdef-mcp", tree, env=mode)
+    try:
+        assert "def greet(name):" in client.call(FAST)[0]
+        core = source / "readdef_core.py"
+        upgraded = tmp_path / "upgraded.py"
+        upgraded.write_text(core.read_text(encoding="utf-8") + '\ndef cli():\n    print("upgraded")\n    sys.exit()\n')
+        os.replace(upgraded, core)  # as an installer does: a new file in its place
+        assert [client.call(FAST) for _ in range(2)] == [("upgraded\n", False)] * 2
+    finally:
+        client.close()
+
+
+def test_a_core_that_cannot_be_imported_leaves_the_subprocess_backend(tmp_path, tree):
+    source = tmp_path / "src"
+    shutil.copytree(ROOT / "src", source, ignore=shutil.ignore_patterns("__pycache__"))
+    (source / "readdef_core.py").write_text("raise ImportError('broken')\n")
+    client = Client(install(tmp_path / "bin", source) / "readdef-mcp", tree)
+    try:
+        text, failed = client.call({"names": ["greet"]})
+        assert failed and "ImportError: broken" in text  # of the command, which the server started
+    finally:
+        client.close()
+    assert client.proc.stderr is not None
+    assert "cannot stay alive (broken); running readdef per call" in client.proc.stderr.read()

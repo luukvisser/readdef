@@ -9,7 +9,7 @@ before, with the files in the cache, and the seconds that takes are reported on 
 Serena is a server: it is timed after the others, so that its indexing does not slow them, in the same way. What it
 costs once, its start up to the first answer and its first lookup in a whole project, is reported on its own.
 
-readdef is also timed through its MCP server (src/readdef_mcp.py), once per call and once with READDEF_STAY_ALIVE=1.
+readdef is also timed through its MCP server (src/readdef_mcp.py), once with a process per call and once staying alive.
 The server is up and warm before the timing starts: what starting it costs is not counted. A lookup is one tools/call
 round trip. --readdef-only times only readdef's own entries (the command and the two MCP modes), for a rerun that
 keeps the other tools' figures.
@@ -61,10 +61,9 @@ class Mcp(adapters.Client):
 
     def __init__(self, stay_alive):
         env = {key: value for key, value in os.environ.items() if not key.startswith("READDEF_")}
-        if stay_alive:
-            env["READDEF_STAY_ALIVE"] = "1"  # workers forked from the server, readdef_core already imported
-        else:
-            env["READDEF_BIN"] = "/tmp/readdef/readdef"  # the default backend: a subprocess per call
+        if not stay_alive:  # a subprocess per call; no readdef is beside the starter, so it is named
+            env["READDEF_STAY_ALIVE"] = "0"
+            env["READDEF_BIN"] = "/tmp/readdef/readdef"
         starter = pathlib.Path("/tmp/readdef-mcp")
         starter.write_text(MCP_STARTER)
         starter.chmod(0o755)

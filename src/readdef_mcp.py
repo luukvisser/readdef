@@ -4,15 +4,19 @@ It is the installed command readdef-mcp, started by mcp() in readdef_start.py. T
 readdef instead of Read with line ranges or sed -n.
 
 Environment:
-  READDEF_BIN        the readdef to run (default: the one installed beside readdef-mcp, else readdef on PATH);
-                     set, it keeps the server on the subprocess backend described below
+  READDEF_BIN        the readdef to run per call (default: the one installed beside readdef-mcp, else readdef on
+                     PATH); set, it turns the stay-alive backend off
   READDEF_TIMEOUT_S  seconds one call may take (default 60; also for a value that is not above 0 and at most
                      2000000)
   READDEF_MAX_CHARS  not read here: passed through to readdef, which caps its own output at that many
                      characters (default 24000)
-  READDEF_STAY_ALIVE 1: run each call in a worker forked from this server, which keeps readdef_core imported, its
-                     lazy regexes compiled and its lazy imports preloaded, instead of starting the readdef command
-                     per call. Off by default; needs os.fork (not Windows) and no READDEF_BIN.
+  READDEF_STAY_ALIVE 0: turn the stay-alive backend off and start the readdef command per call.
+
+The stay-alive backend, the default, runs each call in a worker forked from this server, which keeps readdef_core
+imported, its lazy regexes compiled and its lazy imports preloaded, so no call starts a Python and readdef. The
+subprocess backend starts the command per call: with READDEF_STAY_ALIVE=0 or READDEF_BIN, without os.fork
+(Windows), when readdef_core cannot be imported, and from the call on that finds readdef_core.py replaced on disk,
+so that an upgrade takes effect in a running server.
 
 Calls run side by side in both modes. The server is one thread running one selector loop over stdin and every
 call's pipes: a request starts its call at once — its own forked worker or its own readdef subprocess — and no
@@ -383,6 +387,7 @@ class _State:
 
     backend: str | None = None  # "fork" or "subprocess"
     core: ModuleType | None = None  # readdef_core, imported when the fork backend starts
+    stamp: tuple[int, ...] | None = None  # _core_stamp() of the preloaded core
     preexec_tried: bool = False  # whether the subprocess death-signal hook was already built
     preexec: Callable[[], None] | None = None  # PR_SET_PDEATHSIG for subprocess children, Linux only
 
@@ -391,15 +396,23 @@ _state = _State()
 
 
 def _stay_alive_requested() -> bool:
-    """Whether the environment asks for the stay-alive mode."""
-    return os.environ.get("READDEF_STAY_ALIVE") == "1" and not os.environ.get("READDEF_BIN") and hasattr(os, "fork")
+    """Whether to stay alive: unless READDEF_STAY_ALIVE is 0, a READDEF_BIN is named or os.fork is absent."""
+    return os.environ.get("READDEF_STAY_ALIVE") != "0" and not os.environ.get("READDEF_BIN") and hasattr(os, "fork")
+
+
+def _core_stamp() -> tuple[int, ...] | None:
+    """What tells whether the file of the preloaded core was replaced since; None when it is gone."""
+    assert _state.core is not None
+    try:
+        found = os.stat(str(_state.core.__file__))
+    except OSError:
+        return None
+    return found.st_dev, found.st_ino, found.st_size, found.st_mtime_ns
 
 
 def select_backend() -> str:
-    """The backend: "fork" when stay-alive is requested and the system supports it, else "subprocess".
-
-    The subprocess backend is for stay-alive off, for READDEF_BIN, for systems without os.fork, and when the
-    preload fails (then with a warning, never a failed call).
+    """The backend: "fork", the stay-alive one, unless _stay_alive_requested() or the preload says "subprocess"; a
+    failed preload warns and never fails a call.
     """
     if _state.backend is not None:
         return _state.backend
@@ -412,6 +425,7 @@ def select_backend() -> str:
         print(f"readdef-mcp: cannot stay alive ({e}); running readdef per call", file=sys.stderr)
         _state.backend = "subprocess"
         return _state.backend
+    _state.stamp = _core_stamp()
     _state.backend = "fork"
     return _state.backend
 
@@ -900,6 +914,10 @@ class _Loop:
 
     def start_call(self, start: _Start) -> None:
         """Start one call at once: its own forked worker or subprocess, registered before the fork."""
+        if self.backend == "fork" and _core_stamp() != _state.stamp:
+            # The preloaded core is the one from before an upgrade; the command runs what is installed now.
+            print("readdef-mcp: readdef changed on disk; running readdef per call", file=sys.stderr)
+            self.backend = "subprocess"
         call = _Call(start.ident, start.argv, timeout_s(), self.backend)
         self.calls.append(call)
         try:
@@ -1147,7 +1165,7 @@ def main() -> int:
         return 0 if argv in (["-h"], ["--help"]) else 2
     if os.name == "nt":
         return _one_at_a_time()
-    backend = select_backend()  # with READDEF_STAY_ALIVE=1 this imports readdef_core here, in the parent
+    backend = select_backend()  # to stay alive, this imports readdef_core here, in the parent
     for signum in SIGNALS:
         signal.signal(signum, _raise_signal)
     loop = _Loop(backend)

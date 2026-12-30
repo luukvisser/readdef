@@ -57,7 +57,7 @@ def test_the_stay_alive_server_finds_the_ast_grep_beside_the_interpreter(tmp_pat
         [sys.executable, "-c", SERVE, str(ROOT / "src")],
         input=json.dumps(call) + "\n",
         cwd=tmp_path,
-        env={**environment, "PATH": str(tools), "READDEF_STAY_ALIVE": "1"},
+        env={**environment, "PATH": str(tools)},
         capture_output=True,
         text=True,
         check=False,

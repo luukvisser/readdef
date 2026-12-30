@@ -337,7 +337,8 @@ for the model is included. probe is faster than readdef, and in a named file so 
 differences hardly show in a task.
 
 `readdef (MCP)` and `readdef (MCP, stay-alive)` are timed through the MCP server, already up and warm: what starting
-it costs is not counted. The default mode starts a process per call; stay-alive forks a worker from the warm server.
+it costs is not counted. `(MCP)` starts a process per call (`READDEF_STAY_ALIVE=0`); stay-alive, the default, forks a
+worker from the warm server.
 
 Serena's figures are those of a server that is already running. Once per session it also takes 8.4 s to start and
 answer for the first time, and at least 24.9 s for its first lookup in a whole project (geometric means; 1.7 to 121 s
@@ -362,10 +363,10 @@ like any other. 3 of them were errors.
   lines, not definitions.
 - pitlane and cona build an index first. The seconds that takes are not part of a lookup's time: they are reported on
   their own.
-- readdef is also timed through its MCP server ([src/readdef_mcp.py](../src/readdef_mcp.py)), as `readdef (MCP)` (the
-  default: a subprocess per call) and `readdef (MCP, stay-alive)` (`READDEF_STAY_ALIVE=1`: a worker forked from the
-  warm server). The server is up and warm before the timing starts; what starting it costs is not counted. A lookup
-  is one `tools/call` round trip for the same name and file or folder as the command's.
+- readdef is also timed through its MCP server ([src/readdef_mcp.py](../src/readdef_mcp.py)), as `readdef (MCP)`
+  (`READDEF_STAY_ALIVE=0`: a subprocess per call) and `readdef (MCP, stay-alive)` (the default: a worker forked from
+  the warm server). The server is up and warm before the timing starts; what starting it costs is not counted. A
+  lookup is one `tools/call` round trip for the same name and file or folder as the command's.
 - The tools: [tools/Dockerfile](tools/Dockerfile). Their versions: [versions.toml](versions.toml), and in the
   `versions.json` of each results folder.
 

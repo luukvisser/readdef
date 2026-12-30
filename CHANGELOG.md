@@ -64,11 +64,12 @@
   worker or subprocess, and each reply is one whole line with its own request id, so a slow call never delays
   another and a call's timeout, crash or output cap fails only that call. A cancel notification or a signal ends
   the calls in flight; at the end of stdin they finish and answer first — nothing is left running.
-- `READDEF_STAY_ALIVE=1` on `readdef-mcp`: each call runs in a worker forked from the server, which keeps
-  readdef_core imported, its lazy regexes compiled and its lazy imports preloaded, instead of starting the
-  readdef command per call. Every server with it keeps its own warm parent.
-  The worker behaves as the command does — same limit, environment and cleanup — and is ended with its children
-  on a timeout; a crash ends only that call. Off by default; needs `os.fork` and no `READDEF_BIN`.
+- `readdef-mcp` stays alive: each call runs in a worker forked from the server, which keeps readdef_core imported,
+  its lazy regexes compiled and its lazy imports preloaded, instead of starting the readdef command per call. Every
+  server keeps its own warm parent. The worker behaves as the command does — same limit, environment and cleanup —
+  and is ended with its children on a timeout; a crash ends only that call. `READDEF_STAY_ALIVE=0` starts the command
+  per call, as do `READDEF_BIN`, a system without `os.fork`, a readdef_core that cannot be imported and a server
+  under which readdef is upgraded.
 - A warning when a printed definition holds code the grammar could not parse (not in C or C++), and a hint that a
   name not found may be hidden by a syntax error in a file that holds it. The check rides along in searches of at
   most 2 MB and otherwise runs once over the files whose blocks are printed.
@@ -185,7 +186,7 @@
   traceback, and `é` in a UTF-8 file is no longer read as two characters.
 - On Windows, ast-grep and ripgrep are no longer given `NUL`, which they cannot read; that broke a search of named
   files and every `-e` search.
-- The MCP server with `READDEF_STAY_ALIVE=1` preloads `pwd` too, so that no forked call imports it.
+- The stay-alive MCP server preloads `pwd` too, so that no forked call imports it.
 - On Windows, paths are printed with `/` between their parts, also those of the files of a folder or a glob and of
   `REF:./path`.
 - On Windows, a search over many files or for many names no longer fails because a command line of ast-grep is too

@@ -971,15 +971,22 @@ error, and so are a crash and a timeout.
 A tip names the tool's arguments, not a command:
 `tip: read with {"locations": ["a.py:6"]}`. `READDEF_TIMEOUT_S` sets the seconds
 one call may take (default 60, also used for a value that is not above 0 and at
-most 2000000). The server runs the readdef installed beside it, or else the one
-on `PATH`; `READDEF_BIN` names another.
+most 2000000).
 
-`READDEF_STAY_ALIVE=1` on the server process runs each call in a worker forked from the server instead, which keeps
-readdef_core imported, its lazy regexes compiled and its lazy imports preloaded between calls: a call then costs
-what the search itself costs, without starting a Python and readdef. Every server with it keeps its own warm
-parent. The worker runs the same core with the same limit, environment and temporary-folder cleanup as the command,
-and the server ends it with its children when the limit passes; a crash ends only that call. It needs `os.fork` (not Windows) and no `READDEF_BIN`; without them the server starts the
-command per call, as above.
+The server stays alive: each call runs in a worker forked from it, and it keeps readdef_core imported, its lazy
+regexes compiled and its lazy imports preloaded between calls. A call then costs what the search itself costs,
+without starting a Python and readdef. Every server keeps its own warm parent. The worker runs the same core with the
+same limit, environment and temporary-folder cleanup as the command, and the server ends it with its children when
+the limit passes; a crash ends only that call.
+
+`READDEF_STAY_ALIVE=0` on the server process starts the readdef command per call instead: the one installed beside
+the server, or else the one on `PATH`. The server does the same
+
+- with `READDEF_BIN`, which names the readdef to run;
+- without `os.fork` (Windows);
+- when readdef_core cannot be imported, with a warning on stderr;
+- from the first call that finds readdef_core.py replaced on disk, as by an upgrade, with a line on stderr, so that
+  the new readdef runs without a restart of the server.
 
 Calls run side by side in both modes: the server keeps reading requests while calls run, and each call gets its
 own forked worker or its own readdef subprocess, so a slow call never delays another. Each reply is one whole

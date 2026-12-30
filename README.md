@@ -113,7 +113,7 @@ Caveat: these are means over the languages; for some languages another tool retu
 
 ![Time of one lookup per tool, in a named file and in a whole project](https://raw.githubusercontent.com/luukvisser/readdef/main/docs/assets/speed.svg)
 
-Median of one lookup, geometric mean over the ten languages (Serena: nine, pitlane: eight, octocode: seven), on an Intel N150, measured on an earlier build of 0.1.0. cona, pitlane and octocode were timed in a later run on the same machine, in which readdef took 66 ms and 195 ms:
+Median of one lookup, geometric mean over the ten languages (Serena: nine, pitlane: eight, octocode: seven), on an Intel N150, measured on an earlier build of 0.1.0. cona, pitlane and octocode were timed in a later run on the same machine, in which readdef took 66 ms and 195 ms. In this table and the next, `(MCP, stay-alive)` is the MCP server as it runs by default, and `(MCP)` the one with `READDEF_STAY_ALIVE=0`, a process per call:
 
 | Tool | In a named file | In a whole project |
 |---|--:|--:|
@@ -223,8 +223,8 @@ readdef-mcp --agents >> AGENTS.md   # or CLAUDE.md
 
 `--scope user` is for all your projects; without it, the server is added for the current project only. On Claude
 Haiku's lookup questions it cost less than the command (33 % against 24 % cheaper than reading without readdef; on
-whole tasks no saving is shown), and with `READDEF_STAY_ALIVE=1` it answers faster (24 ms against 59 ms in a named
-file, on an earlier build). Set-up for other agents:
+whole tasks no saving is shown), and it answers faster (24 ms against 59 ms in a named file, on an earlier build).
+Set-up for other agents:
 [docs/agents.md](https://github.com/luukvisser/readdef/blob/main/docs/agents.md#optional-an-mcp-tool-instead-of-the-command).
 
 ## Tell your agent
