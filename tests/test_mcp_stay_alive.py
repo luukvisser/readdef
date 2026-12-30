@@ -740,6 +740,27 @@ def test_one_calls_crash_does_not_affect_another(command, tree, tmp_path):
 
 
 @needs_proc
+def test_a_call_has_its_own_session(command, tree, tmp_path):
+    """A call's process leads its own session, so that nothing it starts can prompt on the server's terminal."""
+    for label, extra in (("subprocess", SUBPROCESS), ("fork", {})):
+        stub, hold, pidfile = make_slow_tool(tmp_path, "session-" + label)
+        hold.touch()
+        client = Client(command, tree, env={"PATH": str(stub) + os.pathsep + os.environ["PATH"], **extra})
+        try:
+            client.send({"names": ["f0100"], "paths": ["big"]})
+            deadline = time.monotonic() + 10
+            while not (pidfile.exists() and pidfile.read_text().strip()) and time.monotonic() < deadline:
+                time.sleep(0.01)  # until the call's rg runs
+            (child,) = _wait_children(client.proc.pid, 1)
+            assert os.getsid(int(pidfile.read_text())) == child, label
+            hold.unlink()
+            assert not client.read_message()["result"]["isError"], label
+        finally:
+            hold.unlink(missing_ok=True)
+            client.close()
+
+
+@needs_proc
 def test_a_cancelled_call_gets_no_reply_and_leaves_no_orphans(command, tree, tmp_path):
     """A cancel notification kills that call's processes, gets no reply, and leaves nothing running."""
     for label, extra in (("subprocess", SUBPROCESS), ("fork", {})):

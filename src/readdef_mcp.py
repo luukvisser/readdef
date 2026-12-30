@@ -469,9 +469,10 @@ def _work(core: ModuleType, argv: list[str], parent: int, pipes: tuple[int, int,
     """The forked worker: run one call like the readdef command does, then os._exit. Never returns.
 
     `pipes` are (out_r, out_w, err_r, err_w). fd 0 becomes /dev/null (the server's stdin is the protocol pipe),
-    fds 1 and 2 become the pipes to the parent (nothing but protocol goes to the server's stdout), and the process
-    group becomes the worker's own, so that the parent can end the worker and its children at once. cli() installs
-    the command's own signal handlers, so a signal that ends the worker still removes its temporary folder.
+    fds 1 and 2 become the pipes to the parent (nothing but protocol goes to the server's stdout), and the worker
+    starts its own session: the parent can end it and its children at once by their process group, and none of them
+    has a terminal to prompt on. cli() installs the command's own signal handlers, so a signal that ends the worker
+    still removes its temporary folder.
     """
     out_r, out_w, err_r, err_w = pipes
     code = 127
@@ -481,7 +482,7 @@ def _work(core: ModuleType, argv: list[str], parent: int, pipes: tuple[int, int,
         signal.pthread_sigmask(signal.SIG_UNBLOCK, SIGNALS)  # blocked by the server for the fork
         os.close(out_r)
         os.close(err_r)
-        os.setpgid(0, 0)
+        os.setsid()  # its own session and process group, without the server's terminal
         _death_signal(parent)
         with contextlib.suppress(OSError):
             sys.stdout.flush()  # what the server buffered goes to its own stdout, not to the call's pipe
@@ -947,8 +948,6 @@ class _Loop:
         call.pid = pid
         os.close(out_w)
         os.close(err_w)
-        with contextlib.suppress(OSError):
-            os.setpgid(pid, pid)  # race-free with the worker's own setpgid(0, 0): its own group, to end at once
         self.watch(call, out_r, "out")
         self.watch(call, err_r, "err")
 
