@@ -133,6 +133,8 @@ Caveat: cona and pitlane are far faster: they answer from an index, built once p
 
 Serena keeps state: a running language server with its index of your project, which it updates as files change. It is timed here already running; once per session it also takes 8.4 s to start and at least 24.9 s for its first lookup in a whole project. readdef needs no index and reads the files on each call.
 
+![Total time of all lookups in a project per tool, with edits in between](https://raw.githubusercontent.com/luukvisser/readdef/main/docs/assets/speed-total.svg)
+
 ### Memory
 
 Peak memory of one lookup above the measuring harness, in MiB, median over the languages:
