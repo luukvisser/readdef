@@ -179,7 +179,7 @@ NOTE = "\0note"
 # The markers stand in check()'s arguments in the reverse of this order: each takes all that is left after it.
 FOLLOWING = {
     NOTE: "READDEF_NOTE",
-    SIGNATURES: "READDEF_SIGNATURES",  # nothing follows it: the names' definitions are printed as signatures
+    SIGNATURES: "READDEF_SIGNATURES",  # nothing follows it: no bodies, of the names' definitions or after hit lines
     OUTLINE: "READDEF_OUTLINE",
     CALLS: "READDEF_CALLS",
     PATTERN: "READDEF_PATTERN",
@@ -358,7 +358,8 @@ def check(args: object) -> list[str]:
     of `calls`, or of a name after its place, the name is taken, and a path in `calls` goes to `paths`. An `outline`
     value is a file, a FILE:A-B or a folder; `style` forces the outline style, and "names" or "signatures" gives the
     hits of `pattern` one line each. "signatures" also prints the definitions of `names` as signatures, after the
-    arguments of which SIGNATURES then stands last; `locations` print their lines whatever the style.
+    arguments of which SIGNATURES then stands last, as it does with `pattern`, whose hit lines then get no code after
+    them; `locations` print their lines whatever the style.
 
     All of these go together, each answered as if asked alone, but that a pattern without `locations` or `paths` is
     searched in the files of `outline`. The first arguments are for the definitions, or for the pattern or the calls
@@ -460,7 +461,7 @@ def check(args: object) -> list[str]:
         if not first:
             return ["--outline", *files]
         then += [OUTLINE, *files]
-    if names and style == "signatures":
+    if style == "signatures" and (names or pattern is not None):
         then.append(SIGNATURES)
     return [*first, *then]
 

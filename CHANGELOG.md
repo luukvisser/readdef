@@ -25,6 +25,9 @@
 - `readdef -e PATTERN`: the functions around the hits. A hit outside every definition prints the top-level
   statement around it, as `FILE:LINE` does; several hits in one statement print it once. A function printed in
   part has the headers that decide whether a hit runs: the conditions, loops, cases and `catch` around it.
+  When the pattern is a name, or names joined by `|`, the hit that defines one, or its block, comes first.
+- A name followed by its parameters, as `fromJson(JsonReader, Type)`, is read as the name, with a line when it has
+  several definitions.
 - `readdef --outline FILE...` (experimental), and `outline` in the MCP tool: the definitions of each file with
   their line ranges, one line each, without the bodies, in one of two styles — signatures (the header: the name
   with its parameters, a header over several lines joined, without the body, docstring, comments or decorators
@@ -137,7 +140,8 @@
 - A tip in an MCP reply names the tool's arguments, not a command line: `tip: read with {"locations": ["a.py:6"]}`.
 - `readdef -e PATTERN --names` (MCP: `pattern` with `style` `"names"`) prints one line per hit — `path:line: name:
   text`, with the name of the definition around the hit — instead of the code around each hit, under the same size
-  limit, whose last line says what was left out.
+  limit, whose last line says what was left out. When all hits are printed, they lie in 1 to 3 definitions and those
+  are at most 40 lines together, their code follows, if it fits (MCP: not with `style` `"signatures"`).
 - The size limit is 24,000 characters; the block that crosses it is finished when the total stays within
   29,000, so a small overflow costs no second call. Outlines of a folder or glob stay within 24,000, and an
   env-set `READDEF_MAX_CHARS` is not passed from about 1,000 up; below that, the lines that say what is left out

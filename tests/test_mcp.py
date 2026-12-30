@@ -928,9 +928,16 @@ def test_pattern_with_style_names_prints_one_line_per_hit(client):
     assert 'sample.py:8: greet:     return f"hello {name}"\n' in text  # the function around the hit named
 
 
-def test_pattern_with_style_signatures_prints_one_line_per_hit(client):
-    lines = client.call({"pattern": "hello", "style": "names", "paths": ["."]})
-    assert client.call({"pattern": "hello", "style": "signatures", "paths": ["."]}) == lines
+def test_pattern_with_style_signatures_prints_one_line_per_hit_and_no_code(client):
+    arguments = {"pattern": "hello", "paths": ["sample.py"]}
+    assert client.call({**arguments, "style": "signatures"}) == (
+        'sample.py:8: greet:     return f"hello {name}"\n',
+        False,
+    )
+    text = client.call({**arguments, "style": "names"})[0]
+    assert text.startswith('sample.py:8: greet:     return f"hello {name}"\n== sample.py:6-8\n6:def greet(name):\n'), (
+        text
+    )
 
 
 def test_calls_with_names_in_one_call(client):
@@ -1252,7 +1259,7 @@ def test_names_with_pattern_stays_within_the_output_limit(command, tree):
 
 def test_outline_goes_with_pattern_and_with_calls(client):
     outline = client.call({"outline": ["sample.py"]})[0]
-    for other in ({"pattern": "hello", "style": "names"}, {"calls": ["greet"]}):
+    for other in ({"pattern": "hello"}, {"calls": ["greet"]}):
         alone = client.call({**other, "paths": ["sample.py"]})[0]
         both = client.call({**other, "outline": ["sample.py"], "paths": ["sample.py"]})
         assert both[1] is False and both[0].startswith(alone + "--- outline ---\n"), both
@@ -1337,3 +1344,42 @@ def test_signatures_of_a_class_too_long_to_list_are_cut_and_say_where_to_read_on
     assert not failed and len(text) <= 1000, (len(text), text)
     last = int(text.splitlines()[-2].split("-")[0])
     assert f"the list of definitions is cut; not printed, read next: huge.py:{last + 2}-201\n" in text, text
+
+
+def test_names_with_pattern_does_not_print_a_definition_twice(client):
+    text, failed = client.call({"names": ["greet"], "pattern": "hello", "style": "names", "paths": ["sample.py"]})
+    assert not failed and text.count("6:def greet(name):\n") == 1, text
+    assert text.endswith('--- pattern ---\nsample.py:8: greet:     return f"hello {name}"\n'), text
+
+
+@pytest.mark.parametrize("typed", ["load(a)", "load(str, int)", "load(a", "Loader.save(self, to)"])
+def test_a_name_with_its_parameters_is_that_name_in_paths(client, tree, typed):
+    (tree / "one.py").write_text(
+        "def load(a, b):\n    pass\n\n\nclass Loader:\n    def save(self, to):\n        pass\n"
+    )
+    name = typed.partition("(")[0]
+    plain = client.call({"names": [name], "paths": ["one.py"]})
+    assert plain[0].startswith("== one.py:"), plain
+    assert client.call({"names": [typed], "paths": ["one.py"]}) == plain
+
+
+def test_parameters_of_a_name_with_several_definitions_are_said_to_be_dropped(client, tree):
+    (tree / "two.py").write_text("def load(a):\n    pass\n\n\ndef load(a, b):\n    pass\n")
+    plain = client.call({"names": ["load"], "paths": ["two.py"]})[0]
+    for typed in ("load(a)", "load(a, b)"):
+        said = f"readdef: {typed}: read as the name load, which has 2 definitions\n"
+        assert client.call({"names": [typed], "paths": ["two.py"]}) == (said + plain, False)
+        assert client.call({"names": ["load", typed], "paths": ["two.py"]}) == (said + plain, False)
+
+
+def test_a_heading_spelled_with_parentheses_stays_that_heading(client, tree):
+    (tree / "api.md").write_text("# API\n\n## load(a, b)\n\nLoads.\n\n## load(a)\n\nLess.\n")
+    (tree / "two.py").write_text("def load(a, b):\n    pass\n")
+    text = client.call({"names": ["load(a, b)"], "paths": ["."]})[0]
+    assert "Loads." in text and "def load" not in text, text
+
+
+def test_a_line_or_range_in_names_is_read_as_a_location(client):
+    for place in ("sample.py:7", "sample.py:6-8"):
+        assert client.call({"names": [place]}) == client.call({"locations": [place]})
+        assert client.call({"names": [place], "paths": ["sample.py"]}) == client.call({"locations": [place]})

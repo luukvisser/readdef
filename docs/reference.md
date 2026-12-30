@@ -31,6 +31,10 @@ Installing: [README](../README.md#install). This page: [calls](#what-to-ask),
 - A Markdown heading, in quotes: see [Markdown sections](#markdown-sections).
   An argument with a space is a heading when it starts with `#`, a Markdown file
   is named, or it is no list of names.
+- A `NAME` followed by its parameters or the start of them, as
+  `'fromJson(JsonReader, Type)'` or `'f(a'`, is read as the `NAME`: every
+  definition of it is printed, and a line says so when there are several. With a
+  space in it, a Markdown heading that is searched and spelled so wins.
 - A release of a Markdown changelog, by its version: `1.2.3`, `v1.2.3`,
   `[1.2.3]`, `Unreleased` or `[Unreleased]`, with or without a date or link
   after it. See [Markdown sections](#markdown-sections).
@@ -215,6 +219,11 @@ With `--names`, `-e` prints one line per hit instead of the code around it:
 the hit — the function or method, or where no function holds the line, the class
 or statement around it; a hit in no definition keeps the bare `path:line:text`.
 The size limit holds as usual, and its last line says what was left out.
+When all hits are printed, they lie in 1 to 3 definitions and those are at most
+40 lines together, their code follows the hit lines, if it fits the size limit.
+
+When `PATTERN` is a name, or names joined by `|`, the hit that defines one of
+them, or its block, comes first, with and without `--names`.
 
 - The files are those a `NAME` is looked up in: hidden ones too, gitignored ones
   only when named. Binary files in folders are passed over.
@@ -948,7 +957,8 @@ start. Over stdin and stdout it serves one tool, `read`, which runs readdef with
 shell in the server's current folder. Its arguments are `names` (a name may hold
 `*` and `?` patterns, as in `*Backchannel` or `test_*`, or be a `FILE:NAME`, looked up in that file alone), `locations`
 (`FILE:LINE`, `FILE:A-B,C-D` or `FILE`), `pattern` (as `-e`; with `style`
-`"names"` or `"signatures"` it prints one line per hit; with `names`, both are
+`"names"` or `"signatures"` it prints one line per hit, and with `"signatures"`
+never the code after them; with `names`, both are
 answered, the hits after a `--- pattern ---` line, searched in `locations` and
 `paths`), `calls` (names to list the
 calls of, as `--call-lines`, with `names` and `locations` in the same call,
