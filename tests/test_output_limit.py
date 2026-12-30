@@ -431,9 +431,12 @@ def test_a_warning_of_ripgrep_about_an_ignore_file_is_not_a_failed_search(tmp_pa
     (tmp_path / "sub" / "a.py").write_bytes(DEFINITION)
     (tmp_path / "sub" / ".ignore").write_text("{a\n")
     (tmp_path / "bin").mkdir()
-    if os.name == "posix":  # Windows starts the ast-grep beside python.exe
+    path = real_rg(tmp_path / "bin")
+    if os.name == "posix":
         (tmp_path / "bin" / "ast-grep").symlink_to(shutil.which("ast-grep"))
-    done = readdef("-e", "NOMATCH", "sub", cwd=tmp_path, path=real_rg(tmp_path / "bin"))
+    else:  # a virtual environment's ast-grep is not beside the python.exe that runs
+        path = f"{path}{os.pathsep}{os.path.dirname(shutil.which('ast-grep'))}"
+    done = readdef("-e", "NOMATCH", "sub", cwd=tmp_path, path=path)
     assert (done.returncode, done.stdout, done.stderr) == (1, "readdef: no hit: NOMATCH\n", "")
 
 

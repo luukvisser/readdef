@@ -797,8 +797,8 @@ def test_a_glob_outlines_the_files_it_matches_and_one_matching_none_is_said(tmp_
     )
     assert answer("--outline", "nope*.py", cwd=tmp_path) == (2, "readdef: no file matches: nope*.py\n")
     # An existing file whose name holds glob characters wins over the glob.
-    (tmp_path / "we*ird.py").write_text(PYTHON)
-    assert answer("--outline", "we*ird.py", cwd=tmp_path) == (0, PYTHON_OUTLINE.replace("a.py", "we*ird.py"))
+    (tmp_path / "we[i]rd.py").write_text(PYTHON)  # not *, which Windows has not in a file name
+    assert answer("--outline", "we[i]rd.py", cwd=tmp_path) == (0, PYTHON_OUTLINE.replace("a.py", "we[i]rd.py"))
 
 
 def test_a_file_without_definitions_is_not_an_error_but_counts_as_not_found(tmp_path):

@@ -1444,6 +1444,13 @@ def rev_display(path: str) -> str:
     return REV_SPELLINGS.get(os.path.realpath(path), path) if REV_SPELLINGS else path
 
 
+def revs_spelled(text: str) -> str:
+    """`text` with each temporary file of a blob spelled as its REF:path, however its separators are written."""
+    for real, display in REV_SPELLINGS.items():
+        text = text.replace(real, display).replace(slashed(real), display)
+    return text
+
+
 def git_blob(ref: str, path: str) -> tuple[bytes | None, str]:
     """The blob of `path` at `ref` in the repository of the current folder, or an error line ("" when it worked).
 
@@ -5752,7 +5759,7 @@ def block_chars(span: tuple[str, int, int], label: str) -> int | None:
     except (OSError, MemoryError):
         return None
     header = len(f"== {as_argument(rev_display(path))}:{a}-{b} ({label})\n")
-    return header + sum(len(f"{i}:{line}\n") for i, line in enumerate(lines, a))
+    return header + sum(len(f"{i}:{line.removesuffix(chr(13))}\n") for i, line in enumerate(lines, a))
 
 
 def take_candidate(span: tuple[str, int, int], label: str) -> bool:
@@ -6729,7 +6736,8 @@ def class_outline(span: tuple[str, int, int], limit: int) -> tuple[str, int, int
     except (OSError, MemoryError):
         return None  # print_blocks() says so
     dropped = LEFT_OUT.get(path, set())
-    if sum(len(f"{n}:{lines[n - 1]}\n") for n in range(a, min(b, len(lines)) + 1) if n not in dropped) <= limit:
+    kept = (n for n in range(a, min(b, len(lines)) + 1) if n not in dropped)
+    if sum(len(f"{n}:{lines[n - 1].removesuffix(chr(13))}\n") for n in kept) <= limit:
         return None
     with contextlib.redirect_stdout(io.StringIO()):  # the file has been searched: what is said of it is said
         outlined = outline([path])
@@ -7218,10 +7226,11 @@ def print_blocks(
                 if i in out_of_code:
                     dropped += 1
                     continue
+                t = t.removesuffix(chr(13))
                 if len(t) > CUT and (path, a, b) in CUT_BLOCKS:
                     t = f"{t[:CUT]} [cut]"
                 seen_line(shown_path, i, t)
-                print(f"{i}:{t.removesuffix(chr(13))}")
+                print(f"{i}:{t}")
             shown_to = last
         if runs_shown and shown_to < b:
             print("...")
@@ -7958,7 +7967,8 @@ def around_asked(
             lines = read_lines(path)
         except OSError:
             continue  # print_blocks() says so
-        sizes = [len(text) + len(str(n)) + 2 for n, text in enumerate(lines[a - 1 : b], a)]  # as printed
+        # As printed.
+        sizes = [len(text.removesuffix(chr(13))) + len(str(n)) + 2 for n, text in enumerate(lines[a - 1 : b], a)]
         # A block that fits is left alone, and so is one that is cut only after the last line asked for. A binary
         # file, which FILE:A-B does not print, is not printed in part.
         fits = sum(sizes) <= over_chars(cap) or sum(sizes[: numbers[-1] - a + 1]) <= cap - cap // 8
@@ -9348,9 +9358,7 @@ class Printed(io.StringIO):
     """
 
     def write(self, text: str) -> int:
-        for real, display in REV_SPELLINGS.items():
-            text = text.replace(real, display)
-        return super().write(text)
+        return super().write(revs_spelled(text))
 
 
 def answer(argv: list[str]) -> int:
@@ -9525,9 +9533,7 @@ def held(argv: list[str], cap: int) -> int:
             # Here alone: a file name, an argument or a source line that is not UTF-8 cannot be printed as it is.
             text = capped(out.getvalue(), SOURCES, OUTLINE_LIMIT[0] if OUTLINE_LIMIT else cap, over)
             # A note that was kept from before it was written still has the temporary path.
-            for real, display in REV_SPELLINGS.items():
-                text = text.replace(real, display)
-            sys.stdout.write(shown(text))
+            sys.stdout.write(shown(revs_spelled(text)))
     # A call that printed something useful succeeded for its caller, also when a name or file was not found, which
     # its line says. The same notion as the MCP server's: a line that is neither a message of readdef nor a tip.
     printed = out.getvalue()

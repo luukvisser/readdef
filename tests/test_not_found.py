@@ -667,6 +667,13 @@ def printed_as(name, asked, first, chars):
     return sized(name, chars - len(header) - numbers)
 
 
+def test_a_sole_candidate_of_a_crlf_file_is_counted_as_it_is_printed(tmp_path):
+    source = printed_as("get_value", "get_valuez", 1, 2_000)
+    (tmp_path / "a.py").write_bytes(source.replace("\n", "\r\n").encode())
+    code, out = answer("get_valuez", "a.py", cwd=tmp_path)
+    assert code == 1 and "(not found: get_valuez; showing get_value)" in out, out
+
+
 def test_a_sole_candidate_is_printed_up_to_2000_characters(tmp_path):
     source = printed_as("get_value", "get_valuez", 1, 2_000) + printed_as("load_config", "load_confg", 4, 2_001)
     (tmp_path / "a.py").write_text(source)

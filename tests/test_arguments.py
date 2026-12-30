@@ -1,6 +1,7 @@
 """readdef: how the arguments are read."""
 
 import json
+import os
 import sys
 
 import pytest
@@ -188,7 +189,9 @@ def test_a_binary_file_named_is_said_to_be_binary(tmp_path):
     assert answer("a.log", cwd=tmp_path) == (2, "readdef: not searched: a.log (binary file)\n")
 
 
-MALFORMED = ["not json", "5", "null", "{}", '"text"', "[1]", '["\\ud800"]', '["a\\u0000b"]', "[" * 100_000]
+# Windows takes at most 32,767 characters in a variable.
+DEEP = "[" * (32_000 if os.name == "nt" else 100_000)
+MALFORMED = ["not json", "5", "null", "{}", '"text"', "[1]", '["\\ud800"]', '["a\\u0000b"]', DEEP]
 
 
 @pytest.mark.parametrize("variable", ["READDEF_NOTE", "READDEF_OUTLINE", "READDEF_CALLS"])

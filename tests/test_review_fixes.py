@@ -2,6 +2,7 @@
 
 import importlib
 import os
+import sys
 import time
 
 import pytest
@@ -93,8 +94,10 @@ def test_a_name_too_long_for_one_search_says_so(tmp_path):
     name = "a" * 10001
     put(tmp_path, {"m.py": f'def f():\n    "{name}"\n'})
     code, out = answer("*" + name, ".", cwd=tmp_path)
-    if os.name != "nt":
+    if sys.platform == "linux":  # the only one that limits one argument, as the rules are, to 128 KiB
         assert (code, out) == (2, "readdef: too many or too long names for one search; give fewer or shorter ones\n")
+    elif os.name != "nt":
+        assert code == 1 and out.startswith(f"readdef: not found: *{name}"), out
 
 
 def test_a_rules_file_that_cannot_be_written_is_removed(core, monkeypatch):

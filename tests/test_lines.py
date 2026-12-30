@@ -143,3 +143,25 @@ def test_a_line_inside_a_cpp_namespace_prints_the_member_not_the_namespace(tmp_p
 @pytest.mark.parametrize("flag", ["-h", "--help"])
 def test_help_is_one_line_of_use_and_one_example(tmp_path, flag):
     assert answer(flag, cwd=tmp_path) == (0, USAGE)
+
+
+# A CRLF line is printed without its CR: it counts and is cut as the LF line it is printed as.
+@pytest.mark.parametrize(
+    ("source", "asked"),
+    [
+        ("class Big:\n" + "    x = 1\n" * 150 + "    def one(self):\n        pass\n", ("Big", "a.py")),
+        ("def f():\n" + "    x = 1\n" * 150, ("a.py:151",)),
+    ],
+    ids=["a long class", "a line of a long function"],
+)
+def test_a_crlf_block_of_exactly_the_cap_is_printed_whole(tmp_path, monkeypatch, source, asked):
+    (tmp_path / "a.py").write_bytes(source.replace("\n", "\r\n").encode())
+    whole = block("a.py", source, 1, source.count("\n"))
+    monkeypatch.setenv("READDEF_MAX_CHARS", str(len(whole)))
+    assert answer(*asked, cwd=tmp_path) == (0, whole)
+
+
+def test_a_crlf_line_of_200_characters_of_an_unparsed_file_is_not_cut(tmp_path):
+    source = ("-" * 200 + "\n") * 3
+    (tmp_path / "a.lua").write_bytes(source.replace("\n", "\r\n").encode())
+    assert block("a.lua", source, 1, 3) in answer("a.lua:2", cwd=tmp_path)[1]
