@@ -13,7 +13,8 @@
     in the working folder or its repository.
 - Allowing `readdef` without a prompt lets an agent read any file that you can read.
 - It starts `ast-grep`, `rg` and, for `REF:path`, `git`, each only from a folder that `PATH` gives as an absolute path.
-- It gives `ast-grep` a configuration of its own, so a project's `sgconfig.yml` is not used.
+- It gives every `ast-grep` run a configuration of its own, so a project's `sgconfig.yml` is not used and no custom
+  language library that it names is loaded.
 - It opens no network connection and writes only a temporary folder, which it removes, and Python's cache of the
   program. The folder stays behind when readdef is killed with `SIGKILL` or Python crashes; see
   [internals](docs/internals.md#the-temporary-folder).

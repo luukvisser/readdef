@@ -29,6 +29,9 @@ Several arguments in one call give one result within one size limit.
 
 - **`names` with `pattern`:** both are answered, the hits after a `--- pattern ---` line, searched in `locations` and
   `paths`.
+- **`pattern` with `locations` and `paths`:** one call reads and searches: the `locations` are printed, then the hits in
+  `paths` after that line. Without `paths`, and without `names`, the `locations` are searched, not printed. A block that
+  was printed whole above is not repeated: its hits are lines.
 - **`calls`:** the calls follow the definitions of `names` and `locations`, and the hits of `pattern`. A bare word is a
   name, also when a folder is called so (write it `./name`), and a path is taken as one of `paths`. A dotted name is
   taken as its last name. A pasted result line, `path:line: name: text`, gives its name, without narrowing the search.

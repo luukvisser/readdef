@@ -273,6 +273,17 @@ def test_pattern(client):
     assert "def greet(name):" in text  # the function around the hit
 
 
+def test_an_ignore_comment_and_a_projects_sgconfig_change_nothing(client, tree):
+    (tree / "sgconfig.yml").write_text("ruleDirs: [nope\n")
+    (tree / "hid.py").write_text("# ast-grep-ignore\n\ndef hidden():\n    pass\n")
+    (tree / "t.c").write_text("static int table[] = {\n    1,\n    2,\n};\n")
+    text, failed = client.call({"names": ["hidden"], "locations": ["t.c:3"]})
+    assert not failed
+    assert "3:def hidden():\n" in text and "== t.c:1-4\n" in text
+    text, failed = client.call({"outline": ["hid.py"]})
+    assert (text, failed) == ("== hid.py\n3-4 def hidden():\n", False)
+
+
 def test_calls(client):
     text, failed = client.call({"calls": ["greet"], "paths": ["."]})
     assert not failed
@@ -1422,3 +1433,52 @@ def test_a_server_without_a_core_beside_it_runs_the_named_readdef(tree, tmp_path
             assert f"ran: {ran}\n" in text + "\n", (arguments, text)
     finally:
         client.close()
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [{"names": ["P49"], "paths": ["plan.md"]}, {"names": ["plan.md:P49"]}],
+    ids=["paths", "of-file"],
+)
+def test_a_name_is_taken_as_the_start_of_a_heading(client, tree, arguments):
+    (tree / "plan.md").write_text("### P49 — First thing\ntext\n", encoding="utf-8")
+    text, is_error = client.call(arguments)
+    assert not is_error
+    assert text.startswith(
+        "== plan.md:1-2 (P49: taken as the start of ### P49 — First thing)\n1:### P49 — First thing\n"
+    )
+
+
+def test_a_pattern_with_locations_and_paths_reads_and_searches_in_one_call(client):
+    read = client.call({"locations": ["sample.py:6"]})[0]
+    text, is_error = client.call({"pattern": "body line", "locations": ["sample.py:6"], "paths": ["notes.md"]})
+    assert not is_error
+    assert text.startswith(read + "--- pattern ---\n== notes.md:5-8\n5:## Setup\n")
+    # Without paths the locations are where the pattern looks, and are not printed.
+    text = client.call({"pattern": "body line", "locations": ["notes.md", "sample.py:6"]})[0]
+    assert "return f" not in text and "== notes.md:5-8\n" in text
+
+
+@pytest.mark.parametrize("asked", [{"locations": ["sample.py:6"]}, {"names": ["greet"]}], ids=["locations", "names"])
+def test_a_block_that_is_printed_above_is_not_printed_again_for_a_pattern_hit(client, asked):
+    text = client.call(asked | {"pattern": "hello", "paths": ["sample.py"]})[0]
+    assert text.count("def greet(name):") == 1
+    assert 'sample.py:8:    return f"hello {name}"\n' in text.partition("--- pattern ---\n")[2]
+
+
+@pytest.mark.parametrize(
+    ("extra", "has", "lacks"),
+    [
+        ({"calls": ["greet"]}, "sample.py:13: greet:         return greet(name)", "--- outline ---"),
+        ({"outline": ["big.py"]}, "--- outline ---\n== big.py\n", "return 1\n"),
+        ({"style": "names"}, "--- pattern ---\nnotes.md:7:Setup body line one.\n", "== notes.md:5-8"),
+        ({"style": "code"}, "--- pattern ---\n== notes.md:5-8\n", "Greet someone."),
+    ],
+    ids=["calls", "outline", "names", "code"],
+)
+def test_reading_and_searching_goes_with_calls_outline_and_style(client, extra, has, lacks):
+    arguments = {"pattern": "body line one", "locations": ["sample.py:6"], "paths": ["notes.md", "sample.py"]}
+    text, is_error = client.call(arguments | extra)
+    assert not is_error
+    assert text.startswith("== sample.py:6-8\n6:def greet(name):\n")
+    assert has in text and lacks not in text

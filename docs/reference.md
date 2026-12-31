@@ -240,6 +240,10 @@ subheadings, one per line, as `path:line heading`. `readdef docs/reference.md:60
 Files are `.md` and `.markdown`.
 
 - A heading matches as a whole, ignoring case, leading and trailing `#`, backticks, `*`, `_` and link targets.
+- A heading that nothing matches so is found by how it starts, up to the end of a word: `'### P49'` finds
+  `### P49 — First thing`, `P4` does not. `#`s give the level. The only such heading is printed and named in its header
+  line; several are listed. A name without `#`, as `P49`, is taken so only when every `PATH` is a named Markdown file in
+  the working tree and no definition has that name.
 - A name is also looked up in the headings of a named Markdown file. In a folder, only when no code has a definition
   with it, and then only in the same case; a heading that differs in case is named as near.
 - A heading that is a list of names, such as `"## Install steps"`, needs a `#` where no Markdown file is named. So does
@@ -251,8 +255,8 @@ Files are `.md` and `.markdown`.
 may be typed as `1.2.3`, `v1.2.3`, `[1.2.3]`, `Unreleased` or `[Unreleased]`, and matches a heading that starts with it,
 with or without a date or link, as Keep a Changelog, release-please, conventional-changelog, towncrier's Markdown mode
 and GitHub's release notes write them. Case does not count, also in a folder. A heading asked for with words after the
-version, as `'## 1.1 Remove'`, is matched as a whole. Changelogs that are not Markdown files with a `.md` or `.markdown`
-suffix are not covered.
+version, as `'## 1.1 Remove'`, is matched as any heading. Changelogs that are not Markdown files with a `.md` or
+`.markdown` suffix are not covered.
 
 ## Outline
 

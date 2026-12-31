@@ -307,7 +307,8 @@ def test_a_folder_typed_in_another_case_keeps_the_rules_above_it(tmp_path):
     """
     write(tmp_path, {".ignore": "left.py\n", "sub/kept.py": TARGET, "sub/left.py": TARGET})
     git_init(tmp_path)
-    (tmp_path / "SUB").symlink_to("sub")
+    if not (tmp_path / "SUB").exists():  # there, "SUB" already reaches "sub"
+        (tmp_path / "SUB").symlink_to("sub")
     patch = (
         "import os\nlisting, real = os.listdir, os.path.realpath\n"
         "os.listdir = lambda path='.': [name for name in listing(path) if name != 'SUB']\n"

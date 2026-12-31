@@ -43,7 +43,7 @@ def test_inline_marks_links_and_underlined_headings_match(tmp_path, query, first
     assert done.stdout.startswith(block("a.markdown", GUIDE, first, last))
 
 
-@pytest.mark.parametrize("query", ["item", "title: x", "Install", "steps Install"])
+@pytest.mark.parametrize("query", ["item", "title: x", "Instal", "steps Install"])
 def test_what_is_no_heading_or_only_a_part_of_one_is_not_found(tmp_path, query):
     guide(tmp_path)
     done = readdef(query, "README.md", cwd=tmp_path)
@@ -160,3 +160,97 @@ def test_the_section_around_a_line(tmp_path, line, first, last, below):
 def test_there_is_no_section_above_the_first_heading_or_behind_the_end(tmp_path, line):
     guide(tmp_path)
     assert runpy.run_path(str(CORE))["section_at"](str(tmp_path / "README.md"), line) is None
+
+
+# The headings that a query may be the start of, each section two lines.
+STARTS = "".join(
+    f"{heading}\ntext\n"
+    for heading in ("### P49 — First thing", "## Running agents and models", "## P7.1 sub", "## 1.2.3 - 2024-05-01")
+)
+
+
+def taken(path, query, line, heading):
+    """The block of the two-line section at `line` of STARTS, whose header says that `query` is taken for it."""
+    return (
+        f"== {path}:{line}-{line + 1} ({query}: taken as the start of {heading})\n{line}:{heading}\n{line + 1}:text\n"
+    )
+
+
+@pytest.mark.parametrize(
+    ("args", "query", "line"),
+    [
+        (("P49", "s.md"), "P49", 1),
+        (("### P49", "s.md"), "### P49", 1),
+        (("#p49", "s.md"), "#p49", 1),
+        (("s.md:P49",), "P49", 1),
+        (("s.md:### P49",), "### P49", 1),
+        (("### P49",), "### P49", 1),
+        (("Running", "s.md"), "Running", 3),
+        (("Running agents", "s.md"), "Running agents", 3),
+        (("## Running agents", "s.md"), "## Running agents", 3),
+        (("s.md:## Running agents",), "## Running agents", 3),
+        (("## Running agents",), "## Running agents", 3),
+    ],
+)
+def test_a_heading_that_nothing_matches_as_a_whole_is_found_by_how_it_starts(tmp_path, args, query, line):
+    (tmp_path / "s.md").write_text(STARTS)
+    heading = STARTS.splitlines()[line - 1]
+    assert answer(*args, cwd=tmp_path) == (0, taken("s.md", query, line, heading))
+
+
+@pytest.mark.parametrize(
+    "query",
+    [
+        "P4",  # not at the end of a word
+        "## Run",
+        "## P7",  # nor is 7 the start of 7.1
+        "## P49",  # the level of a ### heading is 3
+        "## 1.2",  # a release by its version is compared by that alone
+        "1.2",
+        "P4*",
+        "Guide.P49",
+    ],
+)
+def test_a_start_of_a_heading_ends_a_word_and_keeps_the_level(tmp_path, query):
+    (tmp_path / "s.md").write_text(STARTS)
+    code, out = answer(query, "s.md", cwd=tmp_path)
+    assert code == 1 and out.startswith("readdef: not found: ") and "==" not in out
+
+
+@pytest.mark.parametrize("query", ["Setup", "## Setup"])
+def test_a_whole_match_wins_over_a_longer_heading(tmp_path, query):
+    source = "## Setup more\n## Setup\n"
+    (tmp_path / "s.md").write_text(source)
+    assert answer(query, "s.md", cwd=tmp_path) == (0, block("s.md", source, 2, 2))
+
+
+@pytest.mark.parametrize("args", [("P49", "a.md", "b.md"), ("### P49", ".")])
+def test_several_headings_that_start_so_are_listed_and_none_is_printed(tmp_path, args):
+    (tmp_path / "a.md").write_text("### P49 one\ntext\n")
+    (tmp_path / "b.md").write_text("text\n### P49 two\n")
+    said = f"readdef: not found: {args[0]}; 2 headings start so; name one in full\n"
+    assert answer(*args, cwd=tmp_path) == (0, said + "a.md:1: ### P49 one\nb.md:2: ### P49 two\n")
+
+
+def test_the_list_of_headings_that_start_so_is_bounded(tmp_path):
+    (tmp_path / "a.md").write_text("".join(f"## Step {n}\n" for n in range(60)))
+    code, out = answer("## Step", "a.md", cwd=tmp_path)
+    lines = out.splitlines()
+    assert lines[0] == "readdef: not found: ## Step; 60 headings start so (first 50 listed); name one in full"
+    assert (code, len(lines), lines[-1]) == (0, 51, "a.md:50: ## Step 49")
+
+
+@pytest.mark.parametrize("paths", [(), (".",), ("s.md", "a.py")])
+def test_a_bare_name_takes_no_start_of_a_heading_in_a_folder_or_beside_code(tmp_path, paths):
+    (tmp_path / "s.md").write_text(STARTS)
+    (tmp_path / "a.py").write_text("x = 1\n")
+    code, out = answer("P49", *paths, cwd=tmp_path)
+    assert code == 1 and out.startswith("readdef: not found: P49") and "==" not in out
+
+
+@pytest.mark.parametrize("args", [("load", "s.md"), ("s.md:load",)])
+def test_a_name_that_is_defined_somewhere_never_takes_a_heading(tmp_path, args):
+    (tmp_path / "s.md").write_text("## load balancing\n")
+    (tmp_path / "a.py").write_text("def load():\n    pass\n")
+    code, out = answer(*args, cwd=tmp_path)
+    assert code == 1 and "defined at a.py:1" in out and "1:def load():" in out and "## load" not in out

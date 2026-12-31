@@ -15,7 +15,9 @@ first, with a name after it, is looked up as a name too:
 - A Markdown heading: its section is printed up to the next heading, with its subheadings listed. An argument is a
   heading when it starts with `#`, or has a space and a Markdown file is named or it is no list of names. In a
   folder, headings are searched only for a heading and for a NAME without a definition in code, and for a NAME only in
-  the same case: one that differs in case is named as near.
+  the same case: one that differs in case is named as near. A heading that nothing matches as a whole is also taken as
+  the start of one, up to the end of a word, at the level of its `#`s; a NAME is too when every PATH is a Markdown
+  file and no definition of it is found. The only such heading is printed, several are listed.
 - A release of a Markdown changelog, by its version: `1.2.3`, `v1.2.3`, `[1.2.3]`, `Unreleased` or `[Unreleased]`,
   with or without a date or link after it. Its whole section is printed, up to the next heading of the same or a
   higher level, so subsections like `### Added` are inside it, and `--outline` gives the heading that range. Only the
@@ -363,6 +365,9 @@ C_SUFFIXES = frozenset("c h cc c++ cpp cu cxx hh hpp ino".split())  # noqa: SIM9
 MISSING_OK = frozenset("python javascript tsx go rust java bash".split())  # noqa: SIM905
 # ast-grep reads a .h file as C. The C++ grammar reads C headers too, and most C++ is in .h files.
 CONFIG = "languageGlobs: {cpp: ['*.h']}\n"
+# ast-grep leaves out the matches on the line of a comment that starts with this word and on the next one, or a whole
+# file, and has no switch for that: see scan().
+IGNORE_WORD = b"ast-grep-ignore"
 # The file of no_config() on Windows, while a call runs. A list, so that no global statement is needed.
 NO_CONFIG: list[str] = []
 # Rules too long for the command line of Windows -> the file that holds them, while a call runs: rules_in_a_file().
@@ -2466,6 +2471,14 @@ def md_section(
     return (path, first + 1, last), below
 
 
+def version_alone(wanted: str) -> str | None:
+    """release_key() of `wanted`, a plain_title(), when no word follows the version; None otherwise: with words after
+    it, as `1.1 Remove`, it is a heading like any other.
+    """
+    m = RELEASE.match(wanted)  # plain_title() has taken its #s off
+    return m[1].casefold() if m and not re.search(r"[^\W\d_]", wanted[m.end() :]) else None
+
+
 def sections_by_heading(
     path: str, heading: str, lines: list[str] | None = None, other_case: list[tuple] | None = None
 ) -> dict[tuple[str, int, int], list[str]]:
@@ -2483,8 +2496,7 @@ def sections_by_heading(
         except OSError:
             return {}  # a hint says less when the file cannot be read
     headings, wanted = md_headings(lines), plain_title(heading)
-    m = RELEASE.match(wanted)  # plain_title() has taken its #s off
-    key = m[1].casefold() if m and not re.search(r"[^\W\d_]", wanted[m.end() :]) else None
+    key = version_alone(wanted)
     hits = []
     for i, (n, _, text) in enumerate(headings):
         title = plain_title(text)
@@ -2505,6 +2517,47 @@ def sections_by_heading(
     return dict(
         md_section(path, lines, headings, i, whole=release_key(plain_title(headings[i][2])) is not None) for i in hits
     )
+
+
+def headings_by_start(query: str, files: list[str]) -> dict[tuple[str, int, int], tuple[list[str], str, str]]:
+    """The sections of the Markdown `files` whose heading starts with `query` and goes on after the end of a word, each
+    with its subheadings, `path:line` and heading line: what stands for a query that nothing matches as a whole. Case is
+    ignored. `#`s with a space after them give the level; `#Setup` is any level. Nothing for a release by its version,
+    which is compared by that alone.
+    """
+    wanted = plain_title(query)
+    if not wanted or version_alone(wanted):
+        return {}
+    marks = re.match(r"\s*(#+)\s", query)
+    # No word goes on after the start, and `4` is no start of `4.9`.
+    start = re.compile(re.escape(wanted) + r"(?!\w|(?<=\d)[.,]\d)", re.I)
+    found: dict[tuple[str, int, int], tuple[list[str], str, str]] = {}
+    seen: set[str] = set()
+    for path in files:
+        real = os.path.realpath(path)
+        if real in seen or not os.path.isfile(path):
+            continue
+        seen.add(real)
+        try:
+            lines = md_lines(path)
+        except OSError:
+            continue  # markdown_sections() has said so
+        headings = md_headings(lines)
+        for i, (n, level, text) in enumerate(headings):
+            title = plain_title(text)
+            if (marks and level != len(marks[1])) or not start.match(title):
+                continue
+            span, below = md_section(path, lines, headings, i, whole=release_key(title) is not None)
+            found[span] = below, f"{as_argument(rev_display(path))}:{n + 1}", lines[n].strip()
+    return found
+
+
+def several_headings(query: str, found: dict[tuple[str, int, int], tuple[list[str], str, str]]) -> str:
+    """The not-found line for a `query` that starts several headings, those of headings_by_start(), and each of them."""
+    places = [f"{place}: {heading}" for _, place, heading in found.values()]
+    first = f" (first {LISTED} listed)" if len(places) > LISTED else ""
+    said = f"readdef: not found: {query}; {len(places)} headings start so{first}; name one in full"
+    return "\n".join([said, *places[:LISTED]])
 
 
 def section_at(path: str, line: int) -> tuple[tuple[str, int, int], list[str]] | None:
@@ -3069,7 +3122,83 @@ def matches_of(stdout: str) -> tuple[list[dict], list[dict]]:
     return list(filter(file_level, matches)), errors
 
 
+def has_ignore_comment(path: str) -> bool:
+    """Whether the file `path`, of a type that ast-grep searches, has a comment that unignored() changes; False when it
+    cannot be read.
+    """
+    if os.path.splitext(path)[1][1:].lower() not in WALKED or not os.path.isfile(path):
+        return False
+    try:
+        with open(path, "rb") as f:
+            data = f.read()
+        return unignored(data) != data
+    except (OSError, MemoryError):
+        return False
+
+
+def unignored(data: bytes) -> bytes:
+    """`data` with the IGNORE_WORD of each comment spelled so that ast-grep does not know it, at the same length: every
+    line and column stays. Only where a comment can start before the word with no letter between, so that a string or
+    a name as a bash function's `ast-grep-ignore` stays.
+    """
+    at, out = data.find(IGNORE_WORD), None
+    while at >= 0:
+        start = at
+        while start and not data[start - 1 : start].isalpha():  # no further than the word before
+            start -= 1
+        if any(data.find(opener, start, at) >= 0 for opener in (b"#", b"//", b"/*", b"<!--", b"-->")):
+            out = bytearray(data) if out is None else out
+            out[at + IGNORE_WORD.index(b"-ignore")] = ord("_")
+        at = data.find(IGNORE_WORD, at + len(IGNORE_WORD))
+    return data if out is None else bytes(out)
+
+
 def scan(
+    command: list[str], targets: list[str], room: int, cwd: str | None = None
+) -> tuple[list[dict], str, list[list[str]], list[dict]]:
+    """scan_as_is(), with each file that has an ignore comment, named or in a folder, searched as a copy without it."""
+
+    def there(path: str) -> str:
+        return os.path.join(cwd or "", path)
+
+    folders = [target for target in targets if os.path.isdir(there(target))]
+    inside: list[str] | None = []
+    if folders:  # ast-grep walks them itself: rg says which files in them have the word
+        word = IGNORE_WORD.decode()
+        search = ["--files-with-matches", "--text", "--fixed-strings", "-e", word, "--", *folders]
+        inside = ripgrep(search, cwd, errors=[])
+    copied: dict[str, str] = {}  # real path -> one spelling, that of a target when it is one
+    for path in [*targets, *(inside or [])]:
+        if has_ignore_comment(there(path)):
+            copied.setdefault(os.path.realpath(there(path)), path)
+    if not copied:
+        return scan_as_is(command, targets, room, cwd)
+    import tempfile  # noqa: PLC0415 - here: only an ignore comment needs it
+
+    scripts = {path: os.path.splitext(path)[1][1:] for path in copied.values()}
+    try:  # kept safe against a signal as in_temporary_folder()
+        folder = os.path.join(tempfile.gettempdir(), f"readdef-{os.urandom(8).hex()}")
+        try:
+            os.mkdir(folder, 0o700)
+            more, lines, unsearched, worse = scan_scripts(command, folder, room, scripts, cwd)
+        finally:
+            try:
+                shutil.rmtree(folder, ignore_errors=True)
+            finally:  # again: a first signal may have cut that short, and no further one can
+                shutil.rmtree(folder, ignore_errors=True)
+    except OSError:
+        # shortcut: without a writable temporary folder what the comments hide is not found, and nothing says so; say
+        # it when that is met.
+        return scan_as_is(command, targets, room, cwd)
+    rest = [target for target in targets if os.path.realpath(there(target)) not in copied]
+    matches, stderr, lost, errors = scan_as_is(command, rest, room, cwd)
+    if folders:  # what a walk found in a copied file is in the copy's matches too
+        matches = [m for m in matches if os.path.realpath(there(m["file"])) not in copied]
+        errors = [m for m in errors if os.path.realpath(there(m["file"])) not in copied]
+    return matches + more, stderr + lines, lost + unsearched, errors + worse
+
+
+def scan_as_is(
     command: list[str], targets: list[str], room: int, cwd: str | None = None
 ) -> tuple[list[dict], str, list[list[str]], list[dict]]:
     """ast-grep's matches and status lines for `targets`, in as few runs as `room` allows, what it crashes on, and
@@ -3445,12 +3574,13 @@ def present_languages(paths: list[str]) -> set[str]:
 
 
 def scan_scripts(
-    command: list[str], folder: str | None, room: int, scripts: dict[str, str]
+    command: list[str], folder: str | None, room: int, scripts: dict[str, str], cwd: str | None = None
 ) -> tuple[list[dict], str, list[list[str]], list[dict]]:
-    """scan() for files that ast-grep cannot tell the language of: copies in `folder` that have the suffix.
+    """scan() of copies in `folder`: of files that ast-grep cannot tell the language of, which get the suffix, and of
+    files with an ignore comment. A copy has none, see unignored().
 
-    `scripts` is path -> suffix. Matches, status lines, what crashed ast-grep and the -error matches have the paths
-    of the files.
+    `scripts` is path -> suffix, the paths relative to `cwd`. Matches, status lines, what crashed ast-grep and the
+    -error matches have the paths of the files.
     """
     copies: dict[str, str] = {}
     unread = ""
@@ -3458,8 +3588,8 @@ def scan_scripts(
         why = "noTemporaryFolder"
         if folder is not None:
             try:
-                with open(path, "rb") as f:
-                    data = f.read()
+                with open(os.path.join(cwd or "", path), "rb") as f:
+                    data = unignored(f.read())
             except (OSError, MemoryError):
                 why = "unreadable"
             else:
@@ -3469,7 +3599,8 @@ def scan_scripts(
                 copies[copy] = normalized(path)  # as ast-grep spells a path
                 continue
         unread += f"sg: entity|file|{path}: skipped={why}\n"
-    matches, stderr, lost, errors = scan(command, list(copies), room, cwd=folder)
+    # Not scan(), which would copy again a file that has the word outside a comment.
+    matches, stderr, lost, errors = scan_as_is(command, list(copies), room, cwd=folder)
     for m in matches + errors:
         m["file"] = copies[m["file"]]
     for copy, path in copies.items():
@@ -3487,7 +3618,7 @@ def together(
     """
     pieces = {slashed(os.path.join(folder, name)): name for name in names}
     paths = files + list(pieces)
-    if len(list(batches(paths, room))) != 1:
+    if len(list(batches(paths, room))) != 1 or any(map(has_ignore_comment, paths)):  # scan() copies such a file
         return None
     r = run(command + paths, None)
     if r.returncode not in (0, 1) or not r.stdout.strip():
@@ -4550,10 +4681,11 @@ def statements_in(paths: list[str]) -> dict[str, list[tuple[int, int]]] | None:
         languages = languages_of(c_like) or present_languages(c_like)
         rules_text = statement_rules(languages & set(TOP_LEVEL))
         if rules_text:
+            config = no_config()  # else ast-grep reads the sgconfig.yml above the current folder
             command = ["ast-grep", "scan", "--inline-rules", rules_text, "--json=compact"]
-            command += ["--no-ignore", "hidden", "--inspect=entity", "--"]
+            command += ["--no-ignore", "hidden", "--inspect=entity", "--config", config, "--"]
             try:
-                matches, _, _, _ = scan(command, c_like, room_for("", rules_text))
+                matches, _, _, _ = scan(command, c_like, room_for(config, rules_text))
             except ScanError:
                 return None
             collect(matches)
@@ -6651,6 +6783,10 @@ def lookup(
             others += markdown_files(folders, headings) if headings else []
     sections, other_case, unread = markdown_sections(queries, markdown, others, without + headings, set(requests))
     failed |= unread
+    # Only what nothing matches as a whole is taken for the start of a heading.
+    started = {
+        heading: headings_by_start(heading, [*markdown, *others]) for heading in headings if heading not in sections
+    }
     for request, (spans, _) in inherited.items():
         wanted[request] = spans
         del elsewhere[request]
@@ -6714,9 +6850,18 @@ def lookup(
     away_reads: list[dict] = []
     if nowhere:
         missed = list(dict.fromkeys(SEPARATOR.split(r)[-1] for r in nowhere))
-        titles = {SEPARATOR.split(r)[-1]: other_case[r] for r in nowhere if r in other_case}
         # With `broke`, the place can be in what was not searched under the paths.
         away, why = ({}, "") if broke else defined_elsewhere(missed, given, outside, away_reads)
+        # A bare name is taken for the start of a heading only where that cannot stand for code: every PATH is a
+        # Markdown file given by name, and no definition of the name is found in their project. A REF:path has no
+        # project that is searched.
+        if not (code or broke or why) and all(rev_display(path) == path for path in markdown):
+            bare = [r for r in nowhere if r == SEPARATOR.split(r)[-1] and r not in away and not is_pattern(r)]
+            started |= {r: headings_by_start(r, markdown) for r in bare}
+            nowhere = [r for r in nowhere if not started.get(r)]
+    if nowhere:
+        missed = list(dict.fromkeys(SEPARATOR.split(r)[-1] for r in nowhere))
+        titles = {SEPARATOR.split(r)[-1]: other_case[r] for r in nowhere if r in other_case}
         said = hints(
             missed, paths, stderr, candidates, seen,
             broke=broke, titles=titles, firsts=firsts, reads=reads, known=away, counts=counts,
@@ -6764,8 +6909,15 @@ def lookup(
             missing.append(f"{said_of}\n{lines}" if lines else said_of)
         if why and any(name not in away for name in missed):
             missing.append(f"readdef: not searched outside the paths: {why}")
-    missing += [f"readdef: not found: {heading}" for heading in headings if heading not in sections]
+    missing += [f"readdef: not found: {h}" for h in headings if h not in sections and not started.get(h)]
+    missing += [several_headings(query, found_by) for query, found_by in started.items() if len(found_by) > 1]
     labels: dict[tuple[str, int, int], tuple[tuple[str, ...], bool]] = {}
+    for query, found_by in started.items():
+        if len(found_by) == 1:
+            ((span, (below, _, heading)),) = found_by.items()
+            wanted[query], notes[span] = {span}, below
+            label = f"{query}: taken as the start of {heading}"
+            labels[span] = (*labels.get(span, ((), False))[0], label), False
     asked_for = {span for request, spans in wanted.items() if request not in instead for span in spans}
     for request, (_, shown_as) in instead.items():
         label = f"not found: {request}; showing {shown_as}"
@@ -7116,10 +7268,13 @@ def parsed_comments(path: str, language: str, lines: list[str], shift: int) -> l
     rule = f"{{id: comment, language: {language}, rule: {{kind: comment}}}}"
     command = ["ast-grep", "scan", "--inline-rules", rule, "--json=compact", "--no-ignore", "hidden"]
     try:
-        r = run([*command, "--config", no_config(), "--", path], None)
-        found = [m["range"] for m in json.loads(r.stdout)]
+        config = no_config()
+        matches, _, lost, _ = scan([*command, "--config", config, "--"], [path], room_for(config, rule))
     except (ScanError, ValueError):
         return None
+    if lost:
+        return None
+    found = [m["range"] for m in matches]
     starts = [0]
     for line in lines:
         starts.append(starts[-1] + len(line) + 1)
@@ -7992,6 +8147,13 @@ def print_blocks(
             )
         )
     return failed
+
+
+def printed_whole(span: tuple[str, int, int]) -> bool:
+    """Whether a block that is printed whole holds all the lines of `span`."""
+    path, a, b = span
+    real = os.path.realpath(rev_display(path))
+    return any(not s.excerpt and s.first <= a and b <= s.last and os.path.realpath(s.path) == real for s in SOURCES)
 
 
 def printed_already(span: tuple[str, int, int], *, guess: bool) -> bool:
@@ -9025,6 +9187,7 @@ def present(
     code_first: bool = False,
     conditions: bool = False,
     defined: frozenset[str] = frozenset(),
+    unrepeated: bool = False,
 ) -> int:
     """Print the innermost function or method around each of `hits`, whole or in part, and each hit in none as
     path:line:text; with `sections`, a hit in no function prints the Markdown section around it instead. With
@@ -9033,7 +9196,8 @@ def present(
     is a bare name to look up by name instead, tipped when every block printed here has that name. With
     `code_first`, the blocks come by code_rank() of their file, then by name. With `conditions`, a block printed in
     part also has the headers that decide whether a hit runs. Where a hit is the definition of a name of `defined`,
-    that hit line or its block comes first."""
+    that hit line or its block comes first. With `unrepeated`, a block that this call printed whole before is not
+    printed again: its hits are printed as lines."""
     # More hit lines than LINES cannot fit with their source: then only the files of those listed are read.
     read = hits[:LISTED] if len(hits) > LINES else hits
     found = functions_around(read)
@@ -9085,6 +9249,10 @@ def present(
             names.setdefault(block, "")
             at.setdefault(block, block[1])
         others = kept
+    if unrepeated:
+        inner = {key: span for key, span in inner.items() if not printed_whole(span)}
+        blocks = set(inner.values())
+        others = [hit for hit in hits if hit[:2] not in inner]
     # A bare name is better asked for by name only when the search found nothing but its own definition. The
     # command names the files the blocks came from: this call just searched them, so it cannot fail on a file
     # a name lookup cannot search, and it prints the same definitions.
@@ -9203,7 +9371,10 @@ def pattern_search(argv: list[str]) -> int:
     else:
         # A pattern that is a bare defined name is better asked for by name.
         bare = pattern if IDENT.fullmatch(pattern) or SHELL_NAME.fullmatch(pattern) else ""
-        code = present(hits, bool(errors or gone), bare=bare, code_first=True, conditions=True, defined=defined)
+        # `unrepeated`: readdef-mcp can have this search follow the blocks of names and locations in one call.
+        code = present(
+            hits, bool(errors or gone), bare=bare, code_first=True, conditions=True, defined=defined, unrepeated=True
+        )
     return code
 
 
@@ -9241,12 +9412,7 @@ def print_brief(out: io.StringIO, cap: int) -> None:
     """Print the blocks of BRIEF that are not printed yet, after all else in `out`, when the output with them is within
     `cap`: they never take the room of a line that was asked for.
     """
-    printed = [(os.path.realpath(s.path), s.first, s.last) for s in SOURCES if not s.excerpt]
-    blocks = {
-        (path, a, b): True
-        for path, a, b in BRIEF
-        if not any(p == os.path.realpath(rev_display(path)) and first <= a and b <= last for p, first, last in printed)
-    }
+    blocks = {span: True for span in BRIEF if not printed_whole(span)}
     if not blocks:
         return
     mark, count = out.tell(), len(SOURCES)

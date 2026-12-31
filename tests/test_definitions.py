@@ -1,6 +1,9 @@
 """readdef: what counts as a definition and how it is printed."""
 
 import json
+import os
+import re
+import shutil
 
 import pytest
 from helpers import SOURCES, answer, block, needs_scripts, readdef, stand_in
@@ -59,6 +62,73 @@ def test_the_sgconfig_of_a_project_is_not_read(tmp_path, config):
     (tmp_path / "a.h").write_text(source)
     done = readdef("method", "a.h", cwd=tmp_path)
     assert (done.returncode, done.stdout, done.stderr) == (0, block("a.h", source, 2, 2), "")
+
+
+TABLE = "#define TABLE_SIZE 3\nstatic int table[TABLE_SIZE] = {\n    1,\n    2,\n};\n"
+
+
+@pytest.mark.parametrize(
+    "config",
+    ["ruleDirs: [nope\n", "languageGlobs: {python: ['*.c', '*.h']}\n", "utilDirs: [no-such-folder]\n"],
+    ids=["broken", "c-as-python", "missing-utils"],
+)
+@pytest.mark.parametrize("name", ["t.c", "t.h"])
+def test_the_sgconfig_above_the_current_folder_does_not_change_a_statement(tmp_path, config, name):
+    """A C or C++ line outside every definition prints its statement, found by a search of its own."""
+    (tmp_path / "sgconfig.yml").write_text(config)
+    (tmp_path / "w").mkdir()
+    (tmp_path / "w" / name).write_text(TABLE)
+    printed = block(name, TABLE, 2, 5)
+    for arguments in ([f"{name}:4"], ["-e", "2,", name]):
+        done = readdef(*arguments, cwd=tmp_path / "w")
+        assert (done.returncode, done.stdout, done.stderr) == (0, printed, ""), arguments
+
+
+# Each run adds its arguments to a log.
+ARGUMENTS = (
+    "import json, os, sys\nwith open(%r, 'a') as log:\n    print(json.dumps(sys.argv[1:]), file=log)\n"
+    "os.execv(%r, [%r, *sys.argv[1:]])\n"
+)
+# /dev/null, or a file of readdef's own in the temporary folder.
+OWN_CONFIG = re.compile(re.escape(os.devnull) + r"|.*/readdef-[0-9a-f]{16}/sgconfig\.yml")
+
+
+@needs_scripts
+def test_every_ast_grep_run_gets_a_configuration_of_readdef(tmp_path):
+    """Without one, ast-grep reads the sgconfig.yml above the current folder, and in a project that is trusted it loads
+    the native library named there.
+    """
+    (tmp_path / "bin").mkdir()
+    log = tmp_path / "bin" / "log"
+    real = shutil.which("ast-grep")
+    stand_in(tmp_path / "bin", ARGUMENTS % (str(log), real, real))
+    path = "%s%s%s" % (tmp_path / "bin", os.pathsep, os.environ["PATH"])
+    (tmp_path / "sgconfig.yml").write_text("ruleDirs: [nope\n")
+    work = tmp_path / "w"
+    (work / "other").mkdir(parents=True)
+    (work / "other" / "far.py").write_text("def far():\n    pass\n")
+    (work / "a.h").write_text("void f() {}\n")
+    (work / "t.c").write_text(TABLE)
+    (work / "a.py").write_text("def f():\n    pass\n")
+    (work / "tool").write_text("#!/usr/bin/env python3\ndef f():\n    pass\n")
+    # The text `/* here</p>` reads as a comment that leaves a tag open: ast-grep is asked what the comments are.
+    (work / "j.jsx").write_text("function j() {\n  return <p>src/* here</p>;\n}\n/* end */\n")
+    for arguments, code in (
+        (["f", "a.h", "a.py", "tool"], 0),
+        (["t.c:4"], 0),
+        (["-e", "2,", "."], 0),
+        (["far", "a.py"], 1),
+        (["--code", "j", "j.jsx"], 0),
+        (["--code", "f", "tool"], 0),
+    ):
+        done = readdef(*arguments, cwd=work, path=path)
+        assert (done.returncode, done.stderr) == (code, ""), arguments
+        runs = [json.loads(line) for line in log.read_text().splitlines()]
+        log.unlink()
+        assert runs, arguments
+        for run in runs:
+            assert "--config" in run, arguments
+            assert OWN_CONFIG.fullmatch(run[run.index("--config") + 1]), arguments
 
 
 def test_a_deeply_nested_misread_file_does_not_overflow_the_stack(tmp_path):

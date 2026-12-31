@@ -440,3 +440,12 @@ def test_the_server_says_why_a_ref_is_not_read(tmp_path):
         assert client.call({"names": ["HEAD:Makefile"]}) == ("readdef: not a git repository\n", True)
     finally:
         client.close()
+
+
+def test_a_bare_name_takes_no_start_of_a_heading_at_a_revision_whose_definitions_are_not_searched(repo):
+    (repo / "s.md").write_text("## two load\n")
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "notes")
+    code, out = answer("two", "HEAD:s.md", cwd=repo)
+    assert code == 1 and out.startswith("readdef: not found: two") and "==" not in out
+    assert answer("## two", "HEAD:s.md", cwd=repo)[1].startswith("== HEAD:s.md:1-1 (## two: taken as")

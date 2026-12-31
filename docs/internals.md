@@ -28,9 +28,13 @@ that folder so. The `ast-grep` installed with readdef, beside the command, comes
 
 ## The temporary folder
 
-readdef gives ast-grep a configuration of its own, so a project's `sgconfig.yml` plays no part: in a temporary folder,
-or an empty one when you only name files that are not C or C++ and have a suffix. The empty one is `/dev/null`; on
-Windows it is an empty file in the temporary folder.
+readdef gives every ast-grep run a configuration of its own, so a project's `sgconfig.yml` plays no part: one in a
+temporary folder, or an empty one. The empty one serves the search for the statement around a line, the search outside
+the given paths, the reading of comments in JSX, and the runs over named files that are not C or C++ and have a suffix.
+It is `/dev/null`; on Windows it is an empty file in the temporary folder.
+
+ast-grep leaves out what an `ast-grep-ignore` comment covers, so it gets a copy of such a file, from the temporary
+folder, with that word changed.
 
 The temporary folder is removed when readdef ends, also on a signal that would end it, unless the signal was ignored
 when readdef started. `SIGKILL` and a crash of Python itself leave it behind, with the copies in it; so do `SIGSEGV`,

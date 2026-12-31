@@ -159,5 +159,6 @@ def test_other_headings_and_names_are_not_matched_by_a_version(tmp_path):
         block(name, text, 3, 5) + f"{name}:7 ### Sub\n",
     )
     assert answer("1.2.3", name, cwd=tmp_path) == (1, "readdef: not found: 1.2.3\n")
-    # `Version` is a plain name: no lenient match on `## Version notes`, only the usual word hint.
-    assert answer("Version", name, cwd=tmp_path) == (1, f"readdef: not found: Version; the word is at {name}:11\n")
+    # `Version` is a plain name, no release: it is the start of `## Version notes`, as of any heading.
+    taken = f"== {name}:11-13 (Version: taken as the start of ## Version notes)\n11:## Version notes\n12:\n13:Text.\n"
+    assert answer("Version", name, cwd=tmp_path) == (0, taken)

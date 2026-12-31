@@ -114,7 +114,7 @@ TOOL = {
             },
             "pattern": {
                 "type": "string",
-                "description": "Regex: the function or section around each hit.",
+                "description": "Regex: the function or section around each hit. With `paths`, `locations` print too.",
             },
             "calls": {
                 "type": "array",
@@ -415,8 +415,9 @@ def check(args: object) -> list[str]:
     them; `locations` print their lines whatever the style.
 
     All of these go together, each answered as if asked alone, but that a pattern without `locations` or `paths` is
-    searched in the files of `outline`. The first arguments are for the definitions, or for the pattern or the calls
-    when there is nothing before them; then PATTERN and the arguments of -e, when there are `names`; CALLS and the
+    searched in the files of `outline`, and one without `paths` in `locations`, which are then not printed unless
+    there are `names`. The first arguments are for the definitions and locations, or for the pattern or the calls
+    when there is nothing before them; then PATTERN and the arguments of -e, when they are not first; CALLS and the
     names and paths for --call-lines, when there are `locations` or `pattern`; OUTLINE and the arguments of
     --outline, when there is something before it.
 
@@ -493,9 +494,9 @@ def check(args: object) -> list[str]:
     if pattern is not None:
         found = ["-e", pattern, *(["--names"] if one_line else [])]
         where = [*locations, *paths] or outline
-        if names:
+        if names or (locations and paths):  # locations are printed; without names, `paths` alone is then searched
             first = [*code, *names, *locations, *(paths if looked else [])]
-            then = [PATTERN, *found, *where]
+            then = [PATTERN, *found, *(where if names else paths)]
         else:
             first = [*found, *code, *where]
         if calls:

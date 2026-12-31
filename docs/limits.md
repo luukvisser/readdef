@@ -12,8 +12,7 @@ What readdef does not find or does not do. What it does find is in [languages.md
   with syntax the parser does not know yet, such as zsh read as bash.
 - A file without a known extension or `#!` line inside a folder is passed over without a message.
 - Symbolic links inside a searched folder are not followed, and nothing says so.
-- An `ast-grep-ignore` comment hides the definition under it. In C and C++ the second read finds it all the same, except
-  in a folder that ast-grep walks itself, where some such comments on a first line also skip that read.
+- When no temporary folder can be written, an `ast-grep-ignore` comment hides code, and nothing says so.
 - A ripgrep older than 12 reads neither `.gitignore` files nor git's global excludes outside a repository; there only
   `.ignore` and `.rgignore` leave files out.
 - In a folder that ast-grep walks itself, which happens when ripgrep cannot choose its files, files under `.git` are

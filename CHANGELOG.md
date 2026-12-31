@@ -5,7 +5,7 @@
 ### Added
 
 - `readdef NAME`: whole functions, classes, types, constants and variables, with line numbers, in ten languages.
-- Markdown sections by heading.
+- Markdown sections by heading, or by how a heading starts.
 - A release of a Markdown changelog by its version, as `readdef 1.2.3 CHANGELOG.md` or `Unreleased`.
 - `Class.method`, printed from the nearest parent class when `Class` does not define it.
 - A `NAME` with `*` or `?` is a pattern over definition names, as `'test_*'`.
@@ -26,6 +26,7 @@
 - `--code`: source without comment lines and Python docstrings.
 - `--near` (experimental): also print the first near name of a name that is not found.
 - `--agents`: the lines that tell an agent when to use readdef.
+- An `ast-grep-ignore` comment in the code being read hides nothing, and a project's `sgconfig.yml` plays no part.
 - Source files come before tests, examples and vendored code.
 - A name with more than 20 definitions gets counts by folder instead of source.
 - A size limit of 24,000 characters per call, set by `READDEF_MAX_CHARS`; the last line says what to read next.
@@ -41,6 +42,7 @@
 - `READDEF_RANGES=0` (experimental, for tests) refuses ranges.
 - `readdef-mcp`: an MCP server with one tool, `read`, that runs readdef; `--agents` prints the lines for it.
 - MCP tool arguments `names`, `locations`, `pattern`, `calls`, `outline`, `style` and `paths`, combined in one call.
+- MCP `pattern` with `locations` and `paths`: one call reads and searches.
 - MCP `style` `"signatures"` with `names`: each definition as its signature and those inside it.
 - MCP calls with small slips are put right, such as `FILE:1-0` or a single string where a list is meant.
 - The MCP server runs calls side by side and ends them on a cancel notification or a timeout.
