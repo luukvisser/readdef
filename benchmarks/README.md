@@ -1,6 +1,6 @@
 # Benchmarks
 
-One result, whole tasks with and without readdef, and the scripts that measure the rest.
+The figures of the front page, and the scripts that measure them and more.
 
 ## Whole tasks, with and without readdef
 
@@ -37,10 +37,51 @@ What this does not show:
 - The harness and these tasks are not in this repository, so no script here repeats this table.
 
 The data behind the table is in `results/2026-12-30-0.1.0-bench3/`, which, like every results folder, is not published.
-`python3 benchmarks/charts.py` draws the front page's chart and its two traces from it. Each trace is one run a
-side of one task: of the tasks of its group whose run without readdef made the usual number of tool calls, the
-one whose cost ratio is nearest the group's median; of the six runs a side, the one in the middle by cost (the
-cheaper of the two middle ones).
+`python3 benchmarks/charts.py` draws the front page's chart from it, and the six traces of the
+[examples](../docs/examples.md), which the front page shows small. Each trace is one run a side of one task: of the
+tasks of its group whose run without readdef made the usual number of tool calls, the one whose cost ratio is nearest
+the group's median; of the six runs a side, the one in the middle by cost (the cheaper of the two middle ones).
+
+## Compared with other tools
+
+`python3 benchmarks/charts.py` draws the front page's other four pictures from the newest `size.json` with
+`above.json`, `speed.json` with `read.json`, `edit.json` and `headline.json`. All were measured on development builds of
+readdef 0.1.0, older than the code here.
+
+| Picture | Measured | Results |
+|---|---|---|
+| Whole function by name | 2026-12-27: ast-outline, probe, tilth, Serena; 2026-12-29: readdef, cona, pitlane, octocode | `results/2026-12-29-0.1.0-compare/size.json` |
+| Time of one lookup | 2026-12-27: readdef, rg, ast-outline, probe, tilth, Serena; 2026-12-29: cona, pitlane, octocode | `results/2026-12-29-0.1.0-compare/speed.json` |
+| The read of "rg, then a read" | 2026-12-31 | `results/2026-12-31-0.1.0-read/read.json` |
+| Comment lines that agents read | 2026-12-30, the sessions without readdef | `results/2026-12-30-0.1.0-bench3/above.json` |
+| All lookups, with edits | 2026-12-30; `rg`, then a read: worked out from the times of the two rows on one lookup | `results/2026-12-30-0.1.0-edit/edit.json`, `speed.json` and `read.json` as above |
+| Cost of 1,000 lookups | 2026-12-29 | `results/2026-12-29-0.1.0-headline/headline.json` |
+
+Versions: ast-outline 1.9.0, probe 0.6.0-rc356, tilth 0.17.0, Serena 2.1.0, octocode 20.4.0, pitlane 0.18.0, cona 0.1.19
+and ast-grep 0.51.4. The run with edits recorded none; its container image was built from the pins in
+[versions.toml](versions.toml). How function completeness and the time of one lookup are measured is under
+[Text and time per lookup](#text-and-time-per-lookup), the cost under
+[Comparison table and memory](#comparison-table-and-memory).
+
+- "rg, then a read" in the two pictures of time: `speed.json` has the search only. The read is `sed -n` of the lines of
+  each function, timed by `time_read.py`, beside the result, on the same files and sample as the search, on the host
+  and not in the benchmark container, and added to the median search per language. The machine was not idle: rg's
+  search timed in that run was 1.4 to 1.6 times as slow as in `speed.json`, so the read is likely too high. It is two
+  tool calls, and the model turn between them is not counted.
+- Comment lines that agents read: in the runs without readdef of the whole tasks above, `above_sessions.py`, beside the
+  result, takes every function with comment or decorator lines above it whose first line a `Grep`, `Read` or `Bash`
+  result showed, and counts which of those lines any result of that run showed. It is taken per run, so a function
+  met in several runs counts in each. "Shown whole" is every line from the first to the last of the definition.
+- Cost: the picture has the code only, 100,000 tokens of context, 20 later turns and 20 lookups a session. With the
+  comments above and inside, readdef's lookups cost $15.74 per 1,000 in a whole project and the next tool's $20.69.
+  octocode answers with an error in a whole project on the Java and Rust repositories, which counts as a miss.
+- In the run of 29 December `rg` was 13 % (named file) and 23 % (whole project) slower than in that of 27 December.
+  With every tool's time from the later run, each is on the same side of readdef, faster or slower, as in the picture.
+- With edits: no script here takes these times. A tool's first lookup asks for a name that does not exist, and starting
+  the readdef MCP server is not timed. `cona show` is the plain form; its index was built by `cona show --all`. pitlane
+  was not timed in Go, Python and JavaScript, Serena not in Kotlin and JavaScript, and one Python lookup of Serena was
+  cut off after 240 s. `rg`, then a read, was not run with edits: its line is N times its median search in a whole
+  project and read.
 
 ## What the scripts measure
 
@@ -65,6 +106,10 @@ A script writes JSON to a folder of its own under `results/`, with the versions 
   the function ends; an agent has to judge that. [follow.py](follow.py) also counts a miss the better way an agent can
   take: the same tool again where its output leads.
 - For comparison, `rg` with a file read, `sed -n` blocks of 45 or 160 lines and the whole file are simulated too.
+- The pictures show `rg`, then a read, as a range. Text read: from `rg -A 20` and reads of 50, 100 and more lines to
+  `rg` and `sed -n` blocks of 160 lines. Cost: from `Grep` and a `Read` of 80 lines at a time to `Grep` and a `Read`
+  of the whole file. The times have one figure: the read timed is `sed -n` of exactly the function's lines, and no
+  longer or repeated read was timed.
 - Several names at once: 2, 3, 5 and 10 functions in one request, in one file or each in another, every tool in the best
   form it has ([multi.py](multi.py)).
 - The functions of C and C++ are found by a brace matcher ([braces.py](braces.py)), the others by ast-grep, which

@@ -284,7 +284,9 @@ def test_without_results_the_pictures_drawn_from_them_are_left(tmp_path, monkeyp
     assert (tmp_path / "assets" / "benchmark.svg").read_text(encoding="utf-8") == "as committed"
     for name in ("agents.svg", "architecture.svg"):
         assert texts(tmp_path / "assets" / name)
-    assert "left as they are: benchmark, trace-edit, trace-research" in capsys.readouterr().err
+    left = "benchmark, completeness, cost, speed, speed-total, trace-callers, trace-edit, trace-message, trace-one, "
+    left += "trace-research, trace-several"
+    assert f"left as they are: {left}" in capsys.readouterr().err
 
 
 def test_the_chart_and_the_traces_are_drawn_from_the_results(tmp_path, monkeypatch, capsys):
@@ -298,34 +300,193 @@ def test_the_chart_and_the_traces_are_drawn_from_the_results(tmp_path, monkeypat
 
     summary = {"all": block(0.91, 0.98), "held-out": block(0.88, 0.97), "research": block(0.96, 1.06)}
     summary["edit"] = block(0.86, 0.94)
-    runs = [
-        {"task": "a", "arm": "without", "round": 2, "turns": 3, "tool_calls": 2, "usd": 0.004},
-        {"task": "a", "arm": "mcp", "round": 5, "turns": 2, "tool_calls": 1, "usd": 0.001},
+
+    def step(turn, tool, chars, asked, *, reads=(), hits=None, **more):
+        return {
+            "turn": turn,
+            "tool": tool,
+            "chars": chars,
+            "asked": asked,
+            "reads": list(reads),
+            "hits": hits or {},
+        } | more
+
+    def run(steps, *, correct, written, read, output, cached, usd):
+        tokens = {"input": 0, "cache_write_5m": 0, "cache_write_1h": written, "cache_read": read, "output": output}
+        drawn = {"tokens": tokens, "first": {"cache_read": cached}, "usd": usd, "thinking": [1], "correct": correct}
+        counts = {"turns": steps[-1]["turn"] + 1, "tool_calls": len(steps), "chars": sum(s["chars"] for s in steps)}
+        return drawn | counts | {"answer_chars": 120, "steps": steps}
+
+    lines = ["pkg/mod.py", 5, 14]
+    change = {"file_path": "pkg/mod.py"}
+    builtin = [
+        step(1, "Grep", 100, {"pattern": "a|b"}, hits={"pkg/mod.py": [5], "pkg/other.py": [2]}),
+        step(2, "Read", 300, {"file_path": "pkg/mod.py", "offset": 5, "limit": 10}, reads=[lines]),
+        step(3, "Edit", 50, change, edited=["pkg/mod.py", 7, 1, 2]),
     ]
-    read = {"reply": 1, "tool": "readdef", "arguments": ["first_name", "second_name"], "chars": 900}
-    grep = {"reply": 1, "tool": "Grep", "arguments": ["a|b"], "chars": 100}
+    by_name = step(1, "readdef", 900, {"names": ["first_name", "second_name"]}, reads=[lines])
+    by_name |= {"found": {"first_name": [lines]}, "notes": ["not found: second_name"]}
+    ours = [by_name, step(2, "Edit", 50, change, edited=["pkg/mod.py", 7, 0, 1])]
+    # The run with readdef found 300,000 tokens less in the cache than a running agent has: they count as read.
     traced = {
-        "without": {"round": 2, "steps": [grep, grep | {"reply": 2, "tool": "Read"}]},
-        "mcp": {"round": 5, "steps": [read]},
+        "without": run(
+            builtin, correct=False, written=100_000, read=2_000_000, output=100_000, cached=500_000, usd=0.2
+        ),
+        "mcp": run(ours, correct=True, written=400_000, read=1_000_000, output=10_000, cached=200_000, usd=0.1),
     }
-    trace = {"task": "a", "kind": "research", "tree": "somewhere", "runs": traced}
+    repo = {"url": "https://example.org/owner/somewhere", "commit": "0123456789", "tag": "v1", "language": "python"}
+    trace = {"task": "a", "kind": "edit", "tree": "somewhere", "group_size": 3, "runs": traced}
+    trace |= {"repo": repo | {"files": 12, "code_files": 2, "code_lines": 50}, "prompt": "Do the `thing`."}
+    trace |= {"rounds": 6, "right": {"without": 5, "mcp": 6}, "start": 500_000}
+    trace |= {"files": {"pkg/mod.py": 40, "pkg/other.py": 10}}
+    traces = {
+        "versions": {"model_id": ["claude-haiku-5-5"], "claude": "2.0.0", "readdef": "0.1.0"},
+        "date": "1-1-2026",
+        "instructions_lines": 5,
+        "traces": [trace, trace | {"kind": "research", "use": "one"}],  # the second is an example of a way of asking
+    }
     older, newest = tmp_path / "results" / "2026-01-01", tmp_path / "results" / "2026-01-02"
     for folder, shown in ((older, {"all": {}}), (newest, summary)):
         folder.mkdir(parents=True)
-        (folder / "bench3.json").write_text(json.dumps({"summary": shown, "runs": runs}), encoding="utf-8")
-    (newest / "bench3-traces.json").write_text(json.dumps({"traces": [trace]}), encoding="utf-8")
+        (folder / "bench3.json").write_text(json.dumps({"summary": shown}), encoding="utf-8")
+    (newest / "bench3-traces.json").write_text(json.dumps(traces), encoding="utf-8")
     monkeypatch.setattr(charts, "ASSETS", tmp_path / "assets")
     monkeypatch.setattr(charts, "RESULTS", tmp_path / "results")
     charts.main()
     chart = texts(tmp_path / "assets" / "benchmark.svg")
     assert {"0.91×", "0.88×", "0.96×", "0.86×"} <= set(chart)
     assert chart.count("no saving shown") == 1
-    drawn = texts(tmp_path / "assets" / "trace-research.svg")
-    assert "3 model turns · 2 tool calls · cost 1.00×" in drawn
-    assert "2 model turns · 1 tool call · cost 0.25×" in drawn
-    assert {"Grep", "Read", "readdef", "first_name", "second_name", "900 chars"} <= set(drawn)
-    assert drawn.count("answer") == 2
-    assert capsys.readouterr().err.strip().endswith("left as they are: trace-edit")
+
+    drawn = texts(tmp_path / "assets" / "trace-edit.svg")
+    assert "A code change on somewhere: cost 58% lower with readdef" in drawn
+    assert {"58% less", "€0.0843", "€0.0356", "as logged: €0.1873 → €0.0937", "1,300,000", "-58%"} <= set(drawn)
+    assert {"right", "wrong", "thinking (its text is not recorded)", "900 chars"} <= set(drawn)
+    assert {"a|b", "pkg/mod.py:5-14", "line 7 became 2 lines", "1 line added after line 6"} <= set(drawn)
+    assert {"print 2 definitions by name", "first_name → pkg/mod.py lines 5-14", "second_name → not printed"} <= set(
+        drawn
+    )
+    assert {"not found: second_name", "40 lines", "green: edit, step 3", "green: edit, step 2"} <= set(drawn)
+    assert "nothing read around them, in 1 other file: pkg/other.py" in " ".join(drawn)
+    assert drawn.count("answer (120 chars)") == 2
+    example = texts(tmp_path / "assets" / "trace-one.svg")
+    assert "One definition, a research question on somewhere: cost 58% lower with readdef" in example
+    left = "completeness, cost, speed, speed-total, trace-callers, trace-message, trace-research, trace-several"
+    assert capsys.readouterr().err.strip().endswith(f"left as they are: {left}")
+
+    traced["mcp"]["tokens"] = {}
+    (newest / "bench3-traces.json").write_text(json.dumps(traces), encoding="utf-8")
+    with pytest.raises(SystemExit, match="no token counts for a run of the task a"):
+        charts.main()
+
+
+def test_the_comparisons_with_other_tools_are_drawn_from_the_results(tmp_path, monkeypatch):
+    def cell(size, whole, above):
+        return {"bytes": size, "whole": whole, "printed_above": above}
+
+    def sample(functions, above, **tools):
+        return {"functions": functions, "with_text_above": above, "tools": tools}
+
+    size = {
+        "one": sample(10, 4, readdef=cell(100, 10, 4), cona=cell(50, 5, 0)),
+        "two": sample(30, 6, readdef=cell(100, 29, 6), rg=cell(400, 30, None), sed160=cell(800, 30, None)),
+    }
+    speed = {
+        language: {"file": {"readdef": {"median": time}}, "folder": {"readdef": {"median": 4 * time}}}
+        for language, time in (("one", 0.01), ("two", 0.04))
+    }
+    speed["two"]["file"]["cona"] = speed["two"]["folder"]["cona"] = {"median": 0.005}
+    speed["one"]["file"]["rg"] = speed["one"]["folder"]["rg"] = {"median": 0.002}
+
+    def took(build, steady, changed=None, **more):
+        return {"build": build, "steady": steady, "changed": steady if changed is None else changed, **more}
+
+    # pitlane starts 3 s later than readdef MCP and saves 0.095 + 0.05 * 0.02 s on each further lookup; cona was timed
+    # in the second language only, where readdef MCP is slower still.
+    edit = {
+        "one": {"readdef-mcp-stay": took(1, 0.1), "pitlane": took(4, 0.004, 0.024)},
+        "two": {
+            "readdef-mcp-stay": took(1, 0.1),
+            "cona": took(2, 9),
+            "cona-show": took(9, 0.01, twin_new=False),
+        },
+    }
+    above = {
+        "runs_without_readdef": 7,
+        "by_tree": {"one": {}, "two": {}},
+        "first_line_seen": {"functions": 8, "functions_with_all": 2},
+        "body_read": {"functions": 5, "functions_with_all": 4},
+    }
+
+    def looked_up(size, calls, first):
+        place = {"code": {"bytes": size, "calls": calls}, "call_bytes": 40, "first": {"code": first}}
+        return {"file": place, "folder": place}
+
+    def language(**tools):
+        return {"summary": {"tools": list(tools)}, "rows": [{"tools": tools}]}
+
+    # A lookup costs $0.45 per 1,000 for each 100 tokens of result, $10 for each call and $0.10 for the call text;
+    # pitlane was measured in C only, so the totals are over C.
+    headline = {
+        "context": {
+            "tools": {
+                "readdef": {"blocks": {"readdef --agents": 1600}},
+                "cona": {"mcp": {"tool_bytes": 4000, "instruction_bytes": 400}},
+            }
+        },
+        "languages": {
+            "c": language(
+                readdef=looked_up(4000, 1, False),
+                cona=looked_up(400, 2, True),
+                pitlane=looked_up(400, 3, False),
+                **{
+                    "no tool: Grep, Read a window": looked_up(4000, 2, False),
+                    "no tool: Grep, Read the file": looked_up(40000, 2, False),
+                },
+            ),
+            "go": language(readdef=looked_up(4000, 1, False), cona=looked_up(400, 1, True)),
+        },
+    }
+    folder = tmp_path / "results" / "2026-01-01"
+    folder.mkdir(parents=True)
+    read = {"languages": {"one": {"read": 0.001}}}
+    files = (("size", size), ("above", above), ("speed", speed), ("read", read), ("edit", edit), ("headline", headline))
+    for name, data in files:
+        (folder / f"{name}.json").write_text(json.dumps(data), encoding="utf-8")
+    monkeypatch.setattr(charts, "ASSETS", tmp_path / "assets")
+    monkeypatch.setattr(charts, "RESULTS", tmp_path / "results")
+    charts.main()
+
+    drawn = texts(tmp_path / "assets" / "cost.svg")
+    # 1,000 lookups and what their 50 sessions pay once, in a whole project; the named file's total beside it
+    figures = {"$14.69 = 14.60 + 0.09", "$20.80 = 20.55 + 0.25", "$30.55 = 30.55 + 0.00", "$14.69", "1,100"}
+    figures |= {"$24.60-65.10"}  # "rg, then a read": from windows of the file to the whole file
+    assert figures <= set(drawn)
+    assert drawn.count("—") == 1  # "rg, then a read" always takes a second call, so has no first-call figure
+    assert "Found on the first call more often than by readdef: cona." in drawn
+    assert "In a named file another tool's lookups cost less than readdef's in Go, by up to $4.05 per 1,000." in drawn
+    assert any(line.startswith("1 functions in C, the languages") for line in drawn)
+
+    drawn = texts(tmp_path / "assets" / "completeness.svg")
+    # readdef: 39 of 40 functions and 10 of 10 comments; cona: half as much text, in one of the two languages
+    figures = {"97.5 %", "100.0 %", "50.0 %", "0.0 %", "0.50×", "4.00-8.00×", "25-80 % ‡", "cona (1 languages)"}
+    assert figures <= set(drawn)
+
+    drawn = texts(tmp_path / "assets" / "speed.svg")
+    assert {"20 ms", "80 ms", "cona (1 languages)"} <= set(drawn)  # the geometric means of 10 and 40 ms, 40 and 160
+    assert drawn.count("5 ms") == 2
+    both = {"rg only (1 languages)", "2 ms", "rg, then a read (1 languages)", "3 ms"}
+    assert both <= set(drawn)  # the search, and the search with the read
+
+    drawn = texts(tmp_path / "assets" / "speed-total.svg")
+    # a total of N lookups is the first one and N - 1 more, 5 % of them right after an edit
+    assert "1.7 min at 1,000 · 2 languages" in drawn
+    assert {"rg, then a read", "3.0 s at 1,000 · 1 languages"} <= set(drawn)  # 1,000 times its search and read
+    assert "rg only" not in drawn
+    assert "9.0 s at 1,000 · 1 languages" in drawn  # pitlane
+    assert "12 s at 1,000 · 1 languages" in drawn  # cona: the first lookup of `cona`, the later ones of `cona-show`
+    assert "pitlane ahead of readdef MCP from 33 lookups" in drawn
+    assert "cona show ahead of readdef MCP from 13 lookups" in drawn
+    assert "In 1 of 1 languages cona did not show a new function that had the name of an older one." in drawn
 
 
 def test_speed_readdef_without_an_earlier_results_folder_fails_clearly(tmp_path):
