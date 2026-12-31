@@ -2,12 +2,13 @@
 
 Pairs of recorded runs from the
 [benchmark of whole tasks](../benchmarks/README.md#whole-tasks-with-and-without-readdef): Claude Haiku 5.5 did one task
-without readdef and with it. There is one pair for the research tasks, one for the code changes and one for each of
-four ways of asking. A pair is picked by a rule, not by how it looks. A task has six runs a side, and the one drawn is
-the middle one by cost. The task is, of its group's tasks whose run without readdef made the usual number of tool calls,
-the one whose cost ratio is nearest the group's median. The group of a way of asking is the tasks whose run with readdef
-asked in that way only (for a message: searched with it for a message the program prints). One pair shows how the calls
-differ, not what is saved: for that, see the table of all 56 tasks.
+without readdef and with it. There is one pair for the research tasks, one for the code changes, one for each of three
+ways of asking, and [one with a large saving](#a-rare-large-saving) that is not typical. A task has six runs a side, and
+the one drawn is the middle one by cost. The first five tasks are picked by a rule, not by how they look: of its group's
+tasks whose run without readdef made the usual number of tool calls, the one whose cost ratio is nearest the group's
+median. The group of a way of asking is the tasks whose run with readdef asked in that way only (for a message: searched
+with it for a message the program prints). The last task is picked by hand. One pair shows how the calls differ, not
+what is saved: for that, see the table of all 56 tasks.
 
 No task was done by reading around a line only, so there is no example of that.
 
@@ -50,10 +51,16 @@ A change to the "Did you mean" suggestion of commander. Without readdef: a searc
 that makes the suggestion, then the whole file. With it: a search that prints the function around each hit, then lines
 1 to 99 of the file. Only 1 task searched with readdef for a message.
 
-## Callers
+## A rare large saving
 
-<p align="center"><img src="assets/trace-callers.svg" width="900" alt="One research question on arrow. Without readdef a Grep for a name and a Grep for every def line of its file; with it one readdef call for the callers."></p>
+<p align="center"><img src="assets/trace-large.svg" width="900" alt="One code change on pytest, picked by hand and not typical. Without readdef two Greps, a Read of 130 lines, an Edit and six shell commands that try the change; with it one readdef call by name, an Edit and two shell commands."></p>
 
-A question about who calls a method of arrow. Without readdef: a search for the name, then one for every `def` line of
-the file, to tell which function each hit is in. With it: `--callers`, which is experimental and finds calls by name
-only. Picked from 2 tasks.
+A change to the conditions of `skipif` in pytest. This pair is not picked by the rule of the others: it was chosen by
+hand as a long run with one of the largest savings. Over the six runs a side the task cost 0.54× as much with readdef,
+second of the 56 tasks by saving; over all tasks it is 0.91×. Both sides were right in all six runs.
+
+What readdef changes directly is the reading before the edit: without it two searches and 130 lines of a file, with it
+one call by name. Most of the calls saved come after the edit, where the runs tried the change: the sandbox of the runs
+had no `pluggy`, which pytest imports, so no test ran. The run without readdef ran six more commands, partly to install
+the missing packages, where the run with it ran two. readdef does not run code, and this pair does not show that it
+causes that difference.

@@ -38,9 +38,10 @@ What this does not show:
 
 The data behind the table is in `results/2026-12-30-0.1.0-bench3/`, which, like every results folder, is not published.
 `python3 benchmarks/charts.py` draws the front page's chart from it, and the six traces of the
-[examples](../docs/examples.md), which the front page shows small. Each trace is one run a side of one task: of the
-tasks of its group whose run without readdef made the usual number of tool calls, the one whose cost ratio is nearest
-the group's median; of the six runs a side, the one in the middle by cost (the cheaper of the two middle ones).
+[examples](../docs/examples.md), which the front page shows small. Each trace is one run a side of one task: of the six
+runs a side, the one in the middle by cost (the cheaper of the two middle ones). For five the task is, of the tasks of
+its group whose run without readdef made the usual number of tool calls, the one whose cost ratio is nearest the group's
+median. The sixth task is picked by hand for a large saving and is not typical.
 
 ## Compared with other tools
 

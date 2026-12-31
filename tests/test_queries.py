@@ -284,7 +284,7 @@ def test_without_results_the_pictures_drawn_from_them_are_left(tmp_path, monkeyp
     assert (tmp_path / "assets" / "benchmark.svg").read_text(encoding="utf-8") == "as committed"
     for name in ("agents.svg", "architecture.svg"):
         assert texts(tmp_path / "assets" / name)
-    left = "benchmark, completeness, cost, speed, speed-total, trace-callers, trace-edit, trace-message, trace-one, "
+    left = "benchmark, completeness, cost, speed, speed-total, trace-edit, trace-large, trace-message, trace-one, "
     left += "trace-research, trace-several"
     assert f"left as they are: {left}" in capsys.readouterr().err
 
@@ -323,6 +323,7 @@ def test_the_chart_and_the_traces_are_drawn_from_the_results(tmp_path, monkeypat
         step(1, "Grep", 100, {"pattern": "a|b"}, hits={"pkg/mod.py": [5], "pkg/other.py": [2]}),
         step(2, "Read", 300, {"file_path": "pkg/mod.py", "offset": 5, "limit": 10}, reads=[lines]),
         step(3, "Edit", 50, change, edited=["pkg/mod.py", 7, 1, 2]),
+        step(4, "Bash", 10, {"command": "make test"}, failed=True, trouble=["No module named pip"]),
     ]
     by_name = step(1, "readdef", 900, {"names": ["first_name", "second_name"]}, reads=[lines])
     by_name |= {"found": {"first_name": [lines]}, "notes": ["not found: second_name"]}
@@ -343,7 +344,12 @@ def test_the_chart_and_the_traces_are_drawn_from_the_results(tmp_path, monkeypat
         "versions": {"model_id": ["claude-haiku-5-5"], "claude": "2.0.0", "readdef": "0.1.0"},
         "date": "1-1-2026",
         "instructions_lines": 5,
-        "traces": [trace, trace | {"kind": "research", "use": "one"}],  # the second is an example of a way of asking
+        # an example of a way of asking, and one picked by hand
+        "traces": [
+            trace,
+            trace | {"kind": "research", "use": "one"},
+            trace | {"use": "large", "rank": 2, "tasks": 56, "cost_ratio": 0.54},
+        ],
     }
     older, newest = tmp_path / "results" / "2026-01-01", tmp_path / "results" / "2026-01-02"
     for folder, shown in ((older, {"all": {}}), (newest, summary)):
@@ -370,7 +376,15 @@ def test_the_chart_and_the_traces_are_drawn_from_the_results(tmp_path, monkeypat
     assert drawn.count("answer (120 chars)") == 2
     example = texts(tmp_path / "assets" / "trace-one.svg")
     assert "One definition, a research question on somewhere: cost 58% lower with readdef" in example
-    left = "completeness, cost, speed, speed-total, trace-callers, trace-message, trace-research, trace-several"
+    assert "nearest the group's median" in " ".join(example)
+    large = texts(tmp_path / "assets" / "trace-large.svg")
+    assert "A rare large saving, a code change on somewhere: cost 58% lower with readdef" in large
+    said = " ".join(large)
+    assert "nearest the group's median" not in said
+    assert "0.54× that without, number 2 of 56 tasks by saving." in said
+    assert "Calls after the edit: 1 without readdef and 0 with it" in said
+    assert {"the call failed", "No module named pip"} <= set(large)
+    left = "completeness, cost, speed, speed-total, trace-message, trace-research, trace-several"
     assert capsys.readouterr().err.strip().endswith(f"left as they are: {left}")
 
     traced["mcp"]["tokens"] = {}

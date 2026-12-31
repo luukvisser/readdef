@@ -66,8 +66,14 @@ LINES = (
     ("rg-read", "rg, then a read", BASE, "2 4", "rg-read"),
 )
 AFTER_EDIT = 0.05  # assumed share of lookups that follow a code edit
-# The ways of asking readdef that docs/examples.md shows a run of each, by their `use` in bench3-traces.json.
-USES = {"one": "One definition", "several": "Several at once", "message": "By a message", "callers": "Callers"}
+# The traces docs/examples.md shows besides the research and the code change one, by their `use` in bench3-traces.json:
+# three ways of asking readdef, and a task picked by hand for its large saving.
+USES = {
+    "one": "One definition",
+    "several": "Several at once",
+    "message": "By a message",
+    "large": "A rare large saving",
+}
 FONT = "system-ui, -apple-system, Segoe UI, Helvetica, Arial, sans-serif"
 MONO = "ui-monospace, SFMono-Regular, Menlo, Consolas, monospace"
 
@@ -399,6 +405,9 @@ def call_said(step, lengths):
             details.append("got " + printed_in(single))
     else:
         head, details = readdef_said(step)
+    if step.get("failed"):
+        tags.append((FAILED, "the call failed"))
+    tags += [(MISSED, said) for said in step.get("trouble", [])]
     for note in step.get("notes", []):
         if re.match(r"no call found|not found|no match|over \d+", note):
             tags.append((MISSED, note))
@@ -646,13 +655,28 @@ def trace_picture(data, trace, peak):
         f"readdef and {right['mcp']} of {rounds} with it."
     )
     y = wrapped(parts, 34, y, one, 120, colour=DARK, weight=700)
-    group = trace["group_size"]
-    picked = "The task is the only one of its group."
-    if group > 1:
+    if "rank" in trace:
         picked = (
-            f"Its group has {group} tasks. The one drawn is, of those whose run without readdef made the usual number "
-            "of tool calls, the one whose cost ratio is nearest the group's median."
+            "Not typical, and not picked by the median rule of the other traces: chosen by hand for its large saving "
+            f"and long run. Its mean cost with readdef is {trace['cost_ratio']:.2f}× that without, number "
+            f"{trace['rank']} of {trace['tasks']} tasks by saving."
         )
+        checks = []
+        for side in sides:
+            steps = side["run"]["steps"]
+            edited = max((number for number, step in enumerate(steps) if "edited" in step), default=len(steps) - 1)
+            checks.append(len(steps) - edited - 1)
+        picked += (
+            f" Calls after the edit: {checks[0]} without readdef and {checks[1]} with it, mostly to try the change; "
+            "readdef reads code and runs nothing."
+        )
+    elif trace["group_size"] > 1:
+        picked = (
+            f"Its group has {trace['group_size']} tasks. The one drawn is, of those whose run without readdef made the "
+            "usual number of tool calls, the one whose cost ratio is nearest the group's median."
+        )
+    else:
+        picked = "The task is the only one of its group."
     y = wrapped(parts, 34, y, picked, 136, step=16, size=12)
     startup = (
         f"Startup of a new agent, {trace['start']:,} tokens (the median of the {rounds} runs without readdef), is "
