@@ -8,7 +8,7 @@ import sys
 
 import pytest
 from helpers import READDEF, answer, readdef, real_rg, walking_rg
-from test_mcp import Client, install
+from test_mcp import SERVER, Client
 
 import readdef_core
 
@@ -148,10 +148,9 @@ def test_the_plain_repository_answers(reference):
 
 @pytest.mark.parametrize("kind", ["none", "nested"])
 def test_the_server_answers_as_the_command_line(tmp_path, home, kind):
-    command = install(tmp_path / "bin") / "readdef-mcp"
     answers = []
     for each, ignored in (("repo", None), (kind, ("above", ".rgignore"))):
-        client = Client(command, project(tmp_path / each, each, ignored), {"HOME": str(home)})
+        client = Client(SERVER, project(tmp_path / each, each, ignored), {"HOME": str(home)})
         try:
             answers.append(
                 [

@@ -7,7 +7,7 @@ import sys
 
 import pytest
 from helpers import DEFINITION, ROOT, answer, block, capped, readdef, real_rg
-from test_mcp import Client, install
+from test_mcp import SERVER, Client
 
 READDEF = ROOT / "src" / "readdef"
 
@@ -337,22 +337,28 @@ def cannot_open(why):
 
 def test_a_repository_of_another_owner_says_so(repo, monkeypatch):
     monkeypatch.setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
-    monkeypatch.setenv("HOME", str(repo.parent))  # no safe.directory of the user's
+    # No safe.directory of the user's or the machine's: CI runners set `*`, in the one or the other.
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
     code, out = answer("HEAD:src/a.py", cwd=repo)
     assert code == 2 and out.startswith(cannot_open("detected dubious ownership in repository at ").rstrip("\n")), out
 
 
+# git 2.56 names the .git file that leads nowhere, the versions before it the folder that the file names.
+LOST = ("not a git repository: /nonexistent/x", "gitfile does not point to a valid repository: ")
+
+
 @pytest.mark.parametrize(
-    ("text", "why"),
-    [("gitdir: /nonexistent/x\n", "not a git repository: /nonexistent/x"), ("nonsense\n", "invalid gitfile format: ")],
+    ("text", "reasons"),
+    [("gitdir: /nonexistent/x\n", LOST), ("nonsense\n", ("invalid gitfile format: ",))],
     ids=["lost", "garbage"],
 )
-def test_a_broken_git_file_says_why(tmp_path, text, why):
+def test_a_broken_git_file_says_why(tmp_path, text, reasons):
     (tmp_path / ".git").write_text(text)
     (tmp_path / "src").mkdir()
     (tmp_path / "src" / "a.py").write_text(PAIR)
     code, out = answer("HEAD:src/a.py", cwd=tmp_path)
-    assert code == 2 and out.startswith(cannot_open(why).rstrip("\n")), out
+    assert code == 2 and out.startswith(tuple(cannot_open(why).rstrip("\n") for why in reasons)), out
 
 
 @pytest.mark.parametrize(
@@ -411,7 +417,7 @@ def test_a_ref_and_a_name_without_a_suffix_says_why_it_is_not_read(repo, tmp_pat
 
 
 def test_the_server_says_why_a_ref_is_not_read(tmp_path):
-    client = Client(install(tmp_path / "bin") / "readdef-mcp", tmp_path)
+    client = Client(SERVER, tmp_path)
     try:
         assert client.call({"names": ["HEAD:Makefile"]}) == ("readdef: not a git repository\n", True)
     finally:

@@ -10,6 +10,7 @@ import tomllib
 
 import pytest
 from helpers import READDEF, ROOT, block, needs_scripts
+from test_install import SERVE
 
 pytestmark = needs_scripts
 
@@ -27,6 +28,9 @@ def install(folder):
         (folder / command).chmod(0o755)
     return folder
 
+
+# The server's command line without the installed command, which is a script here and Windows cannot run one.
+SERVER = [sys.executable, "-c", SERVE, str(ROOT / "src")]
 
 SAMPLE_PY = '''"""Sample module."""
 
@@ -61,14 +65,16 @@ BIG_PY = "\n\n".join(f"def f{i:03d}():\n    return {i}" for i in range(50)) + "\
 
 
 class Client:
-    """The server as a subprocess, driven over stdio with newline-delimited JSON."""
+    """The server as a subprocess, driven over stdio with newline-delimited JSON. `command` is its program, or a whole
+    command line as a list.
+    """
 
     def __init__(self, command, cwd, env=None):
         environment = {key: value for key, value in os.environ.items() if not key.startswith("READDEF_")}
         if env:
             environment.update(env)
         self.proc = subprocess.Popen(
-            [str(command)],
+            command if isinstance(command, list) else [str(command)],
             stdin=subprocess.PIPE,
             stdout=subprocess.PIPE,
             stderr=subprocess.PIPE,
