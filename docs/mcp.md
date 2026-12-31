@@ -3,7 +3,7 @@
 `readdef-mcp` serves readdef to an agent over stdin and stdout, as one tool, `read`. It is the recommended way to use
 readdef with an agent; the shell command is the alternative. It is installed with readdef, and nothing registers it:
 [agents.md](agents.md#mcp-server-recommended) says how to, and which lines to give the agent. The server runs readdef
-without a shell, in the server's current folder.
+without a shell, in the server's current folder. `readdef-mcp --version` prints the version, copyright and license.
 
 Its `initialize` result has `instructions` of at most 250 characters, which say when to search for the tool: a client
 that defers tools may show them at session start.

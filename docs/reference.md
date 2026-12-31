@@ -11,6 +11,7 @@ readdef --outline [--names|--signatures] FILE...
 readdef --callers NAME... [PATH...]
 readdef --call-lines NAME... [PATH...]
 readdef --agents
+readdef --version
 ```
 
 `--code` goes with the calls that print source, `--near` with a name lookup. `--outline`, `--callers`, `--call-lines`

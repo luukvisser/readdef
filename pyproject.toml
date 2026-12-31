@@ -10,6 +10,7 @@ readme = "README.md"
 requires-python = ">=3.11"
 license = "BSD-3-Clause"
 license-files = ["LICENSE"]
+authors = [{ name = "Luuk Visser" }]
 keywords = [
     "ai-agents", "ast", "ast-grep", "claude-code", "cli", "code-navigation", "code-reading",
     "code-search", "coding-agents", "llm", "mcp", "mcp-server", "ripgrep", "token-efficiency",

@@ -53,7 +53,8 @@ file and no build step for Python.
 
 ## Release
 
-1. Set `version` in `pyproject.toml`, run `uv lock`, and give the version its date in `CHANGELOG.md`.
+1. Set `version` in `pyproject.toml` and `VERSION` in `src/readdef_core.py`, run `uv lock`, and give the version its date
+   in `CHANGELOG.md`.
 2. Merge to `main`, then push the tag `v` followed by that version, for example `v0.1.0`.
 
 `.github/workflows/release.yml` checks that tag and version match, runs CI and publishes the wheel and sdist that CI

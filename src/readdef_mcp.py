@@ -65,7 +65,8 @@ SIGNALS = [signal.SIGTERM, signal.SIGINT] + ([signal.SIGHUP] if hasattr(signal, 
 
 USAGE = (
     "usage: readdef-mcp   (the MCP server, over stdin and stdout)\n"
-    "or: readdef-mcp --agents   (the instruction text for an agent that has its tool)"
+    "or: readdef-mcp --agents   (the instruction text for an agent that has its tool)\n"
+    "or: readdef-mcp --version   (the version, copyright and license)"
 )
 
 # What --agents prints; docs/agents.md shows the same text.
@@ -246,6 +247,14 @@ def core_module() -> ModuleType:
         del sys.modules["readdef_core"]  # read again by the next call
         raise ImportError(f"{readdef_core.__file__} is cut off")
     return readdef_core
+
+
+def server_version() -> str:
+    """The version of the readdef_core beside this file; "unknown" when it cannot be imported."""
+    try:
+        return core_module().VERSION
+    except Exception:
+        return "unknown"
 
 
 def core_if_there() -> ModuleType | None:
@@ -959,7 +968,7 @@ def handle(message: object) -> dict | _Start | None:
         result = {
             "protocolVersion": version if version in VERSIONS else VERSIONS[-1],
             "capabilities": {"tools": {}},
-            "serverInfo": {"name": "readdef", "version": "1"},
+            "serverInfo": {"name": "readdef", "version": server_version()},
             "instructions": INSTRUCTIONS,
         }
     elif method == "ping":
@@ -1346,8 +1355,16 @@ def main() -> int:
         print(AGENTS)
         return 0
     if argv:
-        print(USAGE)
-        return 0 if argv in (["-h"], ["--help"]) else 2
+        code = 0 if argv in (["-h"], ["--help"]) else 2
+        if argv != ["--version"]:
+            print(USAGE)
+        else:
+            try:
+                print(core_module().VERSION_TEXT)
+                code = 0
+            except Exception as e:  # as in select_backend(): a broken core can raise anything
+                print(f"readdef-mcp: cannot read the version ({e})", file=sys.stderr)
+        return code
     if os.name == "nt":
         return _one_at_a_time()
     backend = select_backend()  # to stay alive, this imports readdef_core here, in the parent

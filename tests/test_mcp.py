@@ -5,9 +5,10 @@ import os
 import shutil
 import subprocess
 import sys
+import tomllib
 
 import pytest
-from helpers import READDEF, ROOT, Client, block, install, needs_scripts
+from helpers import READDEF, ROOT, Client, block, install, needs_scripts, readdef
 
 pytestmark = [needs_scripts, pytest.mark.process]
 
@@ -73,7 +74,8 @@ def test_initialize(client):
         {"protocolVersion": "2025-06-18", "capabilities": {}, "clientInfo": {"name": "pytest", "version": "1"}},
     )
     result = reply["result"]
-    assert result["serverInfo"] == {"name": "readdef", "version": "1"}
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    assert result["serverInfo"] == {"name": "readdef", "version": project["version"]}
     assert result["protocolVersion"] == "2025-06-18"
     assert "tools" in result["capabilities"]
     # Every session pays for it, also one that never uses the tool.
@@ -799,7 +801,24 @@ def test_agents_prints_the_text_that_the_docs_show(command, tree):
     )
 
 
-@pytest.mark.parametrize(("args", "code"), [(["-h"], 0), (["--agents", "a"], 2), (["sample.py"], 2)])
+def test_version_prints_the_text_of_readdef_without_rg_or_a_server(command, tree, tmp_path):
+    done = subprocess.run(
+        [str(command), "--version"],
+        input='{"jsonrpc": "2.0", "id": 1, "method": "ping"}\n',  # a server would answer it
+        cwd=tree,
+        env={**os.environ, "PATH": str(tmp_path / "nowhere")},
+        capture_output=True,
+        text=True,
+        check=False,
+        timeout=60,
+    )
+    said = readdef("--version", cwd=tree).stdout
+    assert (done.returncode, done.stdout, done.stderr) == (0, said, "")
+
+
+@pytest.mark.parametrize(
+    ("args", "code"), [(["-h"], 0), (["--agents", "a"], 2), (["--version", "a"], 2), (["sample.py"], 2)]
+)
 def test_other_arguments_print_the_usage(command, tree, args, code):
     done = subprocess.run([str(command), *args], cwd=tree, capture_output=True, text=True, check=False, timeout=60)
     assert (done.returncode, done.stdout.startswith("usage: readdef-mcp"), done.stderr) == (code, True, "")
@@ -1354,8 +1373,12 @@ def test_a_server_without_a_core_beside_it_runs_the_named_readdef(tree, tmp_path
     command.chmod(0o755)
     (tmp_path / "bin").mkdir()
     stub(tmp_path / "bin" / "named-readdef", 'echo "ran: $*"')
+    done = subprocess.run([str(command), "--version"], capture_output=True, text=True, check=False, timeout=60)
+    said = "readdef-mcp: cannot read the version (no core here)\n"
+    assert (done.returncode, done.stdout, done.stderr) == (2, "", said)
     client = Client(command, tree, env={"PATH": str(tmp_path / "bin"), "READDEF_BIN": "named-readdef"})
     try:
+        assert client.request("initialize", {})["result"]["serverInfo"]["version"] == "unknown"
         for arguments, ran in (
             ({"outline": ["sample.py"]}, "--outline sample.py"),
             ({"names": ["greet"], "paths": ["sample.py"]}, "greet sample.py"),

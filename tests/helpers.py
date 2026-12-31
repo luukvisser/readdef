@@ -57,6 +57,7 @@ USAGE = (
     "or: readdef --callers (experimental) NAME[,NAME...] [PATH...]\n"
     "   (the function around each call of NAME, matched by the callee's last name only)\n"
     "or: readdef --agents   (the instruction text for AGENTS.md or CLAUDE.md)\n"
+    "or: readdef --version   (the version, copyright and license)\n"
 )
 
 

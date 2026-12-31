@@ -26,6 +26,8 @@
 - `--code`: source without comment lines and Python docstrings.
 - `--near` (experimental): also print the first near name of a name that is not found.
 - `--agents`: the lines that tell an agent when to use readdef.
+- `--version`, of `readdef` and `readdef-mcp`: the version, copyright and license. The MCP server reports that version
+  to its client.
 - An `ast-grep-ignore` comment in the code being read hides nothing, and a project's `sgconfig.yml` plays no part.
 - Source files come before tests, examples and vendored code.
 - A name with more than 20 definitions gets counts by folder instead of source.

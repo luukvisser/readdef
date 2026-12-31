@@ -148,6 +148,12 @@ from collections.abc import Callable, Container, Iterable, Iterator
 if sys.platform == "linux":  # only there is the limit below set
     import resource
 
+VERSION = "0.1.0"  # the same as in pyproject.toml
+# What --version of readdef and of readdef-mcp prints.
+VERSION_TEXT = (
+    f"readdef {VERSION}\nCopyright (c) 2026 Luuk Visser\nBSD 3-Clause License, https://github.com/luukvisser/readdef"
+)
+
 USAGE = (
     'usage: readdef NAME... [PATH...] [FILE:LINE|FILE:A-B...]   (NAME, Class.method or "# Heading"; spaces or commas)\n'
     "without a NAME or heading, each file is printed whole, and a folder's files too\n"
@@ -167,7 +173,8 @@ USAGE = (
     "   signature or name only, no bodies; --names/--signatures force the style, else readdef picks)\n"
     "or: readdef --callers (experimental) NAME[,NAME...] [PATH...]\n"
     "   (the function around each call of NAME, matched by the callee's last name only)\n"
-    "or: readdef --agents   (the instruction text for AGENTS.md or CLAUDE.md)"
+    "or: readdef --agents   (the instruction text for AGENTS.md or CLAUDE.md)\n"
+    "or: readdef --version   (the version, copyright and license)"
 )
 # What --agents prints; docs/agents.md shows the same text.
 AGENTS = """\
@@ -4122,7 +4129,7 @@ def arguments(
                 headings.append(arg)
             elif pathlike or (i and arg[:1] != "-" and not (names and valid)):
                 paths.append(arg)  # it does not exist
-            elif arg == "--agents":
+            elif arg in ("--agents", "--version"):
                 raise BadUse(USAGE)  # known alone; with other arguments it is bad use
             else:
                 raise BadUse(unknown_option(arg, argv) if arg[:1] == "-" else USAGE)
@@ -9384,7 +9391,9 @@ def call_args(argv: list[str], mode: str) -> tuple[list[str], list[str]]:
     for arg in argv:
         if arg[:1] == "-":
             # A known option used here is bad use; an unknown one gets the one line with the command without it.
-            raise BadUse(USAGE if arg in MODES or arg == "--agents" else unknown_option(arg, [mode, *argv]))
+            raise BadUse(
+                USAGE if arg in MODES or arg in ("--agents", "--version") else unknown_option(arg, [mode, *argv])
+            )
         parts = [RAW_PREFIX.sub("", part) for part in NAME_WORDS.findall(arg)]
         pathlike = arg in (".", "..") or "/" in arg or os.sep in arg or os.path.splitext(arg)[1][1:] in PATH_SUFFIXES
         # After the first name, a word that exists is a path: `--callers parse src`.
@@ -10805,6 +10814,9 @@ def dispatch(argv: list[str]) -> int:
     """The exit code of a call with the arguments `argv`, whose lines it prints."""
     if argv == ["--agents"]:
         print(AGENTS)
+        return 0
+    if argv == ["--version"]:
+        print(VERSION_TEXT)
         return 0
     if any(
         arg in ("-h", "--help")
