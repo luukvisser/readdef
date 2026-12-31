@@ -41,7 +41,8 @@ def test_several_names_start_each_search_program_once(tmp_path):
         real = shutil.which(name)
         wrapper = tmp_path / "bin" / name
         wrapper.write_text(
-            "#!%s\nimport os, sys\nwith open(%r, 'a') as log:\n    log.write(%r)\n"
+            "#!%s\nimport os, sys\nif '--version' not in sys.argv:\n    with open(%r, 'a') as log:\n"
+            "        log.write(%r)\n"
             "os.execv(%r, [%r, *sys.argv[1:]])\n" % (sys.executable, str(log), name + "\n", real, real)
         )
         wrapper.chmod(0o755)
@@ -49,7 +50,8 @@ def test_several_names_start_each_search_program_once(tmp_path):
     (tmp_path / "b.py").write_text("def three():\n    pass\n")
     done = readdef("one,two,three", cwd=tmp_path, path=tmp_path / "bin")
     assert (done.returncode, done.stderr) == (0, "")
-    assert log.read_text() == "rg\nast-grep\n"
+    # The first rg run finds the repositories below a folder that is in none.
+    assert log.read_text() == "rg\nrg\nast-grep\n"
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="runs the Windows batch size where no real limit applies")

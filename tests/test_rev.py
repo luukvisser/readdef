@@ -344,6 +344,24 @@ def test_a_repository_of_another_owner_says_so(repo, monkeypatch):
     assert code == 2 and out.startswith(cannot_open("detected dubious ownership in repository at ").rstrip("\n")), out
 
 
+@pytest.mark.parametrize(
+    "settings",
+    [
+        {"GIT_CONFIG_COUNT": "1", "GIT_CONFIG_KEY_0": "safe.directory", "GIT_CONFIG_VALUE_0": "*"},
+        {"GIT_CONFIG_PARAMETERS": "'safe.directory'='*'"},
+    ],
+    ids=["count", "parameters"],
+)
+def test_a_safe_directory_set_in_the_environment_counts(repo, monkeypatch, settings):
+    monkeypatch.setenv("GIT_TEST_ASSUME_DIFFERENT_OWNER", "1")
+    monkeypatch.setenv("GIT_CONFIG_GLOBAL", os.devnull)
+    monkeypatch.setenv("GIT_CONFIG_NOSYSTEM", "1")
+    for name, value in settings.items():
+        monkeypatch.setenv(name, value)
+    code, out = answer("HEAD:src/a.py", cwd=repo)
+    assert code == 0 and out.startswith("== HEAD:src/a.py"), out
+
+
 # git 2.56 names the .git file that leads nowhere, the versions before it the folder that the file names.
 LOST = ("not a git repository: /nonexistent/x", "gitfile does not point to a valid repository: ")
 

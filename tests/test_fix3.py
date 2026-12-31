@@ -246,7 +246,8 @@ def test_s6_a_deleted_working_folder_names_the_path(tmp_path):
 def test_s7_an_empty_home_still_guards_the_password_home(tmp_path, monkeypatch):
     # HOME="" must not switch the home guard off: with cwd in the password home, no walk happens. The `rg` on PATH
     # refuses and logs any listing from the home, so a broken guard cannot walk it in this test.
-    home = Path(os.path.expanduser("~"))
+    pwd = pytest.importorskip("pwd")
+    home = Path(pwd.getpwuid(os.getuid()).pw_dir)  # the run's HOME may be another folder
     log = tmp_path / "walked"
     real = shutil.which("rg")
     tools = tmp_path / "tools"

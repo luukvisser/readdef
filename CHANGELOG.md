@@ -8,7 +8,9 @@
   numbers, in Python, JavaScript, TypeScript, TSX, Go, Rust, Java, Kotlin, C, C++ and bash; Markdown sections by heading.
 - `readdef 1.2.3 CHANGELOG.md`: a release of a Markdown changelog by its version (`1.2.3`, `v1.2.3`, `[1.2.3]`,
   `Unreleased`, `[Unreleased]`, with or without a date or link after it), its whole section with its `### Added`-style
-  subsections inside it; `--outline` lists a release heading with its whole section's range.
+  subsections inside it; `--outline` lists a release heading with its whole section's range. `Unreleased` also finds
+  a release that says so after its version, as `1.2.0 (unreleased)`, and `Unreleased changes`. A heading asked
+  for with words after the version, as `## 1.1 Remove`, is matched as a whole.
 - Names that are no identifiers: Kotlin names in backticks, JavaScript `#private` names, C++ operators, and
   bash names such as `my-func` or `x+y`, also in the MCP tool's `names` and `calls` (one that a file or folder also
   goes by is that path, and `FILE:my-func` asks for the function); `-e` and `--outline` also see string and computed
@@ -19,7 +21,7 @@
 - `readdef FILE:NAME` (also `FILE:Class.name`, `FILE:Class::name` and `FILE:a,b`): the name is looked up in that file
   alone, so that names of different files are not all searched in each of them; also as a `names` entry of the MCP
   tool. One argument holds one `FILE`. A path that only repeats such a `FILE` does not print it whole
-  when the names are found there.
+  when the names are found there. `FILE.md:## Heading` is that section of that Markdown file.
 - `FILE:OTHER` where `OTHER` is a file too, as `src/a.c:x.h`, reads neither: one line names the `-e` call that prints
   the lines of `FILE` that mention it.
 - `readdef -e PATTERN`: the functions around the hits. A hit outside every definition prints the top-level
@@ -74,7 +76,8 @@
 - In the MCP tool, `names` with `pattern` answers both. Quotes around the value of `style` are dropped; a
   `head_limit`, `limit` or `max_results` is ignored, and the result says so; `FILE:1-0` is the whole file, a lone
   `FILE:/PATTERN/` in `locations` is `pattern` in that file, a lone `CHANGELOG.md:1.2.3` in `names` that release,
-  and a bare `FILE` that is not there, in `FILE:NAME` or `FILE:A-B`, the file of that name in `paths`.
+  and a relative `FILE` that is not there, in `FILE:NAME`, `FILE:A-B` or `locations`, the one file it names in or
+  below `paths`, unless it has `..` in it or reads as `REF:path`.
 - `readdef-mcp` runs calls side by side: the server keeps reading requests while calls run, each call gets its own
   worker or subprocess, and each reply is one whole line with its own request id, so a slow call never delays
   another and a call's timeout, crash or output cap fails only that call. A cancel notification or a signal ends
@@ -83,8 +86,8 @@
   its lazy regexes compiled and its lazy imports preloaded, instead of starting the readdef command per call. Every
   server keeps its own warm parent. The worker behaves as the command does — same limit, environment and cleanup —
   and is ended with its children on a timeout; a crash ends only that call. `READDEF_STAY_ALIVE=0` starts the command
-  per call, as do `READDEF_BIN`, a system without `os.fork`, a readdef_core that cannot be imported and a server
-  under which readdef is upgraded.
+  per call, as do `READDEF_BIN`, a system without `os.fork`, a readdef_core that cannot be imported or is cut off
+  and a server under which readdef is upgraded.
 - A warning when a printed definition holds code the grammar could not parse (not in C or C++), and a hint that a
   name not found may be hidden by a syntax error: in a file where a line with the name lies in unparsed code or one
   line beside it, and not for a name that is defined outside the paths. The check rides along in searches of at most
@@ -126,7 +129,8 @@
   `paths` and `outline`. `REF:path` is relative to the repository root, `REF:./path` to the current folder, as in
   `git show`. An argument naming an existing file or folder keeps its current meaning. Git finds the repository
   from the current folder, a bare one too; in a folder of a repository the variables that
-  `git rev-parse --local-env-vars` lists, such as `GIT_DIR` and `GIT_OBJECT_DIRECTORY`, do not count. The blob is
+  `git rev-parse --local-env-vars` lists, such as `GIT_DIR` and `GIT_OBJECT_DIRECTORY`, do not count, but for
+  `GIT_CONFIG_PARAMETERS` and `GIT_CONFIG_COUNT`, so a `safe.directory` set in the environment holds. The blob is
   read with
   `git cat-file` (no textconv, filters or external programs; a partial clone does not fetch, replace objects are
   ignored), and a ref or path starting with `-` is refused. The output headers keep the `REF:path` form; the
@@ -287,8 +291,17 @@
 - A file name that is not UTF-8 no longer drops the ignore files of its folder: a name or call lookup does not
   search that file, and one line says so.
 - When `rg` cannot list the files of a folder, a line says that they are not searched, not that there are none.
+- A file or folder that cannot be read is said in a line, also without a repository, by a glob, a whole print
+  and a heading lookup. So are a search by `rg` that is killed or cannot start and, by a glob, an outline or a whole
+  print, a line of an ignore file that `rg` cannot read. A folder whose name is not UTF-8 no longer crashes a search
+  or drops the ignore files above it, and of many files with such names, or many that cannot be read, the first few
+  and a count are printed.
 - A folder in no git repository leaves out what its `.gitignore` files and git's global excludes leave out, as in a
-  repository, so a project without `.git` no longer prints what it ignores.
+  repository, so a project without `.git` no longer prints what it ignores. A repository below such a folder is
+  searched as a repository, not with the `.gitignore` files above it, also when its `.git` is a symlink; when
+  such repositories cannot be looked for, a line says so.
+- A ripgrep older than 12 searches outside a repository too, without reading `.gitignore` files there.
+- An outline or a whole print of many folders lists their files with one run of `rg`, not one or more per folder.
 - `rg`, `git` and `ast-grep`, and a readdef that the server looks up by name, start only from a folder that `PATH`
   gives as an absolute path. Before, on Windows a program of that name in the working folder could run instead, and
   elsewhere an empty or relative entry of `PATH` ran one from there.

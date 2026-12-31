@@ -9,8 +9,10 @@ import io
 import os
 import sys
 
-# Last, so that no file beside this one stands for a module of Python's.
-sys.path.append(os.path.dirname(os.path.realpath(__file__)))
+# Before the installed packages, so that another readdef among them does not stand for this one, and after Python's own
+# modules, so that no file beside this one stands for one of those.
+installed = next((i for i, path in enumerate(sys.path) if path.endswith("-packages")), len(sys.path))
+sys.path.insert(installed, os.path.dirname(os.path.realpath(__file__)))
 try:
     import readdef_core
 except ModuleNotFoundError as e:

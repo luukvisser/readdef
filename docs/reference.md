@@ -37,7 +37,8 @@ Installing: [README](../README.md#install). This page: [calls](#what-to-ask),
   space in it, a Markdown heading that is searched and spelled so wins.
 - A release of a Markdown changelog, by its version: `1.2.3`, `v1.2.3`,
   `[1.2.3]`, `Unreleased` or `[Unreleased]`, with or without a date or link
-  after it. See [Markdown sections](#markdown-sections).
+  after it; `Unreleased` also after a version, as in `1.2.0 (unreleased)`. See
+  [Markdown sections](#markdown-sections).
 - `Class.method`, `ns::Class::f` or `Class#method`: only the definitions in that
   container. A container is an enclosing definition, a Go receiver, a Rust
   `impl` or `mod`, or a C++ namespace or `Class::`. The outer ones may be left
@@ -158,7 +159,9 @@ Installing: [README](../README.md#install). This page: [calls](#what-to-ask),
   `FILE:12`, `FILE:A-B`, `REF:path` and an existing file with a `:` in its name
   stay what they are. A `FILE` that is not there gets the line any missing path
   gets, and a name that is not in it `readdef: not found: FILE:NAME`. Not with
-  `-e` or `--outline`, and no headings. A file is never read for standing after
+  `-e` or `--outline`. For a Markdown `FILE`, `FILE:## Heading` prints that
+  section of that file alone: all after the colon is the one heading, written
+  with its `#`s. A file is never read for standing after
   the colon: for `src/a.c:x.h`, where `src/a.c` is a file and `x.h` one too (from
   here, from the root of the repository or beside `a.c`), one line says that
   `x.h` is a file and not a name, with the call that prints the lines of
@@ -181,7 +184,9 @@ Installing: [README](../README.md#install). This page: [calls](#what-to-ask),
   said to be no file, with git's reason.
   Git finds the repository from the current folder, a bare one too, and in a
   folder of a repository the variables that `git rev-parse --local-env-vars`
-  lists, such as `GIT_DIR` and `GIT_OBJECT_DIRECTORY`, do not count. When git
+  lists, such as `GIT_DIR` and `GIT_OBJECT_DIRECTORY`, do not count, but for
+  `GIT_CONFIG_PARAMETERS` and `GIT_CONFIG_COUNT`: settings passed to git in the
+  environment, as a `safe.directory`, hold as they do for git. When git
   cannot open the repository or read the file, as in one of another owner or
   with a corrupt object, the line gives git's first reason; a revision that git
   cannot resolve in a repository it can open, as `HEAD@{99}`, is an unknown one.
@@ -428,21 +433,31 @@ which stand for such a crash, also when they are sent.
 and ignored ones are not: those that `.gitignore`, `.ignore` and `.rgignore`
 files and git's other excludes leave out, as ripgrep reads them, in a git
 repository or without one. In a repository, a `.gitignore` above it does not
-count. Without one, every `.gitignore` above the folder counts, and also inside a
-repository that lies below the folder. A file you name is searched even when
-ignored, and so is a folder you name when the ignore files above it would leave
-nothing of it. ripgrep 14 reads some patterns of an ignore file wrong when it
+count. Without one, every `.gitignore` above the folder counts, but not inside a
+repository that lies below the folder: readdef finds these repositories with one
+more walk of the folder and searches each as a repository. One that such a
+`.gitignore` leaves out as a whole stays out. One whose `.git` is a symlink is
+found by the files that the ignore files leave, so it stays out when they leave
+none. When the walk fails, `readdef: not searched: repositories below FOLDER
+with a .gitignore above (no walk: WHY)` says so. A ripgrep older than 12 reads
+neither `.gitignore` files nor git's global excludes outside a repository; there
+only `.ignore` and `.rgignore` leave files out. A file you name is searched even
+when ignored, and so is a folder you name when the ignore files above it would
+leave nothing of it. ripgrep 14 reads some patterns of an ignore file wrong when it
 searches below the folder of that file. So `rg` searches from the root of the git
 repository, or from a folder above with an ignore file that counts, only on the
 way to the named folder and in it; a pattern with a `/` in git's global excludes
-file counts from the repository's root. ast-grep gets only the files in a folder
+file counts from the repository's root; in a repository that lies below the
+searched folder it may not count, which shows more than git would. ast-grep gets
+only the files in a folder
 that hold a `NAME` as a word. When `rg` cannot choose them, ast-grep walks the
 folder and reads the ignore files its own way, so that `.rgignore` does not count
 then; in a folder of no repository where that would read more than the ignore
 files leave, readdef reads the files that `rg` lists instead. A name or call
-lookup does not search a file in a folder whose name is not UTF-8: where it is
+lookup and `--outline` do not search a file whose path is not UTF-8: where it is
 code or a script, one line says
-`readdef: not searched: PATH (file name is not UTF-8)`. When `rg` cannot list
+`readdef: not searched: PATH (file name is not UTF-8)`; of more than 4 such files,
+the first 3 and how many more. When `rg` cannot list
 the files of a folder, `readdef: not searched: FOLDER (cannot list the files:
 WHY)` says so.
 
@@ -483,7 +498,10 @@ that starts with the version — `[1.2.3] - 2024-05-01`,
 release-please, conventional-changelog, towncrier's Markdown mode and GitHub's
 release notes write them. Only the version is compared: without brackets, a
 leading `v` or case, and nothing after it. A release is matched without regard
-to case, also in a folder, where a name is matched only in the same case.
+to case, also in a folder, where a name is matched only in the same case. A
+heading asked for with words after the version, as `'## 1.1 Remove'`, is matched
+as a whole, as any heading, and `Unreleased` with a word after it other than
+`changes`, as `Unreleased work`, is no release.
 `--outline` gives a release heading its whole section's range. Not covered:
 reStructuredText news files (`.rst` is not parsed), GNU-style `NEWS` and
 `debian/changelog` (no Markdown headings), and changelog files without a `.md`
@@ -943,7 +961,13 @@ path you name, the reason can also be that it is neither a file nor a folder. Or
 it is a file type without a rule here, such as a script whose `#!` line names
 another language.
 A file in a folder that does not hold a `NAME` as a word is not
-reported.
+reported. Of more than 4 files that readdef cannot read when it looks for the
+files that hold a `NAME`, the first 3 are named and how many more; the lines
+that `rg` says itself are not limited.
+
+`readdef: ignore rule skipped: FILE: line N: WHY` says that `rg` cannot read a
+line of an ignore file: the search goes on without that line, and leaves no file
+out for it.
 
 A path that does not exist gets `readdef: no such file or directory: PATH` — of
 a `FILE:A-B`, the `FILE` part — and a glob that matches no file `readdef: no
@@ -1052,8 +1076,10 @@ result says so, when something is left to read (any other unknown argument is
 refused: it may be a misspelled `paths`); `FILE:1-0` for the whole `FILE`; a
 `locations` of one `FILE:/PATTERN/` alone, taken as `pattern` in `FILE`; a
 `names` of one `CHANGELOG.md:1.2.3` alone, taken as that release of that file;
-and a bare `FILE` that is not there, in `FILE:NAME` or `FILE:A-B`, when `paths`
-names one file of that name.
+and a relative `FILE` that is not there, in `FILE:NAME`, `FILE:A-B` or
+`locations`, when it names one file below a folder of `paths`, or `paths` holds
+one file of that bare name, but not a `FILE` with `..` in it, nor what reads as
+`REF:path` of a revision of the repository.
 
 The result is what readdef prints, under the same size limit. Exit codes 0 and 1
 are results; exit 2 (bad use, or a failure with nothing useful printed) is a tool

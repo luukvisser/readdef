@@ -195,7 +195,7 @@ DEEP = "[" * (32_000 if os.name == "nt" else 100_000)
 MALFORMED = ["not json", "5", "null", "{}", '"text"', "[1]", '["\\ud800"]', '["a\\u0000b"]', DEEP]
 
 
-@pytest.mark.parametrize("variable", ["READDEF_NOTE", "READDEF_OUTLINE", "READDEF_CALLS"])
+@pytest.mark.parametrize("variable", ["READDEF_NOTE", "READDEF_OUTLINE", "READDEF_CALLS", "READDEF_PLACED"])
 @pytest.mark.parametrize("value", MALFORMED, ids=[value[:12] for value in MALFORMED])
 def test_a_variable_of_the_mcp_server_that_it_did_not_write_is_ignored(tmp_path, monkeypatch, variable, value):
     (tmp_path / "a.py").write_text("def plain():\n    pass\n")

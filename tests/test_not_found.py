@@ -421,6 +421,9 @@ def test_too_many_distinct_words_suggest_none_by_words(tmp_path, monkeypatch, ca
 def test_ripgrep_is_killed_when_reading_its_words_is_interrupted(tmp_path, monkeypatch):
     (tmp_path / "a.py").write_text("x = 1\n")
     core = runpy.run_path(str(CORE))
+    # The runs of rg that come first, made before the stand-in takes the place of Popen; both are remembered.
+    core["rg_before_12"]()
+    core["nested_repositories"]([str(tmp_path)], None)
     killed = []
 
     class Rg:

@@ -501,7 +501,7 @@ def test_a_warning_of_an_ignore_file_above_the_folder_names_that_file(tmp_path, 
     write(tmp_path, {"app/.ignore": "{a\n", "app/deep/er/c.py": "def made():\n    pass\n"})
     git(tmp_path, "init", "-q")
     done = readdef("--outline", "deep/er", cwd=tmp_path / "app")
-    path = done.stdout.split("not searched: ", 1)[1].split(": line 1", 1)[0]
+    path = done.stdout.split("ignore rule skipped: ", 1)[1].split(": line 1", 1)[0]
     assert os.path.samefile(tmp_path / "app" / path, tmp_path / "app" / ".ignore"), done.stdout
 
 

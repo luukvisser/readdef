@@ -313,7 +313,9 @@ def test_no_tip_names_a_file_that_cannot_be_read(tmp_path):
     (tmp_path / "c.py").write_text("def secret():\n    pass\n")
     (tmp_path / "secret").write_text("three\n")
     (tmp_path / "secret").chmod(0)
-    assert answer("secret", cwd=tmp_path) == (0, block("c.py", "def secret():\n    pass\n", 1, 2))
+    # It may be a script with a `#!` line, so it is said not to be searched.
+    said = "readdef: not searched: secret (permissionDenied)\n"
+    assert answer("secret", cwd=tmp_path) == (0, said + block("c.py", "def secret():\n    pass\n", 1, 2))
 
 
 def test_a_range_equal_to_one_of_two_same_named_definitions_gets_the_line(tmp_path):

@@ -1217,7 +1217,7 @@ def test_paths_left_out_beside_an_outline_are_said(client, tree):
         assert client.call({**arguments, "paths": paths}) == (plain, False), paths
 
 
-@pytest.mark.parametrize("variable", ["READDEF_NOTE", "READDEF_OUTLINE", "READDEF_CALLS"])
+@pytest.mark.parametrize("variable", ["READDEF_NOTE", "READDEF_OUTLINE", "READDEF_CALLS", "READDEF_PLACED"])
 @pytest.mark.parametrize("stay_alive", ["0", "1"])
 def test_variables_of_the_server_are_not_passed_on_to_readdef(command, tree, variable, stay_alive):
     client = Client(command, tree, {variable: '["sample.py"]', "READDEF_STAY_ALIVE": stay_alive})

@@ -176,9 +176,13 @@ SIGNATURES = "\0signatures"
 CALLS = "\0calls"
 # Before a line that readdef prints first, so that it is within the output limit.
 NOTE = "\0note"
-# The variable that gives readdef the arguments after each marker; NOTE's comes last, so it is taken off first.
+# Before the pairs that forgiven() gives for readdef to see which of them are a REF:path.
+PLACED = "\0placed"
+# The variable that gives readdef the arguments after each marker; those of PLACED and NOTE come last, so they are
+# taken off first.
 # The markers stand in check()'s arguments in the reverse of this order: each takes all that is left after it.
 FOLLOWING = {
+    PLACED: "READDEF_PLACED",
     NOTE: "READDEF_NOTE",
     SIGNATURES: "READDEF_SIGNATURES",  # nothing follows it: no bodies, of the names' definitions or after hit lines
     OUTLINE: "READDEF_OUTLINE",
@@ -234,9 +238,13 @@ def core_module() -> ModuleType:
     """readdef_core of the file beside this one."""
     folder = os.path.dirname(os.path.realpath(__file__))
     if folder not in sys.path:
-        sys.path.append(folder)  # last: no file beside this one stands for a module of Python's
+        # As in the start file readdef: before the installed packages, after the modules of Python's.
+        sys.path.insert(next((i for i, p in enumerate(sys.path) if p.endswith("-packages")), len(sys.path)), folder)
     import readdef_core  # noqa: PLC0415 - here: only when a call or the stay-alive backend needs it
 
+    if not getattr(readdef_core, "LOADED", False):
+        del sys.modules["readdef_core"]  # read again by the next call
+        raise ImportError(f"{readdef_core.__file__} is cut off")
     return readdef_core
 
 
@@ -244,7 +252,7 @@ def core_if_there() -> ModuleType | None:
     """core_module(), or None where there is none to import: the calls then go to a READDEF_BIN that has its own."""
     try:
         return core_module()
-    except ImportError:
+    except Exception:  # also a file that is cut off, as during an upgrade: the calls then say what is wrong
         return None
 
 
@@ -277,26 +285,45 @@ def named_file(value: str) -> str:
     return scoped[0] if scoped else value
 
 
-def placed(value: str, paths: list[str]) -> str:
-    """`value`, a FILE:NAME or FILE:A-B whose FILE is a bare name that is not there, with the one file of `paths` that
-    has that name in its place; else `value` as it is.
+def placed(value: str, paths: list[str], *, file: bool = False) -> str:
+    """`value`, a FILE:NAME or FILE:A-B, or with `file` also a FILE alone, whose relative FILE is not there, with the
+    one file of `paths` that it names in its place: below a folder of them, or one of them by its bare name; else
+    `value` as it is. A FILE with `..` stays: it can name a file outside `paths`.
     """
-    m = re.match(r"([^/\\:]+):", value)
-    if not m or os.path.exists(value) or os.path.exists(m[1]):
+    m = re.match(r"([^:]+):(?!:)", value)  # not `std::fs`, a name in two parts
+    name = m[1] if m else value if file else ""
+    if not name or UNSENDABLE.search(value) or os.path.isabs(value) or os.path.exists(value) or os.path.exists(name):
         return value
-    files = {path for path in paths if os.path.basename(path) == m[1] and os.path.isfile(path)}
-    return files.pop() + value[m.end(1) :] if len(files) == 1 else value
+    if ".." in re.split(r"[/\\]", name):
+        return value
+    files = [path for path in paths if os.path.basename(path) == name and os.path.isfile(path)]
+    files += [below for path in paths if os.path.isfile(below := os.path.join(path, name))]
+    if len({os.path.realpath(found) for found in files}) != 1 or (m and core_if_there() is None):
+        return value
+    return files[0] + value[len(name) :]
 
 
-def forgiven(args: dict) -> tuple[dict, list[str]]:
-    """`args` with the slips whose meaning is plain put right, and the lines that say so; whatever else is wrong stays
+def may_be_revision(value: str) -> bool:
+    """Whether `value` is spelled as a REF:path, so that git has to say whether its REF is a revision. A heading is
+    none. False without a core, which placed() then does not need it for.
+    """
+    core = core_if_there()
+    split = None if core is None else core.split_rev_path(value)
+    return split is not None and not split[1].startswith("#")
+
+
+def forgiven(args: dict) -> tuple[dict, list[str], list[str]]:
+    """`args` with the slips whose meaning is plain put right, the lines that say so, and pairs for PLACED: a value
+    whose FILE was taken from `paths`, then that value as asked, where it is spelled as a REF:path too and is read so
+    when git resolves its REF. git can be slow, so it is the call that asks it. Whatever else is wrong stays
     for check(). A `style` in quotes loses them; a field of IGNORED is left out when something is left to read;
     FILE:1-0 is the whole FILE; a lone FILE:/REGEX/ is the pattern REGEX in FILE; a lone CHANGELOG.md:1.2.3 is that
-    release in that file; and a bare FILE that is not there, in FILE:NAME or FILE:A-B, is the file of that name in
-    `paths`.
+    release in that file; and a relative FILE that is not there, in FILE:NAME, FILE:A-B or `locations`, is the one
+    file of `paths` that it names.
     """
     args = dict(args)
     notes = []
+    revisions: list[str] = []
     asked = ("names", "locations", "calls", "outline", "pattern")
     if (extra := sorted(set(args) & set(IGNORED))) and any(args.get(key) for key in asked):
         for key in extra:
@@ -309,18 +336,23 @@ def forgiven(args: dict) -> tuple[dict, list[str]]:
         value = args.get(key, [])
         value = [value] if isinstance(value, str) and value else value
         if not isinstance(value, list) or not all(isinstance(v, str) for v in value):
-            return args, notes  # check() says what is wrong with it
+            return args, notes, []  # check() says what is wrong with it
         lists[key] = value
     names, locations, paths = lists["names"], lists["locations"], lists["paths"]
     for key in ("names", "locations"):
-        values = [placed(value, paths) for value in lists[key]]
-        if key == "locations":
-            values = [
-                f"{m[1]}:1-"
-                if (m := re.fullmatch(r"(.+):1-0", value)) and not os.path.exists(value) and os.path.isfile(m[1])
-                else value
-                for value in values
-            ]
+        values = []
+        for asked_value in lists[key]:
+            found = value = placed(asked_value, paths, file=key == "locations")
+            if (
+                key == "locations"
+                and (m := re.fullmatch(r"(.+):1-0", value))
+                and not os.path.exists(value)
+                and os.path.isfile(m[1])
+            ):
+                value = f"{m[1]}:1-"
+            if found != asked_value and may_be_revision(asked_value):
+                revisions += [value, asked_value]
+            values.append(value)
         if values != lists[key]:
             args[key] = values
     others = [key for key in ("calls", "outline", "pattern") if args.get(key)]
@@ -346,7 +378,7 @@ def forgiven(args: dict) -> tuple[dict, list[str]]:
         and not core.scoped_in(names[0])
     ):
         args["names"], args["paths"] = [m[2]], [m[1]]
-    return args, notes
+    return args, notes, revisions
 
 
 def paths_note(args: dict) -> str:
@@ -684,7 +716,8 @@ def _located(binary: str) -> str:
         return binary
     if core := core_if_there():
         return core.program(binary)
-    name = binary + ".exe" if sys.platform == "win32" and not os.path.splitext(binary)[1] else binary
+    exe = sys.platform == "win32" and os.path.splitext(binary)[1].lower() not in (".exe", ".com", ".bat", ".cmd")
+    name = binary + ".exe" if exe else binary
     for folder in os.environ.get("PATH", os.defpath).split(os.pathsep):
         folder = folder.strip('"') if sys.platform == "win32" else folder
         path = os.path.join(folder, name)
@@ -895,15 +928,17 @@ def _tool_call(ident: object, params: dict) -> dict | _Start:
     """The read call to run, its argument error as a tool result, or the unknown-tool error."""
     if params.get("name") != TOOL["name"]:
         return error(ident, -32602, "unknown tool")
-    args, notes = params.get("arguments", {}), []
+    args, notes, revisions = params.get("arguments", {}), [], []
     if isinstance(args, dict):  # else check() refuses them
-        args, notes = forgiven(args)
+        args, notes, revisions = forgiven(args)
     try:
         argv = check(args)
     except ValueError as e:
         return _result(ident, str(e), True)
     if notes := [*notes, *filter(None, [paths_note(args)])]:
         argv = [*argv, NOTE, *notes]
+    if revisions:
+        argv = [*argv, PLACED, *revisions]
     return _Start(ident, argv)
 
 

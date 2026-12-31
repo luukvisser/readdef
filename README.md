@@ -199,6 +199,7 @@ Caveat: the 24 are small, single-file questions chosen so that one definition ho
 ## Install
 
 It needs Python 3.11 or newer and [ripgrep](https://github.com/BurntSushi/ripgrep) (`rg`) on `PATH`, and is tested on Linux.
+With a ripgrep older than 12, `.gitignore` files outside a git repository are not read.
 With [uv](https://docs.astral.sh/uv/):
 
 ```sh
