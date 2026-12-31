@@ -1,4 +1,9 @@
-# What to tell an agent so that it uses readdef
+# Agents
+
+What to tell an agent so that it uses readdef. The [MCP server](#mcp-server-recommended) is the recommended way; the
+shell command is the alternative. Give an agent the lines of one of the two, not both.
+
+## The shell command
 
 Add these lines to the instructions the agent reads. `readdef --agents` prints them:
 
@@ -39,7 +44,10 @@ above. Sources read 2026-12-27. Allowing `readdef` without a prompt lets the age
 
 ### pi
 
-Docs: [configuration.md](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/configuration.md), [security.md](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/security.md), [mcp.md](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/mcp.md), read 2026-12-27; untested.
+Docs:
+[configuration.md](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/configuration.md),
+[security.md](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/security.md),
+[mcp.md](https://github.com/earendil-works/pi/blob/main/packages/coding-agent/docs/mcp.md), read 2026-12-27; untested.
 No built-in allowlist or sandbox: tools run with the user's permissions and pi does not ask before every tool call.
 MCP is built in: `pi mcp add readdef -- readdef-mcp`, or `~/.pi/agent/mcp.json`:
 
@@ -51,11 +59,15 @@ Tool: `mcp__readdef__read`, so the `readdef-mcp --agents` lines fit unchanged.
 
 ### OpenCode
 
-Docs: [instructions](https://opencode.ai/docs/instructions), [permissions](https://opencode.ai/docs/permissions), [mcp-servers](https://opencode.ai/docs/mcp-servers), read 2026-12-27; untested. V2 config names. The default
+Docs: [instructions](https://opencode.ai/docs/instructions), [permissions](https://opencode.ai/docs/permissions),
+[mcp-servers](https://opencode.ai/docs/mcp-servers), read 2026-12-27; untested. V2 config names. The default
 policy allows shell commands; to keep a general ask, put the specific rule last (last match wins):
 
 ```jsonc
-{"permissions": [{"action": "shell", "resource": "*", "effect": "ask"}, {"action": "shell", "resource": "readdef *", "effect": "allow"}]}
+{"permissions": [
+  {"action": "shell", "resource": "*", "effect": "ask"},
+  {"action": "shell", "resource": "readdef *", "effect": "allow"}
+]}
 ```
 
 MCP: `opencode mcp add readdef -- readdef-mcp`, or in `opencode.jsonc`:
@@ -110,7 +122,8 @@ Keep each call to a few definitions: its output counts against your context.
 
 ### Google Antigravity
 
-Docs: [rules](https://antigravity.google/docs/rules/), [mcp](https://antigravity.google/docs/mcp), [permissions](https://antigravity.google/docs/permissions/), read 2026-12-27. Allow `command(readdef)`
+Docs: [rules](https://antigravity.google/docs/rules/), [mcp](https://antigravity.google/docs/mcp),
+[permissions](https://antigravity.google/docs/permissions/), read 2026-12-27. Allow `command(readdef)`
 (App: Settings > Permissions > Terminal commands, paste `readdef`; CLI: `/permissions`);
 MCP calls ask by default, so allow `mcp(readdef/read)`. MCP over stdio: `~/.gemini/config/mcp_config.json`
 (`agy mcp add readdef readdef-mcp` writes the entry without `tools`):
@@ -124,12 +137,10 @@ is shown until the model reads its description), and Gemini read with `grep` and
 in Antigravity run inside T3 Code, Gemini Helium, one run each; the `agy` command line is not tried. A server
 logs to stderr, never stdout.
 
-## Optional: an MCP tool instead of the command
+## MCP server (recommended)
 
-`readdef-mcp`, installed with readdef, is an MCP server with one tool, `read`, that runs readdef. Installing
-registers nothing. It is the default way to use readdef. On Claude Haiku's lookup questions it cost less than
-the command (33 % against 24 % cheaper than reading without readdef; on whole tasks no saving is shown), and it
-answers faster (24 ms against 59 ms in a named file, on an earlier build).
+`readdef-mcp`, installed with readdef, is an [MCP server](mcp.md) with one tool, `read`, that runs readdef. Installing
+registers nothing.
 
 In Claude Code, register it under the name `readdef`, so that the tool is `mcp__readdef__read`:
 
@@ -146,8 +157,3 @@ When the task quotes an error message or text from the code, your first call is 
 To read code, use that tool instead of Read with line ranges, and give all you need in one call: `names` for definitions you know, not Grep (`*Backchannel` or `test_*` match a family), `locations` for lines you know, `calls` for where a name is called, `outline` only when you do not know the names.
 Use Read for an image or PDF, or a long file you need whole. Ask for names rather than whole files or folders: output counts against your context.
 ```
-
-![Two agent sessions, each with its own readdef-mcp server; a main agent and two subagents share one; calls run side by side in two modes](assets/agents.svg)
-
-Whether subagents share the session's server depends on the harness: Claude Code documents that a subagent without
-its own `tools` list inherits the main agent's tools, MCP tools included; other harnesses differ.

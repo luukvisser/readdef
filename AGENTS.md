@@ -5,5 +5,5 @@
 - Every change in behaviour has a test of the output, and `docs/reference.md` follows it.
 - `docs/agents.md` holds exactly what `readdef --agents` prints.
 - A number in the documentation comes from a file in `benchmarks/results/`; `<MEASURE>` stands where there is none.
-- Draw the charts with `benchmarks/charts.py`; never edit the SVG files by hand.
+- Draw the diagrams and charts with `benchmarks/charts.py`; never edit its SVG files by hand.
 - Comments and documents describe the current state, not the history.

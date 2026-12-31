@@ -42,7 +42,6 @@ import time
 import tomllib
 import warnings
 
-import charts
 import run
 
 BENCH = pathlib.Path(__file__).resolve().parent
@@ -1138,7 +1137,6 @@ def main():
     }
     results = run.results_folder(setup["versions"])
     (results / "queries.json").write_text(json.dumps(result, indent=1) + "\n")
-    charts.main()
     print(f"results: {results.relative_to(ROOT)}")
 
 

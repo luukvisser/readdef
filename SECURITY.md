@@ -2,20 +2,25 @@
 
 ## What readdef does on your machine
 
-- It reads the files under the paths you name, git's global ignore settings, and, for a name or path that is not
-  found, the working folder or the whole git repository it is in, to suggest the files with the same name.
-- It starts `ast-grep` and `rg`, found on `PATH`.
-- It opens no network connection and writes only a temporary folder, which it removes, and Python's cache of the program.
-  The folder stays behind when readdef is killed with `SIGKILL` or Python crashes; what that means for the MCP server
-  is in [the reference](docs/reference.md#mcp-server).
+- It reads the files under the paths you name, and the ignore files that apply to them, git's global excludes file among
+  them.
+- Naming a path does not keep it inside that path:
+  - a name that is not found there is searched in the git repository of a path, else in the working folder, and its
+    definition may be printed;
+  - `--callers`, and `calls` of the MCP server, also search the rest of the working folder's repository (or the working
+    folder itself) when paths are given;
+  - for a path that is not there, the nearest folder above it may be searched, and files of the same name are looked for
+    in the working folder or its repository.
+- Allowing `readdef` without a prompt lets an agent read any file that you can read.
+- It starts `ast-grep`, `rg` and, for `REF:path`, `git`, each only from a folder that `PATH` gives as an absolute path.
 - It gives `ast-grep` a configuration of its own, so a project's `sgconfig.yml` is not used.
+- It opens no network connection and writes only a temporary folder, which it removes, and Python's cache of the
+  program. The folder stays behind when readdef is killed with `SIGKILL` or Python crashes; see
+  [internals](docs/internals.md#the-temporary-folder).
+- File names and source lines are printed as they are, terminal escape sequences included. In its messages, control
+  characters in a path are escaped.
 
 It is meant to be run on code you did not write, but it is no sandbox: the parsers of `ast-grep` read that code.
-
-## Code scanning
-
-CodeQL's default setup is enabled for this repository on GitHub. It needs nothing in this repository: no workflow
-file and no build step for Python.
 
 ## Report a problem
 

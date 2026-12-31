@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure size, context, speed and lookups of several names, and draw the charts: `python3 benchmarks/run.py`.
+"""Measure size, context, speed and lookups of several names: `python3 benchmarks/run.py`.
 
 Needs Linux on x86-64, Python 3.11, git, Docker, network and a few GB of disk. It fetches the repositories of
 repos.toml into benchmarks/work/, builds the image of tools/Dockerfile with the versions of versions.toml and measures
@@ -30,7 +30,6 @@ import sys
 import tomllib
 
 import carry
-import charts
 
 BENCH = pathlib.Path(__file__).resolve().parent
 ROOT = BENCH.parent
@@ -274,7 +273,6 @@ def speed_readdef(options):
     data = {language: speeds[language] for language in config["samples"] if language in speeds}
     (results / "speed.json").write_text(json.dumps(data, indent=1) + "\n")
     (results / "machine.txt").write_text(machine())
-    charts.main(results)
     print(f"results: {results.relative_to(ROOT)}")
     return 0
 
@@ -370,7 +368,6 @@ def main():
             shutil.copy(carry.earlier(BENCH / "results", "context", None)[0] / "context.json", results)
         report = [sys.executable, "-I", BENCH / "headline_report.py", results, results / "context.json"]
         (results / "headline.md").write_bytes(run(*report, capture_output=True).stdout)
-    charts.main()
     print(f"results: {results.relative_to(ROOT)}")
 
 

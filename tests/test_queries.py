@@ -1,4 +1,4 @@
-"""The right answers, typos, scoring and summary of benchmarks/queries.py, the charts of its results, and how the
+"""The right answers, typos, scoring and summary of benchmarks/queries.py, the diagrams of charts.py, and how the
 benchmark scripts read them when the results are not there."""
 
 import ast
@@ -267,35 +267,65 @@ def test_runs_that_ran_readdef_are_also_counted_apart():
     assert summary["readdef"]["with"]["types"]["returns"]["using"]["runs"] == [1, 2]
 
 
-def test_only_the_charts_of_the_chosen_folder_are_drawn(tmp_path, monkeypatch):
-    asked, summary = made_up()
-    data = {"summary": summary, "questions": asked, "rounds": 1, "versions": {"model_id": ["some-model"]}}
-    (tmp_path / "folder").mkdir()
-    (tmp_path / "folder" / "queries.json").write_text(json.dumps(data))
+def texts(path):
+    """The lines of text of a picture that charts.py drew, which has to parse as SVG."""
+    root = ET.fromstring(path.read_text(encoding="utf-8"))  # noqa: S314 - drawn by the test
+    return [element.text for element in root.iter("{http://www.w3.org/2000/svg}text")]
+
+
+def test_without_results_the_pictures_drawn_from_them_are_left(tmp_path, monkeypatch, capsys):
     monkeypatch.setattr(charts, "ASSETS", tmp_path / "assets")
-    charts.main(tmp_path / "folder")
-    assert [path.name for path in (tmp_path / "assets").iterdir()] == ["queries.svg"]
-    drawn = ET.fromstring((tmp_path / "assets" / "queries.svg").read_text(encoding="utf-8"))  # noqa: S314 - drawn above
-    assert "1/2 → 2/2" in [node.text for node in drawn.iter()]
+    monkeypatch.setattr(charts, "RESULTS", tmp_path / "results")
+    (tmp_path / "assets").mkdir()
+    (tmp_path / "assets" / "benchmark.svg").write_text("as committed", encoding="utf-8")
+    charts.main()
+    drawn = sorted(path.name for path in (tmp_path / "assets").iterdir())
+    assert drawn == ["agents.svg", "architecture.svg", "benchmark.svg"]
+    assert (tmp_path / "assets" / "benchmark.svg").read_text(encoding="utf-8") == "as committed"
+    for name in ("agents.svg", "architecture.svg"):
+        assert texts(tmp_path / "assets" / name)
+    assert "left as they are: benchmark, trace-edit, trace-research" in capsys.readouterr().err
 
 
-def test_without_results_the_charts_say_they_are_not_measured(tmp_path, monkeypatch):
+def test_the_chart_and_the_traces_are_drawn_from_the_results(tmp_path, monkeypatch, capsys):
+    def block(cost, high):
+        ratios = {"mean": 0.5, "interval": [0.4, 0.6]}
+        return {
+            "tasks": 4,
+            "ratios": {"cost": {"mean": cost, "interval": [0.5, high]}}
+            | dict.fromkeys(("turns", "tool_calls"), ratios),
+        }
+
+    summary = {"all": block(0.91, 0.98), "held-out": block(0.88, 0.97), "research": block(0.96, 1.06)}
+    summary["edit"] = block(0.86, 0.94)
+    runs = [
+        {"task": "a", "arm": "without", "round": 2, "turns": 3, "tool_calls": 2, "usd": 0.004},
+        {"task": "a", "arm": "mcp", "round": 5, "turns": 2, "tool_calls": 1, "usd": 0.001},
+    ]
+    read = {"reply": 1, "tool": "readdef", "arguments": ["first_name", "second_name"], "chars": 900}
+    grep = {"reply": 1, "tool": "Grep", "arguments": ["a|b"], "chars": 100}
+    traced = {
+        "without": {"round": 2, "steps": [grep, grep | {"reply": 2, "tool": "Read"}]},
+        "mcp": {"round": 5, "steps": [read]},
+    }
+    trace = {"task": "a", "kind": "research", "tree": "somewhere", "runs": traced}
+    older, newest = tmp_path / "results" / "2026-01-01", tmp_path / "results" / "2026-01-02"
+    for folder, shown in ((older, {"all": {}}), (newest, summary)):
+        folder.mkdir(parents=True)
+        (folder / "bench3.json").write_text(json.dumps({"summary": shown, "runs": runs}), encoding="utf-8")
+    (newest / "bench3-traces.json").write_text(json.dumps({"traces": [trace]}), encoding="utf-8")
     monkeypatch.setattr(charts, "ASSETS", tmp_path / "assets")
     monkeypatch.setattr(charts, "RESULTS", tmp_path / "results")
     charts.main()
-    drawn = sorted(path.name for path in (tmp_path / "assets").iterdir())
-    assert drawn == [
-        "agents.svg",
-        "architecture.svg",
-        "benchmark-setup.svg",
-        "multi.svg",
-        "queries.svg",
-        "size.svg",
-        "speed.svg",
-        "tasks.svg",
-    ]
-    for name in ("tasks", "size", "speed", "multi", "queries"):
-        assert "Not measured yet" in (tmp_path / "assets" / f"{name}.svg").read_text(encoding="utf-8")
+    chart = texts(tmp_path / "assets" / "benchmark.svg")
+    assert {"0.91×", "0.88×", "0.96×", "0.86×"} <= set(chart)
+    assert chart.count("no saving shown") == 1
+    drawn = texts(tmp_path / "assets" / "trace-research.svg")
+    assert "3 model turns · 2 tool calls · cost 1.00×" in drawn
+    assert "2 model turns · 1 tool call · cost 0.25×" in drawn
+    assert {"Grep", "Read", "readdef", "first_name", "second_name", "900 chars"} <= set(drawn)
+    assert drawn.count("answer") == 2
+    assert capsys.readouterr().err.strip().endswith("left as they are: trace-edit")
 
 
 def test_speed_readdef_without_an_earlier_results_folder_fails_clearly(tmp_path):
@@ -448,9 +478,3 @@ def test_the_forced_side_is_told_of_no_tool_it_does_not_have():
     forced = queries.forced_agents(text)
     assert queries.TOOL in forced
     assert not re.search(r"\b(Read|Grep|Glob|Bash)\b", forced)
-
-
-def test_heat_colors():
-    assert charts.heat(0.5) == charts.heat(1) == "#a6d9aa"
-    assert charts.heat(charts.HOTTEST) == charts.heat(100) == "#f4a29a"
-    assert charts.heat(charts.HOTTEST**0.5) == "#f5e08a"

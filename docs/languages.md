@@ -1,4 +1,6 @@
-# What readdef finds in each language
+# Languages
+
+What readdef finds in each language.
 
 | Language | Function | Method | Class and type | Constant and variable | Enum |
 |---|---|---|---|---|---|
@@ -26,15 +28,5 @@ Also found, by name:
 A file without a known suffix is read as its `#!` line says. Suffixes per language: `EXTENSIONS` in
 [`src/readdef_core.py`](../src/readdef_core.py).
 
-## Known gaps
-
-| Language | Not found |
-|---|---|
-| Every language | constants inside an enum (a Go `const` is an entry of its own) |
-| JavaScript, TypeScript | a function in an object key or set to `a["name"]`, `#private`, a quoted method name, `namespace A.B`, `declare module M`, a destructured name, a `var` in a top-level `if` or loop |
-| Java | the methods of an `@interface` |
-| Kotlin | properties of a class outside its companion object; some annotated top-level functions with a modifier |
-| C, C++ | namespaces, data members, some definitions that macros hide; prototypes are not printed |
-| bash | `X=1 make`, an array element `m[key]=1` |
-
-The complete list, with what is printed for each form: [Reference](reference.md#limits).
+What is not found is in [limits.md](limits.md); what is printed for each form is in
+[reference.md](reference.md#what-it-finds).

@@ -10,7 +10,7 @@ stopped call goes on where it was, also after a usage limit. A call with all tas
 the task file, and versions.json, to benchmarks/results/<date>-<version>/.
 
 The cost of a run is that of the work: what the agent sends and gets back, with the session's own start read from the
-cache, as in the trace charts.
+cache (charts.priced).
 """
 
 import argparse

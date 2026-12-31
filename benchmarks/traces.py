@@ -6,7 +6,7 @@ and "mcp" (the same and readdef's MCP server). The three questions are about the
 repos.toml, from one function in one file to an error message followed to its cause. Each right answer is written in
 CASES and checked against the source with braces.py before any run. Every run is kept in --raw, so a stopped call goes
 on where it was. With all runs there, it writes traces.json and versions.json to
-benchmarks/results/<date>-<version>/ and draws docs/assets/trace-*.svg from them (charts.py).
+benchmarks/results/<date>-<version>/.
 """
 
 import argparse
@@ -18,7 +18,6 @@ import typing
 from collections.abc import Callable
 
 import braces
-import charts
 import queries
 import run
 
@@ -58,7 +57,7 @@ class Case(typing.NamedTuple):
     from_source: Callable  # what the source says "expected" is, from {file name: text}
 
 
-# From simple to complex; the ids name the charts, whose titles are in charts.TRACES.
+# From simple to complex.
 CASES = {
     "one-function": Case(
         question="In the file `evict.c` in the current folder: which `MAXMEMORY_...` constants does the body of the "
@@ -374,7 +373,6 @@ def main():
     }
     results = run.results_folder(setup["versions"])
     (results / "traces.json").write_text(json.dumps(result, indent=1) + "\n")
-    charts.trace_charts(result)
     print(f"results: {results.relative_to(queries.ROOT)}")
 
 
