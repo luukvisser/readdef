@@ -8,11 +8,7 @@ import subprocess
 import sys
 
 import pytest
-from helpers import DEFINITION, ROOT, needs_scripts, patched, readdef, walking_rg
-from test_mcp_stay_alive import Client, install
-
-sys.path.insert(0, str(ROOT / "src"))
-import readdef_core
+from helpers import DEFINITION, ROOT, Client, core, install, needs_scripts, patched, readdef, walking_rg, write
 
 TARGET = DEFINITION.decode().replace("plain", "target")
 
@@ -20,12 +16,6 @@ needs_rights = pytest.mark.skipif(
     not hasattr(os, "geteuid") or os.geteuid() == 0, reason="needs a user whom file rights bind"
 )
 needs_bytes = pytest.mark.skipif(sys.platform != "linux", reason="needs names that are not UTF-8")
-
-
-def write(folder, files):
-    for name, text in files.items():
-        (folder / name).parent.mkdir(parents=True, exist_ok=True)
-        (folder / name).write_text(text)
 
 
 def git_init(folder):
@@ -326,10 +316,11 @@ def test_a_folder_typed_in_another_case_keeps_the_rules_above_it(tmp_path):
 def test_windows_finds_a_program_whose_name_has_a_dot(tmp_path, monkeypatch):
     (tmp_path / "readdef-1.2.exe").write_text("")
     (tmp_path / "readdef-1.2.exe").chmod(0o755)
+    find_program = core().find_program
     monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.setenv("PATH", str(tmp_path))
-    assert readdef_core.find_program("readdef-1.2") == str(tmp_path / "readdef-1.2.exe")
-    assert readdef_core.find_program("readdef-1.2.exe") == str(tmp_path / "readdef-1.2.exe")
+    assert find_program("readdef-1.2") == str(tmp_path / "readdef-1.2.exe")
+    assert find_program("readdef-1.2.exe") == str(tmp_path / "readdef-1.2.exe")
 
 
 # The core up to a statement in its middle, as a file that is cut off there.

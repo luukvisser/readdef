@@ -6,18 +6,9 @@ import subprocess
 import sys
 
 import pytest
-from helpers import DEFINITION, ROOT, answer, block, capped, readdef, real_rg
-from test_mcp import SERVER, Client
+from helpers import DEFINITION, PAIR, READDEF, SERVER, Client, answer, block, capped, git, patched, readdef, real_rg
 
-READDEF = ROOT / "src" / "readdef"
-
-PAIR = "def one():\n    pass\n\n\ndef two():\n    pass\n"
 CHANGED = "def one():\n    return 1\n\n\ndef two():\n    return 2\n"
-
-
-def git(repo, *args):
-    """Run git in `repo`; the test repositories are local and need no network."""
-    return subprocess.run(["git", *args], cwd=repo, capture_output=True, text=True, check=True)
 
 
 @pytest.fixture
@@ -273,17 +264,11 @@ def test_a_ref_path_from_a_deleted_working_folder_names_the_path(repo):
 
 @pytest.mark.skipif(os.name != "posix", reason="TMPDIR decides where a temporary folder is made")
 def test_a_temporary_folder_that_cannot_be_made_is_said(repo, tmp_path, monkeypatch):
-    refuse = "import os, runpy, sys\n"
+    refuse = "import os, sys\n"
     refuse += "real = os.mkdir\ndef mkdir(path, *args):\n    if os.path.basename(path).startswith('readdef-rev-'):\n"
     refuse += "        raise PermissionError(13, 'Permission denied')\n    real(path, *args)\n"
-    refuse += "os.mkdir = mkdir\nsys.argv = sys.argv[1:]\nrunpy.run_path(sys.argv[0], run_name='__main__')\n"
-    done = subprocess.run(
-        [sys.executable, "-c", refuse, str(READDEF), "HEAD:src/a.py"],
-        cwd=repo,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    refuse += "os.mkdir = mkdir"
+    done = patched(refuse, "HEAD:src/a.py", cwd=repo)
     assert (done.returncode, done.stdout) == (2, "readdef: cannot write the blob of HEAD:src/a.py: Permission denied\n")
 
 
@@ -307,18 +292,12 @@ def test_a_signal_as_the_folder_for_a_revision_is_made_leaves_nothing(repo, tmp_
     temporary = tmp_path / "tmp"
     temporary.mkdir()
     monkeypatch.setenv("TMPDIR", str(temporary))
-    signalled = "import os, runpy, signal, sys\nreal = os.mkdir\ndef mkdir(path, *args):\n    real(path, *args)\n"
+    signalled = "import os, signal, sys\nreal = os.mkdir\ndef mkdir(path, *args):\n    real(path, *args)\n"
     signalled += (
         "    if os.path.basename(path).startswith('readdef-rev-'):\n        os.kill(os.getpid(), signal.SIGTERM)\n"
     )
-    signalled += "os.mkdir = mkdir\nsys.argv = sys.argv[1:]\nrunpy.run_path(sys.argv[0], run_name='__main__')\n"
-    done = subprocess.run(
-        [sys.executable, "-c", signalled, str(READDEF), "HEAD:src/a.py"],
-        cwd=repo,
-        capture_output=True,
-        text=True,
-        check=False,
-    )
+    signalled += "os.mkdir = mkdir"
+    done = patched(signalled, "HEAD:src/a.py", cwd=repo)
     assert (done.returncode, done.stdout, done.stderr) == (128 + signal.SIGTERM, "", "")
     assert list(temporary.iterdir()) == []
 

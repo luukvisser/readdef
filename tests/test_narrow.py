@@ -1,9 +1,7 @@
 """A folder lookup gives ast-grep only the Python files that can define the name, and prints what it did before."""
 
-import importlib
-
 import pytest
-from helpers import CORE, answer
+from helpers import answer, core
 
 FORMS = {
     "next_line": "def\\\n    wanted():\n    pass\n",
@@ -29,12 +27,6 @@ USES = (
 )
 
 
-@pytest.fixture
-def core(monkeypatch):
-    monkeypatch.syspath_prepend(str(CORE.parent))
-    return importlib.import_module("readdef_core")
-
-
 @pytest.mark.parametrize("source", FORMS.values(), ids=FORMS)
 def test_a_folder_lookup_finds_every_form_of_a_definition(tmp_path, source):
     (tmp_path / "a.py").write_text(source, encoding="utf-8")
@@ -43,9 +35,9 @@ def test_a_folder_lookup_finds_every_form_of_a_definition(tmp_path, source):
     assert code == 0 and "== ./a.py:" in out.replace("== a.py", "== ./a.py") and "uses.py" not in out, out
 
 
-def test_a_file_that_only_uses_the_name_is_not_parsed(tmp_path, core):
+def test_a_file_that_only_uses_the_name_is_not_parsed(tmp_path):
     (tmp_path / "uses.py").write_text(USES)
-    assert not core.may_define(str(tmp_path / "uses.py"), ["wanted"])
+    assert not core().may_define(str(tmp_path / "uses.py"), ["wanted"])
 
 
 def test_a_file_that_cannot_be_searched_is_still_named(tmp_path):

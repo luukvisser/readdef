@@ -5,7 +5,7 @@ import os
 import subprocess
 
 import pytest
-from helpers import PAIR, answer, readdef
+from helpers import PAIR, answer, printed, readdef, write
 
 FILES = {
     "src/a.py": "def apply():\n    return 'a'\n\n\ndef render():\n    return 'a'\n\n\nclass Box:\n    def load(self):\n"
@@ -15,71 +15,61 @@ FILES = {
 }
 
 
-def put(folder):
-    for name, source in FILES.items():
-        (folder / name).parent.mkdir(exist_ok=True)
-        (folder / name).write_text(source)
-
-
-def printed(out):
-    return sorted(line.removeprefix("== ") for line in out.splitlines() if line.startswith("== "))
-
-
 def test_each_name_is_looked_up_in_its_file_alone(tmp_path):
-    put(tmp_path)
+    write(tmp_path, FILES)
     code, out = answer("src/a.py:apply", "other/b.py:render", cwd=tmp_path)
     assert code == 0 and printed(out) == ["other/b.py:5-6", "src/a.py:1-2"]
 
 
 def test_names_after_a_comma_are_of_the_same_file(tmp_path):
-    put(tmp_path)
+    write(tmp_path, FILES)
     code, out = answer("src/a.py:apply,render", cwd=tmp_path)
     assert code == 0 and printed(out) == ["src/a.py:1-2", "src/a.py:5-6"]
 
 
 def test_a_plain_name_of_the_same_call_is_looked_up_in_the_paths(tmp_path):
-    put(tmp_path)
+    write(tmp_path, FILES)
     code, out = answer("src/a.py:apply", "render", cwd=tmp_path)
     assert code == 0 and printed(out) == ["other/b.py:5-6", "src/a.py:1-2", "src/a.py:5-6"]
     assert printed(answer("src/a.py:apply", "render", "other", cwd=tmp_path)[1]) == ["other/b.py:5-6", "src/a.py:1-2"]
 
 
 def test_a_folder_of_a_call_without_plain_names_is_not_printed(tmp_path):
-    put(tmp_path)
+    write(tmp_path, FILES)
     assert printed(answer("src/a.py:apply", "other", cwd=tmp_path)[1]) == ["src/a.py:1-2"]
 
 
 def test_the_name_can_have_a_class(tmp_path):
-    put(tmp_path)
+    write(tmp_path, FILES)
     code, out = answer("src/a.py:Box.load", "src/x.rs:Foo::bar", cwd=tmp_path)
     assert code == 0 and printed(out) == ["src/a.py:10-11", "src/x.rs:3-3"]
 
 
 def test_the_name_and_a_range_of_it_print_one_block(tmp_path):
-    put(tmp_path)
+    write(tmp_path, FILES)
     assert printed(answer("./src/a.py:apply", "src/a.py:1-2", cwd=tmp_path)[1]) == ["./src/a.py:1-2"]
 
 
 def test_a_missing_name_is_said_with_its_file(tmp_path):
-    put(tmp_path)
+    write(tmp_path, FILES)
     code, out = answer("src/a.py:nothing", cwd=tmp_path)
     assert code == 1 and out.startswith("readdef: not found: src/a.py:nothing")
 
 
 def test_a_missing_file_is_said_and_the_rest_is_answered(tmp_path):
-    put(tmp_path)
+    write(tmp_path, FILES)
     assert answer("src/none.py:apply", cwd=tmp_path) == (2, "readdef: no such file or directory: src/none.py\n")
     code, out = answer("src/a.py:apply", "src/none.py:apply", cwd=tmp_path)
     assert code == 0 and "no such file or directory: src/none.py" in out and printed(out) == ["src/a.py:1-2"]
 
 
 def test_a_folder_is_no_file_of_a_name(tmp_path):
-    put(tmp_path)
+    write(tmp_path, FILES)
     assert answer("src:apply", cwd=tmp_path) == (2, "readdef: not searched: src (not a file)\n")
 
 
 def test_a_line_and_a_range_stay_what_they_are(tmp_path):
-    put(tmp_path)
+    write(tmp_path, FILES)
     assert printed(answer("src/a.py:2", cwd=tmp_path)[1]) == ["src/a.py:1-2"]
     assert printed(answer("src/a.py:5-6", cwd=tmp_path)[1]) == ["src/a.py:5-6"]
 
@@ -158,7 +148,7 @@ def test_a_path_of_a_revision_stays_one_when_it_is_a_file_here(tmp_path):
 
 
 def test_callers_takes_a_file_and_name_before_it(tmp_path):
-    put(tmp_path)
+    write(tmp_path, FILES)
     (tmp_path / "src" / "c.py").write_text("def main():\n    render()\n")
     code, out = answer("src/a.py:apply", "--callers", "render", "src/c.py", cwd=tmp_path)
     assert code == 0 and printed(out) == ["src/a.py:1-2", "src/c.py:1-2"] and "no such file" not in out

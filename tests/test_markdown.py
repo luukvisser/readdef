@@ -1,9 +1,7 @@
 """readdef: Markdown sections."""
 
-import runpy
-
 import pytest
-from helpers import CORE, PAIR, answer, block, readdef
+from helpers import PAIR, answer, block, core, readdef
 
 GUIDE = (
     "---\ntitle: x\n# Install steps\n---\n"  # 1-4: front matter
@@ -151,7 +149,7 @@ def test_a_line_of_a_markdown_file_without_a_section_exits_1(tmp_path, line, sai
 )
 def test_the_section_around_a_line(tmp_path, line, first, last, below):
     guide(tmp_path)
-    span, subheadings = runpy.run_path(str(CORE))["section_at"](str(tmp_path / "README.md"), line)
+    span, subheadings = core().section_at(str(tmp_path / "README.md"), line)
     assert span == (str(tmp_path / "README.md"), first, last)
     assert len(subheadings) == below
 
@@ -159,7 +157,7 @@ def test_the_section_around_a_line(tmp_path, line, first, last, below):
 @pytest.mark.parametrize("line", [1, 4, 99])
 def test_there_is_no_section_above_the_first_heading_or_behind_the_end(tmp_path, line):
     guide(tmp_path)
-    assert runpy.run_path(str(CORE))["section_at"](str(tmp_path / "README.md"), line) is None
+    assert core().section_at(str(tmp_path / "README.md"), line) is None
 
 
 # The headings that a query may be the start of, each section two lines.

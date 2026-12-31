@@ -19,9 +19,11 @@ from helpers import (
     LOST,
     NO_FOLDER,
     READDEF,
+    Client,
     answer,
     block,
     crashing,
+    install,
     needs_scripts,
     patched,
     readdef,
@@ -29,7 +31,8 @@ from helpers import (
     walking_rg,
     without_a_temporary_folder,
 )
-from test_mcp import Client, install
+
+pytestmark = pytest.mark.process
 
 needs_a_null_device = pytest.mark.skipif(
     sys.platform == "win32",
@@ -395,7 +398,7 @@ def test_no_program_starts_from_the_working_folder_through_path(tmp_path, monkey
         ("a.py:1",),
         ("HEAD:a.py:1",),
     )
-    said = {args: answer(*args, cwd=tmp_path)[1] for args in calls}
+    said = {args: answer(*args, cwd=tmp_path, process=True)[1] for args in calls}
     assert not ran.exists(), ran.read_text()
     assert "def plain_name():" in said[("plain_name",)] and "def plain_name():" in said[("HEAD:a.py:1",)], said
     assert "LOCKS_EXCLUDED" in said[("f", "b.cc")], said

@@ -5,13 +5,10 @@ import os
 import subprocess
 import sys
 
-from helpers import ROOT, real_rg
+import pytest
+from helpers import ROOT, SERVE, START, real_rg
 
-# What an installer's command does, without `-I`: the arguments are the program's.
-START = (
-    "import sys; sys.path.insert(0, sys.argv.pop(1)); import readdef_start; "
-    "sys.argv[0] = 'readdef'; readdef_start.main()"
-)
+pytestmark = pytest.mark.process
 
 
 def installed(*args, cwd, **env):
@@ -40,10 +37,6 @@ def test_the_ast_grep_beside_the_interpreter_is_found_without_it_on_path(tmp_pat
     (tmp_path / "bin").mkdir()
     done = installed("plain", "a.py", cwd=tmp_path, PATH=str(real_rg(tmp_path / "bin")))
     assert (done.returncode, done.stdout.startswith("== a.py:1-2\n")) == (0, True), done.stdout
-
-
-# The same for readdef-mcp.
-SERVE = "import sys; sys.path.insert(0, sys.argv.pop(1)); import readdef_start; sys.exit(readdef_start.mcp())"
 
 
 def test_the_stay_alive_server_finds_the_ast_grep_beside_the_interpreter(tmp_path):

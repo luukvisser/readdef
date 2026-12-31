@@ -2,14 +2,13 @@
 
 import os
 import shutil
-import subprocess
 import sys
 from pathlib import Path
 
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "src"))
-from helpers import READDEF, answer, capped, needs_scripts, readdef
+from helpers import answer, capped, needs_scripts, patched, readdef
 
 import readdef_mcp
 
@@ -232,11 +231,8 @@ def test_s6_a_deleted_working_folder_names_the_path(tmp_path):
     # Run readdef with a cwd that is deleted before the call: the missing path is still named, not a crash line.
     gone = tmp_path / "gone"
     gone.mkdir()
-    code = "import os, runpy, sys\nos.chdir(%r)\nos.rmdir(%r)\n" % (
-        str(gone),
-        str(gone),
-    ) + "sys.argv = ['readdef', 'plain', 'nope/x.py']\nrunpy.run_path(%r, run_name='__main__')\n" % str(READDEF)
-    done = subprocess.run([sys.executable, "-I", "-c", code], capture_output=True, text=True, timeout=60, check=False)
+    deleted = "import os; os.chdir(%r); os.rmdir(%r)" % (str(gone), str(gone))
+    done = patched(deleted, "plain", "nope/x.py", cwd=tmp_path)
     assert done.returncode == 2
     assert done.stdout == "readdef: no such file or directory: nope/x.py\n"
     assert "Traceback" not in done.stderr

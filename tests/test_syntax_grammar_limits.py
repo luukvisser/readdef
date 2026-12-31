@@ -86,12 +86,14 @@ def test_a_real_error_in_the_type_parameter_list_still_warns(tmp_path):
 
 
 @needs_313
+@pytest.mark.process
 def test_a_compile_time_syntax_warning_is_not_printed(tmp_path):
     # compile() warns about `is` with a literal; that SyntaxWarning is the file's, not readdef's output.
     source = PEP696_CLASS + "x = 1\ny = x is 1\n"
     (tmp_path / "a.py").write_text(source)
-    assert answer("A", "a.py", cwd=tmp_path) == (0, block("a.py", source, 1, 2))
-    assert answer("nosuch", "a.py", cwd=tmp_path) == (1, "readdef: not found: nosuch\n")
+    # In a process of its own: pytest takes the warnings of this one before they reach stderr.
+    assert answer("A", "a.py", cwd=tmp_path, process=True) == (0, block("a.py", source, 1, 2))
+    assert answer("nosuch", "a.py", cwd=tmp_path, process=True) == (1, "readdef: not found: nosuch\n")
 
 
 @needs_313

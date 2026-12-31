@@ -1,36 +1,16 @@
 """readdef-mcp: the installed command, driven over stdio."""
 
-import contextlib
 import json
 import os
 import shutil
 import subprocess
 import sys
-import tomllib
 
 import pytest
-from helpers import READDEF, ROOT, block, needs_scripts
-from test_install import SERVE
+from helpers import READDEF, ROOT, Client, block, install, needs_scripts
 
-pytestmark = needs_scripts
+pytestmark = [needs_scripts, pytest.mark.process]
 
-
-def install(folder):
-    """The commands that pyproject.toml declares, in `folder`, written as an installer writes them."""
-    scripts = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["scripts"]
-    folder.mkdir()
-    for command, entry in scripts.items():
-        module, function = entry.split(":")
-        (folder / command).write_text(
-            "#!%s\nimport sys\nsys.path.insert(0, %r)\nfrom %s import %s\nsys.exit(%s())\n"
-            % (sys.executable, str(ROOT / "src"), module, function, function)
-        )
-        (folder / command).chmod(0o755)
-    return folder
-
-
-# The server's command line without the installed command, which is a script here and Windows cannot run one.
-SERVER = [sys.executable, "-c", SERVE, str(ROOT / "src")]
 
 SAMPLE_PY = '''"""Sample module."""
 
@@ -62,52 +42,6 @@ Usage body.
 """
 
 BIG_PY = "\n\n".join(f"def f{i:03d}():\n    return {i}" for i in range(50)) + "\n"
-
-
-class Client:
-    """The server as a subprocess, driven over stdio with newline-delimited JSON. `command` is its program, or a whole
-    command line as a list.
-    """
-
-    def __init__(self, command, cwd, env=None):
-        environment = {key: value for key, value in os.environ.items() if not key.startswith("READDEF_")}
-        if env:
-            environment.update(env)
-        self.proc = subprocess.Popen(
-            command if isinstance(command, list) else [str(command)],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            cwd=cwd,
-            env=environment,
-        )
-        self.ident = 0
-
-    def request(self, method, params=None):
-        assert self.proc.stdin and self.proc.stdout and self.proc.stderr
-        self.ident += 1
-        message = {"jsonrpc": "2.0", "id": self.ident, "method": method}
-        if params is not None:
-            message["params"] = params
-        self.proc.stdin.write(json.dumps(message) + "\n")
-        self.proc.stdin.flush()
-        line = self.proc.stdout.readline()
-        assert line, f"the server closed its stdout; stderr: {self.proc.stderr.read()}"
-        return json.loads(line)
-
-    def call(self, arguments):
-        """One tools/call of the read tool: the result text and whether it is an error."""
-        reply = self.request("tools/call", {"name": "read", "arguments": arguments})
-        assert "result" in reply, reply
-        result = reply["result"]
-        return result["content"][0]["text"], result["isError"]
-
-    def close(self):
-        assert self.proc.stdin
-        with contextlib.suppress(BrokenPipeError):
-            self.proc.stdin.close()
-        self.proc.wait(timeout=10)
 
 
 @pytest.fixture

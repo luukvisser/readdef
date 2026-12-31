@@ -7,10 +7,7 @@ import subprocess
 import sys
 
 import pytest
-from helpers import READDEF, answer, readdef, real_rg, walking_rg
-from test_mcp import SERVER, Client
-
-import readdef_core
+from helpers import READDEF, SERVER, Client, answer, core, git, readdef, real_rg, walking_rg, write
 
 FILES = {
     "app/a.py": "def plain():\n    pass\n\n\ndef caller():\n    plain()\n",
@@ -54,17 +51,6 @@ IGNORED = (
     ("inside", ".ignore"),
     ("inside", ".rgignore"),
 )
-
-
-def git(folder, *args):
-    command = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "protocol.file.allow=always"]
-    subprocess.run([*command, *args], cwd=folder, check=True, capture_output=True)
-
-
-def write(folder, files):
-    for name, text in files.items():
-        (folder / name).parent.mkdir(parents=True, exist_ok=True)
-        (folder / name).write_text(text)
 
 
 def project(base, kind, ignored):
@@ -515,4 +501,4 @@ def test_a_quoted_entry_of_path_is_searched_on_windows(tmp_path, monkeypatch):
     (tmp_path / "rg.exe").chmod(0o755)
     monkeypatch.setattr(sys, "platform", "win32")
     monkeypatch.setenv("PATH", f'"{tmp_path}"')
-    assert readdef_core.find_program("rg") == os.path.join(str(tmp_path), "rg.exe")
+    assert core().find_program("rg") == os.path.join(str(tmp_path), "rg.exe")

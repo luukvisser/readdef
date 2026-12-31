@@ -2,19 +2,18 @@
 
 import os
 import re
-import runpy
 import subprocess
 import sys
 
 import pytest
 from helpers import (
-    CORE,
     DEFINITION,
     KILLED,
     WANTED,
     answer,
     block,
     capped,
+    core,
     crashing,
     needs_scripts,
     of_lines,
@@ -313,12 +312,12 @@ def test_a_cut_word_search_drops_its_names_and_no_other(tmp_path, monkeypatch, c
     (tmp_path / "a.py").write_text(functions("write_text", "read_config_of", *FILLER))
     (tmp_path / "b.py").write_text("x = my_user\n" * 100)
     monkeypatch.chdir(tmp_path)
-    core = runpy.run_path(str(CORE))
+    module = core()
     args = ["writ_text", "load_user_config", "zeta_omega", "."]
-    core["answer"](args)
+    module.answer(args)
     assert "load_user_config; near: read_config_of a.py:3\n" in capsys.readouterr().out
-    core["answer"].__globals__["HINT_BYTES"] = 500
-    core["answer"](args)
+    module.HINT_BYTES = 500
+    module.answer(args)
     out = capsys.readouterr().out
     assert "writ_text; near: write_text a.py:1\n" in out and "not found: load_user_config\n" in out
 
@@ -394,8 +393,8 @@ def test_near_is_refused_with_a_pattern_and_can_be_one(tmp_path):
 def test_a_failing_search_for_word_sharing_names_changes_nothing(tmp_path, monkeypatch, capsys):
     (tmp_path / "a.py").write_text(functions("write_text", "read_config_of", *FILLER))
     monkeypatch.chdir(tmp_path)
-    core = runpy.run_path(str(CORE))
-    real = core["search"]
+    module = core()
+    real = module.search
 
     def search(targets, rule_text, names):
         if "read_config_of" in names:
@@ -403,8 +402,8 @@ def test_a_failing_search_for_word_sharing_names_changes_nothing(tmp_path, monke
             return None
         return real(targets, rule_text, names)
 
-    core["answer"].__globals__["search"] = search
-    assert core["answer"](["writ_text", "load_user_config", "zeta_omega", "."]) == 1
+    module.search = search
+    assert module.answer(["writ_text", "load_user_config", "zeta_omega", "."]) == 1
     out = capsys.readouterr().out
     assert "writ_text; near: write_text a.py:1\n" in out and "crashed" not in out
 
@@ -412,18 +411,18 @@ def test_a_failing_search_for_word_sharing_names_changes_nothing(tmp_path, monke
 def test_too_many_distinct_words_suggest_none_by_words(tmp_path, monkeypatch, capsys):
     (tmp_path / "a.py").write_text(functions("read_config_of", *FILLER) + "my_user = 1\nold_user = 2\n")
     monkeypatch.chdir(tmp_path)
-    core = runpy.run_path(str(CORE))
-    core["answer"].__globals__["WORD_POOL"] = 1
-    core["answer"](["load_user_config", "zeta_omega", "."])
+    module = core()
+    module.WORD_POOL = 1
+    module.answer(["load_user_config", "zeta_omega", "."])
     assert "not found: load_user_config\n" in capsys.readouterr().out
 
 
 def test_ripgrep_is_killed_when_reading_its_words_is_interrupted(tmp_path, monkeypatch):
     (tmp_path / "a.py").write_text("x = 1\n")
-    core = runpy.run_path(str(CORE))
+    module = core()
     # The runs of rg that come first, made before the stand-in takes the place of Popen; both are remembered.
-    core["rg_before_12"]()
-    core["nested_repositories"]([str(tmp_path)], None)
+    module.CALL.rg_before_12()
+    module.nested_repositories([str(tmp_path)], None)
     killed = []
 
     class Rg:
@@ -445,13 +444,13 @@ def test_ripgrep_is_killed_when_reading_its_words_is_interrupted(tmp_path, monke
 
     monkeypatch.setattr(subprocess, "Popen", Rg)
     with pytest.raises(KeyboardInterrupt):
-        core["search_words"](["load_config"], [str(tmp_path)])
+        module.search_words(["load_config"], [str(tmp_path)])
     assert killed
 
 
 def test_the_sed_call_for_a_binary_file_takes_no_name_as_an_option():
-    core = runpy.run_path(str(CORE))
-    assert core["binary_lines"]("-x.py", 1, 2).endswith("sed -n '1,2p' ./-x.py")
+    module = core()
+    assert module.binary_lines("-x.py", 1, 2).endswith("sed -n '1,2p' ./-x.py")
 
 
 def test_a_listed_function_of_a_binary_file_names_a_call_that_prints_it(tmp_path):

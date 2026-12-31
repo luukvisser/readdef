@@ -1,17 +1,13 @@
 """What ast-grep prints for readdef's rules grows with the number of matches, not with that times the file's size."""
 
-import importlib.util
 import json
 import shutil
 import subprocess
 
 import pytest
-from helpers import CORE, answer
+from helpers import answer, core
 
-spec = importlib.util.spec_from_file_location("readdef_core_rules", CORE)
-assert spec and spec.loader
-core = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(core)
+RULES = core()
 AST_GREP = shutil.which("ast-grep") or "ast-grep"
 
 MANY = 400
@@ -56,13 +52,13 @@ def printed(folder, file, source, rules):
     """The JSON of `rules(languages)` on `source`, which is written to `file` in `folder`."""
     path = folder / file
     path.write_text(source)
-    command = [AST_GREP, "scan", "--inline-rules", rules(core.languages_of([str(path)]))]
+    command = [AST_GREP, "scan", "--inline-rules", rules(RULES.languages_of([str(path)]))]
     return subprocess.run([*command, "--json=compact", str(path)], capture_output=True, check=True).stdout
 
 
 @pytest.mark.parametrize("file", CONSTANTS)
 def test_many_constants_give_output_in_proportion_to_their_number(tmp_path, file):
-    out = printed(tmp_path, file, CONSTANTS[file], lambda found: core.rules([""], languages=found))
+    out = printed(tmp_path, file, CONSTANTS[file], lambda found: RULES.rules([""], languages=found))
     assert len(json.loads(out)) >= MANY
     # A match that held the file, about 30,000 bytes, would pass this many times over.
     assert len(out) < 4000 * len(json.loads(out)), len(out)
@@ -70,7 +66,7 @@ def test_many_constants_give_output_in_proportion_to_their_number(tmp_path, file
 
 @pytest.mark.parametrize("file", STATEMENTS)
 def test_many_statements_give_output_in_proportion_to_their_number(tmp_path, file):
-    out = printed(tmp_path, file, STATEMENTS[file], core.statement_rules)
+    out = printed(tmp_path, file, STATEMENTS[file], RULES.statement_rules)
     assert len(json.loads(out)) >= MANY
     assert len(out) < 4000 * len(json.loads(out)), len(out)
 

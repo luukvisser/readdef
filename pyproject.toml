@@ -62,6 +62,7 @@ include = [
 testpaths = ["tests"]
 pythonpath = ["tests", "benchmarks"]
 addopts = "-q -p no:cacheprovider"
+markers = ["process: tests of the process itself, as of its signals, the server and the installed commands"]
 
 [tool.ruff]
 line-length = 120

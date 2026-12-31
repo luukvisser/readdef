@@ -1,7 +1,6 @@
 """readdef: how the search programs are run."""
 
 import json
-import os
 import shutil
 import subprocess
 import sys
@@ -16,6 +15,7 @@ from helpers import (
     block,
     listing,
     needs_scripts,
+    patched,
     put_same,
     readdef,
     stand_in,
@@ -55,7 +55,7 @@ def test_several_names_start_each_search_program_once(tmp_path):
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="runs the Windows batch size where no real limit applies")
-def test_on_windows_each_command_line_of_ast_grep_fits(tmp_path):
+def test_on_windows_each_command_line_of_ast_grep_fits(tmp_path, monkeypatch):
     log = tmp_path / "lengths"
     real = shutil.which("ast-grep")
     stand_in(
@@ -69,18 +69,10 @@ def test_on_windows_each_command_line_of_ast_grep_fits(tmp_path):
     for file in files:
         (tmp_path / file).write_bytes(DEFINITION)
     # ctypes and tempfile: they cannot be imported after os.name has changed.
-    as_windows = (
-        "import ctypes, os, runpy, sys, tempfile; os.name = 'nt'; runpy.run_path(sys.argv.pop(1), run_name='__main__')"
-    )
-    done = subprocess.run(
-        [sys.executable, "-I", "-c", as_windows, str(READDEF), "plain", *files],
-        cwd=tmp_path,
-        env={**os.environ, "PATH": str(tmp_path), "READDEF_MAX_CHARS": "1000000"},  # all 300 blocks are counted
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=60,
-    )
+    as_windows = "import ctypes, os, sys, tempfile; os.name = 'nt'"
+    monkeypatch.setenv("PATH", str(tmp_path))
+    monkeypatch.setenv("READDEF_MAX_CHARS", "1000000")  # all 300 blocks are counted
+    done = patched(as_windows, "plain", *files, cwd=tmp_path)
     assert (done.returncode, done.stderr, done.stdout.count("== ")) == (0, "", 300)
     lengths = [int(line) for line in log.read_text().split()]
     assert len(lengths) > 1 and max(lengths) <= 32_767, lengths

@@ -17,7 +17,11 @@ uv run ty check
 uv run pytest -n auto
 ```
 
-The tests run `src/readdef` as a user does, with the `ast-grep` of the environment and the `rg` of the system.
+Most tests call `dispatch()` of `src/readdef_core.py` in their own process; what needs a process of its own runs
+`src/readdef` or the server as a user does. Both use the `ast-grep` of the environment and the `rg` of the system.
+
+For a change that must print what the code before it did, compare the two with
+`uv run python tests/same.py REVISION`; its docstring says what is compared.
 
 To run these checks on every commit, install [pre-commit](https://pre-commit.com) (`uv tool install pre-commit`) and run
 `pre-commit install` once in your clone. The `ruff`, `ty` and lock hooks call `uv run --locked`, so they use the

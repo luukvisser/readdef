@@ -3,7 +3,6 @@
 import os
 import random
 import re
-import runpy
 import shlex
 import shutil
 import subprocess
@@ -12,7 +11,6 @@ import sys
 import pytest
 from helpers import (
     CHOSEN,
-    CORE,
     DEFINITION,
     READDEF,
     UNSEARCHABLE,
@@ -20,6 +18,7 @@ from helpers import (
     answer,
     block,
     capped,
+    core,
     of_lines,
     readdef,
     real_rg,
@@ -630,37 +629,37 @@ def test_the_words_that_name_the_whole_class_count_in_the_cap(tmp_path, monkeypa
 
 
 def test_the_room_for_the_note_of_replaced_characters_is_what_the_note_grows_by():
-    core = runpy.run_path(str(CORE))
-    note_of, line_spans = core["note_of"], core["line_spans"]
+    module = core()
+    note_of, line_spans = module.note_of, module.line_spans
     chance = random.Random(1)  # noqa: S311 - the same cases on every run
     for _ in range(100):
         noted, printed = {}, set()
         for _ in range(30):  # single lines and blocks, in any order: the note can also get shorter
             numbers = [chance.randint(1, 60) for _ in range(chance.choice((1, 1, 1, 4, 25)))]
-            core["REPLACED"].clear()
-            core["REPLACED"].update({at: ("a", number) for at, number in enumerate(numbers)})
-            cost, added = core["note_growth"](noted, range(len(numbers)))
+            module.CALL.replaced.clear()
+            module.CALL.replaced.update({at: ("a", number) for at, number in enumerate(numbers)})
+            cost, added = module.note_growth(noted, range(len(numbers)))
             before = len(note_of("a", line_spans(printed))) if printed else 0
             printed.update(numbers)
             assert cost == len(note_of("a", line_spans(printed))) - before, (sorted(printed), numbers)
-            core["note_added"](noted, added)
+            module.note_added(noted, added)
             assert noted == {"a": (line_spans(printed), len(printed))}
 
 
 def test_the_runs_of_replaced_lines_are_not_gone_through_for_each_line_of_a_cut_block(tmp_path, monkeypatch, capsys):
     (tmp_path / "a.txt").write_bytes(b"z \xe9\nk\n" * 3000)
-    core = runpy.run_path(str(CORE))
-    line_spans, handled = core["line_spans"], []
+    module = core()
+    line_spans, handled = module.line_spans, []
 
     def counted(numbers, spans=()):
         numbers, spans = list(numbers), list(spans)
         handled.append(len(numbers) + len(spans))
         return line_spans(numbers, spans)
 
-    core["answer"].__globals__["line_spans"] = counted
+    module.line_spans = counted
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("READDEF_MAX_CHARS", "24000")
-    assert core["answer"](["a.txt"]) == 0
+    assert module.answer(["a.txt"]) == 0
     printed = len(re.findall(r"(?m)^\d+:", capsys.readouterr().out))
     assert printed > 2000 and sum(handled) < 30 * 6000, (printed, sum(handled))
 
@@ -711,7 +710,7 @@ def test_the_count_of_messages_left_out_stands_before_the_line_that_names_the_ne
 
 
 def test_the_words_of_the_line_that_names_the_hit_lines_are_taken_from_its_room():
-    hits_left = runpy.run_path(str(CORE))["hits_left"]
+    hits_left = core().hits_left
     hits = [("file_%02d.py" % n, 1, 1, 1) for n in range(30)]
     whole = hits_left(hits, sys.maxsize, 1000)
     assert hits_left(hits, len(whole), 1000) == whole

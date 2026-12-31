@@ -10,12 +10,12 @@ import socket
 import subprocess
 import sys
 import time
-import tomllib
 
 import pytest
-from helpers import ROOT, needs_scripts
+from helpers import ROOT, Client, install, needs_scripts
 
 pytestmark = [
+    pytest.mark.process,
     needs_scripts,
     pytest.mark.skipif(not hasattr(os, "fork"), reason="the stay-alive backend needs os.fork"),
 ]
@@ -49,81 +49,6 @@ Setup body line two.
 
 Usage body.
 """
-
-
-def install(folder, source=ROOT / "src"):
-    """The commands that pyproject.toml declares, in `folder`, written as an installer writes them."""
-    scripts = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["scripts"]
-    folder.mkdir()
-    for command, entry in scripts.items():
-        module, function = entry.split(":")
-        (folder / command).write_text(
-            "#!%s\nimport sys\nsys.path.insert(0, %r)\nfrom %s import %s\nsys.exit(%s())\n"
-            % (sys.executable, str(source), module, function, function)
-        )
-        (folder / command).chmod(0o755)
-    return folder
-
-
-class Client:
-    """The server as a subprocess, driven over stdio with newline-delimited JSON."""
-
-    def __init__(self, command, cwd, env=None):
-        environment = {key: value for key, value in os.environ.items() if not key.startswith("READDEF_")}
-        if env:
-            for key, value in env.items():
-                if value is None:  # None removes an inherited variable
-                    environment.pop(key, None)
-                else:
-                    environment[key] = value
-        self.proc = subprocess.Popen(
-            [str(command)],
-            stdin=subprocess.PIPE,
-            stdout=subprocess.PIPE,
-            stderr=subprocess.PIPE,
-            text=True,
-            cwd=cwd,
-            env=environment,
-        )
-        self.ident = 0
-
-    def send(self, arguments):
-        """Write one tools/call of the read tool, without waiting for the reply."""
-        self.ident += 1
-        message = {"jsonrpc": "2.0", "id": self.ident, "method": "tools/call"}
-        message["params"] = {"name": "read", "arguments": arguments}
-        self.send_message(message)
-
-    def send_message(self, message):
-        """Write one raw JSON-RPC message (a request or a notification), without waiting for a reply."""
-        assert self.proc.stdin is not None
-        self.proc.stdin.write(json.dumps(message) + "\n")
-        self.proc.stdin.flush()
-
-    def read_message(self):
-        """The next reply line, parsed whole — id, result and all."""
-        assert self.proc.stdout is not None
-        line = self.proc.stdout.readline()
-        assert line, "the server closed its stdout"
-        return json.loads(line)
-
-    def read_reply(self):
-        """The (text, isError) of the oldest unanswered call."""
-        result = self.read_message()["result"]
-        return result["content"][0]["text"], result["isError"]
-
-    def call(self, arguments):
-        self.send(arguments)
-        return self.read_reply()
-
-    def close_stdin(self):
-        assert self.proc.stdin is not None
-        self.proc.stdin.close()
-
-    def close(self):
-        with contextlib.suppress(BrokenPipeError, OSError):
-            self.close_stdin()
-        self.proc.wait(timeout=10)
 
 
 @pytest.fixture

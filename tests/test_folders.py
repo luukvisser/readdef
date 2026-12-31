@@ -2,32 +2,26 @@
 
 import os
 import re
-import runpy
 import shutil
 import subprocess
 import sys
 
 import pytest
 from helpers import (
-    CORE,
     CRASHED,
     DEFINITION,
     READDEF,
     block,
+    core,
     crashing,
     needs_scripts,
+    patched,
     readdef,
     repository,
     stand_in,
     walking_rg,
+    write,
 )
-
-
-def tree(folder, files):
-    for name, data in files.items():
-        (folder / name).parent.mkdir(parents=True, exist_ok=True)
-        (folder / name).write_bytes(data)
-
 
 NOT_LISTED = "readdef: not searched: %%s (%s; name a file or a smaller folder)\n" % CRASHED
 
@@ -60,7 +54,7 @@ def test_output_that_cannot_be_written_is_an_error(tmp_path, lines):
     ],
     ids=["named", "header", "c", "script", "walked"],
 )
-def test_a_temporary_folder_is_made_only_for_what_needs_one(tmp_path, file, target, folders):
+def test_a_temporary_folder_is_made_only_for_what_needs_one(tmp_path, file, target, folders, monkeypatch):
     (tmp_path / file).parent.mkdir(exist_ok=True)
     (tmp_path / file).write_text("#!/usr/bin/env python3\n" if file == "tool" else "")
     path = os.environ["PATH"]
@@ -68,21 +62,13 @@ def test_a_temporary_folder_is_made_only_for_what_needs_one(tmp_path, file, targ
         (tmp_path / "bin").mkdir()
         path = "%s%s%s" % (walking_rg(tmp_path / "bin"), os.pathsep, path)
     before = sorted(tmp_path.rglob("*"))
-    code = (
-        "import runpy, sys; "
-        "import os; sys.addaudithook(lambda event, args: event == 'os.mkdir' and "
-        "os.path.basename(args[0]).startswith('readdef-') and print('folder', file=sys.stderr)); "
-        "runpy.run_path(sys.argv.pop(1), run_name='__main__')"
+    audit = (
+        "import os, sys; sys.addaudithook(lambda event, args: event == 'os.mkdir' and "
+        "os.path.basename(args[0]).startswith('readdef-') and print('folder', file=sys.stderr))"
     )
-    done = subprocess.run(
-        [sys.executable, "-I", "-c", code, str(READDEF), "plain", target],
-        cwd=tmp_path,
-        env={**os.environ, "TMPDIR": str(tmp_path), "PATH": path},
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=60,
-    )
+    monkeypatch.setenv("TMPDIR", str(tmp_path))
+    monkeypatch.setenv("PATH", path)
+    done = patched(audit, "plain", target, cwd=tmp_path)
     assert (done.returncode, done.stderr) == (1, "folder\n" * folders)
     assert sorted(tmp_path.rglob("*")) == before  # and it is gone
 
@@ -105,7 +91,7 @@ def test_a_named_file_gets_the_rules_of_its_language_only(tmp_path, file, langua
 def chosen_by_ripgrep(monkeypatch, cwd, folders):
     """with_names()'s answer for `plain`, sorted."""
     monkeypatch.chdir(cwd)
-    files = runpy.run_path(str(CORE))["with_names"](["plain"], folders)
+    files = core().with_names(["plain"], folders)
     return None if files is None else sorted(files)
 
 
@@ -349,7 +335,7 @@ def test_a_folder_that_ast_grep_gets_whole_and_crashes_on_is_not_searched_and_no
     git = tmp_path / "bin" / "git"
     git.write_text("#!%s\nopen(%r, 'w')\n" % (sys.executable, str(ran)))
     git.chmod(0o755)
-    tree(tmp_path, {"src/a.py": DEFINITION, "src/bad.py": b"# crash_marker\n"})
+    write(tmp_path, {"src/a.py": DEFINITION, "src/bad.py": b"# crash_marker\n"})
     (tmp_path / ".git").mkdir()
     walking_rg(tmp_path / "bin")
     path += os.pathsep + os.environ["PATH"]
@@ -364,7 +350,7 @@ def test_a_folder_that_ast_grep_gets_whole_and_crashes_on_is_not_searched_and_no
 def test_when_every_folder_crashes_ast_grep_none_is_left_out(tmp_path):
     path = walking_rg(crashing(tmp_path / "bin", tmp_path / "log"))
     folders = [str(n) for n in range(120)]
-    tree(tmp_path, {folder + "/a.py": b"# crash_marker\n" for folder in folders})
+    write(tmp_path, {folder + "/a.py": b"# crash_marker\n" for folder in folders})
     done = readdef("plain", *folders, cwd=tmp_path, path=path)
     # A folder that is alone after the splits is reported by itself, the others in groups.
     counts = re.findall(r"(?m)^readdef: not searched: (?:(\d+) files, such as )?\d+", done.stdout)
@@ -375,8 +361,8 @@ def test_when_every_folder_crashes_ast_grep_none_is_left_out(tmp_path):
 def test_of_several_folders_only_those_that_crash_ast_grep_are_not_searched(tmp_path):
     path = walking_rg(crashing(tmp_path / "bin", tmp_path / "log"))
     for folder in ("one", "two"):
-        tree(tmp_path, {folder + "/a.py": b"# crash_marker\n"})
-    tree(tmp_path, {"three/a.py": DEFINITION})
+        write(tmp_path, {folder + "/a.py": b"# crash_marker\n"})
+    write(tmp_path, {"three/a.py": DEFINITION})
     done = readdef("plain,nothing", "one", "two", "three", cwd=tmp_path, path=path)
     said = NOT_LISTED % "one" + NOT_LISTED % "two"
     said += "readdef: not found: nothing (2 folders were not searched)\n"
@@ -399,7 +385,7 @@ def test_only_the_files_that_hold_a_name_as_a_word_are_read_again(tmp_path):
     words |= {"only": "Foo", "call": "int n = (Foo);\n"}
     parts = {"longer": "int FooBar;\n", "tail": "int xFoo;\n", "digit": "int Foo1;\n"}
     parts |= {"underscore": "int _Foo, Foo_;\n", "dollar": "int $Foo, Foo$;\n"}
-    tree(tmp_path, {"src/%s.cc" % name: text.encode() for name, text in {**words, **parts}.items()})
+    write(tmp_path, {"src/%s.cc" % name: text.encode() for name, text in {**words, **parts}.items()})
     done = readdef("Foo", "src", cwd=tmp_path, path=walking_rg(tmp_path))
     assert done.returncode in (0, 1)
     assert sorted(log.read_text().split()) == sorted(name + ".cc" for name in words)

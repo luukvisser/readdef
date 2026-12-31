@@ -5,8 +5,7 @@ import shutil
 import sys
 
 import pytest
-from helpers import READDEF, WANTED, answer, needs_scripts, patched, repository_of
-from test_mcp import Client, install
+from helpers import READDEF, WANTED, Client, answer, install, needs_scripts, patched, repository_of
 from test_narrow import FORMS, USES
 
 MISS = "readdef: not found: wanted\n"

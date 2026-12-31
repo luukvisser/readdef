@@ -2,12 +2,19 @@
 only for what the real one cannot be made to do on demand.
 """
 
+import contextlib
+import io
+import json
 import os
 import pathlib
 import shlex
 import shutil
 import subprocess
 import sys
+import tempfile
+import tomllib
+import types
+from unittest import mock
 
 import pytest
 
@@ -18,6 +25,16 @@ READDEF = ROOT / "src" / "readdef"
 
 
 CORE = ROOT / "src" / "readdef_core.py"  # what the start file loads
+# Compiled once: each core() runs it anew, which takes a few milliseconds.
+CORE_CODE = compile(CORE.read_bytes(), str(CORE), "exec")
+
+
+def core():
+    """A new module of the core: nothing that one call leaves behind is there for the next."""
+    module = types.ModuleType("readdef_core")
+    module.__file__ = str(CORE)
+    exec(CORE_CODE, module.__dict__)  # noqa: S102
+    return module
 
 
 USAGE = (
@@ -159,6 +176,29 @@ def readdef(*args, cwd, path=None, text=True):
     )
 
 
+def write(folder, files):
+    """`folder`, with `files` in it: each a path below it -> its text or bytes."""
+    for name, content in files.items():
+        path = folder / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if isinstance(content, bytes):
+            path.write_bytes(content)
+        else:
+            path.write_text(content)
+    return folder
+
+
+def git(folder, *args):
+    """Git in `folder`, with a name for its commits; the test repositories are local and need no network."""
+    command = ["git", "-c", "user.name=t", "-c", "user.email=t@example.com", "-c", "protocol.file.allow=always"]
+    return subprocess.run([*command, *args], cwd=folder, capture_output=True, text=True, check=True)
+
+
+def printed(out):
+    """What the headers of the blocks in `out` name."""
+    return [line.removeprefix("== ") for line in out.splitlines() if line.startswith("== ")]
+
+
 def block(path, source, first, last):
     lines = source.split("\n")
     return "== %s:%d-%d\n" % (path, first, last) + "".join(
@@ -224,10 +264,8 @@ HUGE = "def same():\n" + "    pass\n" * 250  # 251 lines: over the limit by itse
 
 
 def put_same(folder, count, source=SAME):
-    (folder / "many").mkdir(exist_ok=True)
     files = ["many/f%03d.py" % n for n in range(count)]
-    for file in files:
-        (folder / file).write_text(source)
+    write(folder, dict.fromkeys(files, source))
     return files
 
 
@@ -245,7 +283,7 @@ def body(lines):
 
 
 def heads(done):
-    return [line.removeprefix("== ") for line in done.stdout.splitlines() if line[:2] == "=="]
+    return printed(done.stdout)
 
 
 DEFINES = (
@@ -307,18 +345,7 @@ NO_FOLDER = (
 
 
 def without_a_temporary_folder(*args, cwd):
-    code = (
-        "import runpy, sys, tempfile; tempfile.tempdir = sys.argv.pop(1); "
-        "runpy.run_path(sys.argv.pop(1), run_name='__main__')"
-    )
-    return subprocess.run(
-        [sys.executable, "-I", "-c", code, str(cwd / "missing"), str(READDEF), *args],
-        cwd=cwd,
-        capture_output=True,
-        text=True,
-        check=False,
-        timeout=60,
-    )
+    return patched("import tempfile; tempfile.tempdir = %r" % str(cwd / "missing"), *args, cwd=cwd)
 
 
 needs_scripts = pytest.mark.skipif(sys.platform == "win32", reason="needs a program that is a script")
@@ -368,11 +395,28 @@ def crashing(folder, log, die=KILLED, only=".*"):
     )
 
 
-def answer(*args, cwd):
-    """(exit code, stdout) of a run that must leave stderr empty."""
-    done = readdef(*args, cwd=cwd)
-    assert done.stderr == ""
-    return done.returncode, done.stdout
+def answer(*args, cwd, process=False, module=None):
+    """(exit code, stdout) of a run that must leave stderr empty.
+
+    It runs in this process, with a new core() and with what it changes put back, or with `process` in one of its own,
+    for what needs that: the start file, signals, a crash, a limit or the encoding of the output. `module`, a core() of
+    the caller, takes the place of the new one, for calls that follow one another in it.
+    """
+    if process:
+        done = readdef(*args, cwd=cwd)
+        assert done.stderr == ""
+        return done.returncode, done.stdout
+    module = module or core()
+    written, said = io.BytesIO(), io.StringIO()
+    # As cli() sets up stdout; read back below as a pipe is read with text=True.
+    out = io.TextIOWrapper(written, encoding="utf-8", errors="backslashreplace", newline="\n")
+    # tempfile reads TMPDIR once in a process.
+    with contextlib.chdir(cwd), mock.patch.dict(os.environ), mock.patch.object(tempfile, "tempdir", None):
+        with contextlib.redirect_stdout(out), contextlib.redirect_stderr(said):
+            code = module.dispatch([str(arg) for arg in args])
+        out.flush()
+    assert said.getvalue() == ""
+    return code, io.TextIOWrapper(io.BytesIO(written.getvalue()), encoding="utf-8").read()
 
 
 PAIR = "def one():\n    pass\n\n\ndef two():\n    pass\n"
@@ -385,14 +429,9 @@ def repository(tmp_path, monkeypatch, files):
     monkeypatch.setenv("HOME", str(home))
     monkeypatch.setenv("USERPROFILE", str(home))  # the home folder on Windows
     monkeypatch.delenv("XDG_CONFIG_HOME", raising=False)
-    (tmp_path / "repo").mkdir()
-    subprocess.run(["git", "init", "-q"], cwd=tmp_path / "repo", check=True)
-    for file in ("repo/sub/a.py", "repo/sub/d/x.py", "repo/other/o.py"):
-        (tmp_path / file).parent.mkdir(parents=True, exist_ok=True)
-        (tmp_path / file).write_bytes(DEFINITION)
-    for file, text in files.items():
-        (tmp_path / file).parent.mkdir(parents=True, exist_ok=True)
-        (tmp_path / file).write_text(text)
+    write(tmp_path, dict.fromkeys(("repo/sub/a.py", "repo/sub/d/x.py", "repo/other/o.py"), DEFINITION))
+    git(tmp_path / "repo", "init", "-q")
+    write(tmp_path, files)
 
 
 def function(name, hits, length, step=1):
@@ -420,10 +459,107 @@ def of_lines(name, lines, text="x" * 40):
 
 
 def repository_of(folder, files):
-    subprocess.run(["git", "init", "-q"], cwd=folder, check=True)
-    for name, source in files.items():
-        (folder / name).parent.mkdir(exist_ok=True)
-        (folder / name).write_text(source)
+    git(folder, "init", "-q")
+    write(folder, files)
 
 
 WANTED = "def wanted():\n    pass\n"
+
+
+# What an installer's command does, without `-I`: the arguments are the program's.
+START = (
+    "import sys; sys.path.insert(0, sys.argv.pop(1)); import readdef_start; "
+    "sys.argv[0] = 'readdef'; readdef_start.main()"
+)
+SERVE = "import sys; sys.path.insert(0, sys.argv.pop(1)); import readdef_start; sys.exit(readdef_start.mcp())"
+
+
+SERVER = [sys.executable, "-c", SERVE, str(ROOT / "src")]
+
+
+def install(folder, source=ROOT / "src"):
+    """The commands that pyproject.toml declares, in `folder`, written as an installer writes them."""
+    scripts = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]["scripts"]
+    folder.mkdir()
+    for command, entry in scripts.items():
+        module, function = entry.split(":")
+        (folder / command).write_text(
+            "#!%s\nimport sys\nsys.path.insert(0, %r)\nfrom %s import %s\nsys.exit(%s())\n"
+            % (sys.executable, str(source), module, function, function)
+        )
+        (folder / command).chmod(0o755)
+    return folder
+
+
+class Client:
+    """The server as a subprocess, driven over stdio with newline-delimited JSON. `command` is its program, or a whole
+    command line as a list. A None in `env` removes an inherited variable.
+    """
+
+    def __init__(self, command, cwd, env=None):
+        environment = {key: value for key, value in os.environ.items() if not key.startswith("READDEF_")}
+        for key, value in (env or {}).items():
+            if value is None:
+                environment.pop(key, None)
+            else:
+                environment[key] = value
+        self.proc = subprocess.Popen(
+            command if isinstance(command, list) else [str(command)],
+            stdin=subprocess.PIPE,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+            cwd=cwd,
+            env=environment,
+        )
+        self.ident = 0
+
+    def send_message(self, message):
+        """Write one raw JSON-RPC message (a request or a notification), without waiting for a reply."""
+        assert self.proc.stdin is not None
+        self.proc.stdin.write(json.dumps(message) + "\n")
+        self.proc.stdin.flush()
+
+    def post(self, method, params=None):
+        """Write one request, without waiting for the reply."""
+        self.ident += 1
+        message = {"jsonrpc": "2.0", "id": self.ident, "method": method}
+        if params is not None:
+            message["params"] = params
+        self.send_message(message)
+
+    def send(self, arguments):
+        """Write one tools/call of the read tool, without waiting for the reply."""
+        self.post("tools/call", {"name": "read", "arguments": arguments})
+
+    def read_message(self):
+        """The next reply line, parsed whole: id, result and all."""
+        assert self.proc.stdout and self.proc.stderr
+        line = self.proc.stdout.readline()
+        assert line, f"the server closed its stdout; stderr: {self.proc.stderr.read()}"
+        return json.loads(line)
+
+    def request(self, method, params=None):
+        self.post(method, params)
+        return self.read_message()
+
+    def read_reply(self):
+        """The (text, isError) of the oldest unanswered call."""
+        reply = self.read_message()
+        assert "result" in reply, reply
+        result = reply["result"]
+        return result["content"][0]["text"], result["isError"]
+
+    def call(self, arguments):
+        """One tools/call of the read tool: the result text and whether it is an error."""
+        self.send(arguments)
+        return self.read_reply()
+
+    def close_stdin(self):
+        assert self.proc.stdin
+        self.proc.stdin.close()
+
+    def close(self):
+        with contextlib.suppress(OSError):
+            self.close_stdin()
+        self.proc.wait(timeout=10)
