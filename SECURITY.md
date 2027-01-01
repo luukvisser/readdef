@@ -13,6 +13,15 @@
     in the working folder or its repository.
 - Allowing `readdef` without a prompt lets an agent read any file that you can read.
 - It starts `ast-grep`, `rg` and, for `REF:path`, `git`, each only from a folder that `PATH` gives as an absolute path.
+- For `REF:path` it runs `git` with lazy fetching, every transport, hook files (`core.hooksPath`, which does not cover
+  hooks that the config itself defines), `fetch.bundleURI`, and `core.useGvfsHelper` and `gvfs.sharedCache` (of
+  Microsoft's fork of git) switched off, so a partial clone does not fetch. A git that does not honour
+  `GIT_NO_LAZY_FETCH` could still fetch, so with one nothing is read at a revision where git's config marks a partial
+  clone (`extensions.partialclone`, `remote.*.promisor` or `remote.*.partialclonefilter`). It is honoured by git 2.45
+  and later and by 2.39.4, 2.40.2, 2.41.1, 2.42.2, 2.43.4, 2.44.1 and the later releases of those series; any other
+  version string, as a distribution's own, counts as a git that does not. Known limit with Microsoft's fork: an
+  `objects/info/alternates` entry of `/` can still make it try to create the empty folder `/pack`, which needs write
+  access to `/`.
 - It gives every `ast-grep` run a configuration of its own, so a project's `sgconfig.yml` is not used and no custom
   language library that it names is loaded.
 - It opens no network connection and writes only a temporary folder, which it removes, and Python's cache of the

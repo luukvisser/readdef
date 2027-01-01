@@ -1,12 +1,30 @@
 """readdef: REF:path reads a file as it is at a git revision."""
 
 import os
+import shutil
 import signal
 import subprocess
 import sys
+import textwrap
 
 import pytest
-from helpers import DEFINITION, PAIR, READDEF, SERVER, Client, answer, block, capped, git, patched, readdef, real_rg
+from helpers import (
+    DEFINITION,
+    PAIR,
+    READDEF,
+    SERVER,
+    Client,
+    answer,
+    block,
+    capped,
+    git,
+    patched,
+    readdef,
+    real_rg,
+    write,
+)
+
+from readdef_core import knows_no_lazy_fetch
 
 CHANGED = "def one():\n    return 1\n\n\ndef two():\n    return 2\n"
 
@@ -428,3 +446,240 @@ def test_a_bare_name_takes_no_start_of_a_heading_at_a_revision_whose_definitions
     code, out = answer("two", "HEAD:s.md", cwd=repo)
     assert code == 1 and out.startswith("readdef: not found: two") and "==" not in out
     assert answer("## two", "HEAD:s.md", cwd=repo)[1].startswith("== HEAD:s.md:1-1 (## two: taken as")
+
+
+def old_git(folder, monkeypatch, version="2.39.3"):
+    """A git first on PATH that knows no GIT_NO_LAZY_FETCH and says it is `version`; with None, it says what the real
+    git says.
+    """
+    says = f'case "$*" in *--version) echo "git version {version}"; exit;; esac\n' if version else ""
+    write(folder, {"git": f'#!/bin/sh\n{says}unset GIT_NO_LAZY_FETCH\nexec "{shutil.which("git")}" "$@"\n'})
+    (folder / "git").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
+
+
+def with_a_blob_to_fetch(repo, path, ran):
+    """`repo` made a partial clone that lacks the blob of `path`, with a config that has git run `touch ran` if it
+    fetches it: by a remote, and by a bundle with a hook on the refs that it brings.
+    """
+    bundle = repo.parent / "all.bundle"
+    git(repo, "bundle", "create", str(bundle), "HEAD", "--all")
+    hook = repo / ".git/hooks/reference-transaction"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text(f"#!/bin/sh\ntouch '{ran}'\n")
+    hook.chmod(0o755)
+    for key in ("core.fsmonitor", "diff.x.textconv", "filter.x.smudge", "filter.x.clean", "core.sshCommand"):
+        git(repo, "config", key, f"touch '{ran}'; false")
+    (repo / ".gitattributes").write_text("*.py diff=x filter=x\n")
+    git(repo, "config", "protocol.ext.allow", "always")
+    git(repo, "config", "remote.origin.url", f"ext::touch {ran}")
+    git(repo, "config", "remote.origin.promisor", "true")
+    git(repo, "config", "extensions.partialClone", "origin")
+    git(repo, "config", "fetch.bundleURI", str(bundle))
+    blob = git(repo, "rev-parse", f"HEAD:{path}").stdout.strip()
+    stored = repo / ".git/objects" / blob[:2] / blob[2:]
+    stored.chmod(0o644)  # read-only, which Windows does not remove
+    stored.unlink()
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the programs are shell commands")
+@pytest.mark.parametrize("old", [False, True])
+def test_a_rev_path_of_a_partial_clone_runs_nothing_from_its_config(repo, tmp_path, monkeypatch, old):
+    ran = tmp_path / "ran"
+    with_a_blob_to_fetch(repo, "src/a.py", ran)
+    if old:
+        old_git(tmp_path / "shim", monkeypatch)
+    code, out = answer("HEAD:src/a.py", cwd=repo)
+    assert code != 0 and not ran.exists(), out
+    assert not list(repo.glob(".git/refs/bundles/*")), out
+
+
+def forget(repo, name):
+    """Remove the loose object that `name` names."""
+    sha = git(repo, "rev-parse", name).stdout.strip()
+    stored = repo / ".git/objects" / sha[:2] / sha[2:]
+    stored.chmod(0o644)  # read-only, which Windows does not remove
+    stored.unlink()
+
+
+# What makes git run `git remote-`, a remote helper with an empty name, which an alias of the config can be.
+HELPERS = {
+    "url": [("remote.origin.url", "::x")],
+    "vcs": [("remote.origin.url", "x"), ("remote.origin.vcs", "")],
+    "insteadof": [("remote.origin.url", "zz:x"), ("url.::x.insteadOf", "zz:")],
+}
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the programs are shell commands")
+@pytest.mark.parametrize("version", ["2.39.3", None])
+@pytest.mark.parametrize("missing", ["HEAD:src/a.py", "HEAD"])
+@pytest.mark.parametrize("route", HELPERS)
+def test_a_missing_object_starts_no_remote_helper_and_changes_no_config(
+    repo, tmp_path, monkeypatch, *, route, missing, version
+):
+    """`version` None is the second layer: a git that ignores GIT_NO_LAZY_FETCH and that readdef takes for one that
+    does not.
+    """
+    ran = tmp_path / "ran"
+    for key, value in [*HELPERS[route], ("remote.origin.promisor", "true"), ("extensions.partialClone", "origin")]:
+        git(repo, "config", key, value)
+    git(repo, "config", "alias.remote-", f"!touch '{ran}'")
+    forget(repo, missing)
+    before = (repo / ".git/config").read_bytes()
+    old_git(tmp_path / "shim", monkeypatch, version)
+    code, out = answer("HEAD:src/a.py", cwd=repo)
+    assert code != 0 and not ran.exists(), out
+    if version:
+        assert (repo / ".git/config").read_bytes() == before, out
+        assert "git may fetch in this partial clone" in out
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the git of the test is a shell script")
+@pytest.mark.parametrize("where", ["promisor", "filter", "extension", "include", "worktree", "GIT_CONFIG"])
+def test_a_git_that_may_fetch_reads_no_rev_path_of_a_partial_clone(repo, tmp_path, monkeypatch, where):
+    if where == "promisor":
+        git(repo, "config", "remote.Ori.gin.promisor", "true")
+    elif where == "filter":
+        git(repo, "config", "remote.origin.partialCloneFilter", "blob:none")
+    elif where == "worktree":
+        git(repo, "config", "extensions.worktreeConfig", "true")
+        git(repo, "config", "--worktree", "remote.origin.promisor", "true")
+    elif where == "include":
+        write(tmp_path, {"more": '[remote "origin"]\n\tpromisor = true\n'})
+        git(repo, "config", "include.path", str(tmp_path / "more"))
+    else:
+        git(repo, "config", "extensions.partialClone", "origin")
+        if where == "GIT_CONFIG":  # names the one file of `git config`, which no other command of git reads
+            monkeypatch.setenv("GIT_CONFIG", str(tmp_path / "none"))
+    assert answer("HEAD:src/a.py", cwd=repo)[0] == 0  # with all objects here, a newer git reads it
+    old_git(tmp_path / "shim", monkeypatch)
+    code, out = answer("HEAD:src/a.py", cwd=repo)
+    assert code != 0 and "readdef: git may fetch in this partial clone, so HEAD:src/a.py is not read" in out, out
+
+
+def git_that_on_a_lookup(folder, monkeypatch, does):
+    """A git first on PATH that runs the Python lines `does` before a command that looks up an object, then is the real
+    git. In them, run(...) runs the real git with the `-c` settings of that command.
+    """
+    shim = f"""#!{sys.executable}
+import os, subprocess, sys
+
+git, args = {shutil.which("git")!r}, sys.argv[1:]
+end = 0
+while args[end : end + 1] == ["-c"]:
+    end += 2
+
+def run(*command):
+    return subprocess.run([git, *args[:end], *command], capture_output=True, text=True)
+
+if args[end : end + 1] in (["cat-file"], ["rev-parse"]) and "--local-env-vars" not in args:
+{textwrap.indent(does, "    ")}
+os.execv(git, [git, *args])
+"""
+    write(folder, {"git": shim})
+    (folder / "git").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{folder}{os.pathsep}{os.environ['PATH']}")
+
+
+shebang_git = pytest.mark.skipif(sys.platform == "win32", reason="the git of the test is a script with a shebang")
+
+
+@shebang_git
+def test_a_missing_object_starts_no_gvfs_helper(repo, tmp_path, monkeypatch):
+    """The git of the test is like Microsoft's fork: where core.useGvfsHelper holds for a command that looks up an
+    object, it starts a helper, here the file `ran`.
+    """
+    ran = tmp_path / "ran"
+    does = f"""if run("config", "--bool", "core.useGvfsHelper").stdout.strip() == "true":
+    open({str(ran)!r}, "w").close()"""
+    git(repo, "config", "core.useGvfsHelper", "true")
+    forget(repo, "HEAD:src/a.py")
+    git_that_on_a_lookup(tmp_path / "shim", monkeypatch, does)
+    code, out = answer("HEAD:src/a.py", cwd=repo)
+    assert code != 0 and not ran.exists(), out
+
+
+@shebang_git
+def test_a_lookup_makes_no_gvfs_shared_cache(repo, tmp_path, monkeypatch):
+    """The git of the test is like Microsoft's fork: for a command that looks up an object, it makes the folder that
+    gvfs.sharedCache names. Of its values, an empty one is skipped, and one that goes above the root unsets it.
+    """
+    cache = tmp_path / "cache"
+    does = """cache = ""
+for value in run("config", "--get-all", "gvfs.sharedCache").stdout.splitlines():
+    if value:
+        cache, depth = value, 0
+        for part in value.split("/"):
+            depth += -1 if part == ".." else part not in ("", ".")
+            if depth < 0:
+                cache = ""
+                break
+if cache:
+    os.makedirs(os.path.join(cache, "pack"), exist_ok=True)"""
+    git(repo, "config", "gvfs.sharedCache", str(cache))
+    git_that_on_a_lookup(tmp_path / "shim", monkeypatch, does)
+    code, out = answer("HEAD:src/a.py", cwd=repo)
+    assert code == 0 and not cache.exists(), out
+
+
+@shebang_git
+def test_a_lookup_runs_no_hook_file(repo, tmp_path, monkeypatch):
+    """The git of the test runs a hook of the repository for a command that looks up an object."""
+    ran = tmp_path / "ran"
+    write(repo / ".git/hooks", {"post-checkout": f"#!/bin/sh\ntouch '{ran}'\n"})
+    (repo / ".git/hooks/post-checkout").chmod(0o755)
+    git_that_on_a_lookup(tmp_path / "shim", monkeypatch, 'run("hook", "run", "post-checkout")')
+    code, out = answer("HEAD:src/a.py", cwd=repo)
+    assert code == 0 and not ran.exists(), out
+    git(repo, "rev-parse", "HEAD")  # the same lookup without readdef's settings
+    assert ran.exists()
+
+
+@shebang_git
+def test_a_fetch_downloads_no_bundle(repo, tmp_path, monkeypatch):
+    """The git of the test fetches for a command that looks up an object."""
+    bundle = tmp_path / "all.bundle"
+    git(repo, "bundle", "create", str(bundle), "HEAD", "--all")
+    git(repo, "config", "fetch.bundleURI", str(bundle))
+    git(repo, "config", "remote.origin.url", str(tmp_path / "none"))
+    git_that_on_a_lookup(tmp_path / "shim", monkeypatch, 'run("fetch", "origin")')
+    code, out = answer("HEAD:src/a.py", cwd=repo)
+    assert code == 0 and not list(repo.glob(".git/refs/bundles/*")), out
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the git of the test is a shell script")
+def test_a_git_that_may_fetch_reads_a_rev_path_of_a_whole_clone(repo, tmp_path, monkeypatch):
+    old_git(tmp_path / "shim", monkeypatch)
+    code, out = answer("HEAD:src/a.py", cwd=repo)
+    assert code == 0, out
+
+
+@pytest.mark.parametrize(
+    ("version", "knows"),
+    [
+        ("2.39.3", False),
+        ("2.39.4", True),
+        ("2.40.1", False),
+        ("2.40.2", True),
+        ("2.41.0", False),
+        ("2.41.1", True),
+        ("2.42.1", False),
+        ("2.42.2", True),
+        ("2.43.0", False),
+        ("2.43.4", True),
+        ("2.44.0", False),
+        ("2.44.1", True),
+        ("2.45.0", True),
+        ("3.0.0", True),
+        ("2.38.9", False),
+        ("1.99.9", False),
+        ("2.39.5 (Apple Git-154)", True),
+        ("2.39.3 (Apple Git-146)", False),
+        ("2.47.1.windows.1", True),
+        ("2.45.0.rc0", False),
+        ("2.47.3-custom", False),
+        ("", False),
+    ],
+)
+def test_which_git_knows_no_lazy_fetch(version, knows):
+    assert knows_no_lazy_fetch(f"git version {version}\n".encode()) is knows

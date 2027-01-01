@@ -144,7 +144,9 @@ repository root and `REF:./path` to the current folder, as in `git show`.
 - An argument that names an existing file or folder keeps that meaning.
 - An unknown revision or path gets one line that says why.
 - The blob is read with `git cat-file`, so no textconv, filters or external programs run. A partial clone does not
-  fetch, and replace objects are ignored.
+  fetch, and replace objects are ignored. With a git that does not honour `GIT_NO_LAZY_FETCH` (before 2.39.4, or 2.40.0,
+  2.40.1, 2.41.0, 2.42.0, 2.42.1, 2.43.0 to 2.43.3 or 2.44.0, or a version string of another form), a partial clone is
+  not read.
 - In a repository, variables such as `GIT_DIR` and `GIT_OBJECT_DIRECTORY` do not count. Settings passed to git in the
   environment (`GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT`), as a `safe.directory`, do.
 - The output keeps the `REF:path` form, so a follow-up call can reuse it.

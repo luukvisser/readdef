@@ -17,7 +17,9 @@
 - `FILE:NAME`: a name looked up in that file alone.
 - Whole files and folders when no name is given.
 - Globs (`*`, `?`, `[...]`, `**`) in paths.
-- `REF:path`: a file as it is at a git revision.
+- `REF:path`: a file as it is at a git revision. Git runs nothing that the repository's config names and fetches
+  nothing. A partial clone is read only with git 2.45 or later, or a security release since 2.39.4 (2.39.4, 2.40.2,
+  2.41.1, 2.42.2, 2.43.4, 2.44.1 and later in their series).
 - `-e PATTERN`: the functions around the hits of a regex, long ones in part.
 - `-e PATTERN --names`: one line per hit, with the name of the definition around it.
 - `--outline` (experimental): definitions with line ranges, without bodies, as signatures or names.

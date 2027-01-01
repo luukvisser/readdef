@@ -1525,6 +1525,39 @@ def revs_spelled(text: str) -> str:
     return text
 
 
+def knows_no_lazy_fetch(version: bytes) -> bool:
+    """Whether `version`, what `git --version` printed, is of a git that honours GIT_NO_LAZY_FETCH: 2.45.0 and later,
+    and the security releases 2.39.4, 2.40.2, 2.41.1, 2.42.2, 2.43.4 and 2.44.1 with the later ones of their series.
+    A spelling that is not known, as a release candidate or a suffix of a distribution, does not count.
+    """
+    m = re.fullmatch(rb"git version (\d+)\.(\d+)\.(\d+)(?:\.windows\.\d+| \(Apple Git-[\d.]+\))?\s*", version)
+    if m is None:
+        return False
+    major, minor, patch = map(int, m.groups())
+    fixed = {39: 4, 40: 2, 41: 1, 42: 2, 43: 4, 44: 1}.get(minor)
+    return (major, minor) >= (2, 45) or (major == 2 and fixed is not None and patch >= fixed)
+
+
+def fetch_refusal(git: Callable[..., subprocess.CompletedProcess[bytes]], ref: str, name: str) -> str:
+    """The error line for a repository where `git` may fetch a missing object despite GIT_NO_LAZY_FETCH, else "".
+
+    A git that does not honour it fetches in a partial clone: it writes partialclonefilter into the repository's
+    config, and starts what that config names for the remote, as a `git remote-` for a helper with an empty name.
+    So such a git gets no command that can look up an object where its config has one of the settings that make a
+    partial clone, whatever their value. `git config` looks up none.
+    """
+    if knows_no_lazy_fetch(git("--version").stdout):
+        return ""
+    keys = r"^(extensions\.partialclone|remote\..*\.(promisor|partialclonefilter))$"
+    listed = git("config", "--includes", "--get-regexp", keys)
+    if listed.returncode == 1:  # none of them
+        return ""
+    if listed.returncode:
+        return f"readdef: git cannot open the repository for {ref}:{name}: {git_reason(listed)}"
+    takes = "that takes git 2.45, or a security release since 2.39.4"
+    return f"readdef: git may fetch in this partial clone, so {ref}:{name} is not read: {takes}"
+
+
 def git_blob(ref: str, path: str, *, read: bool = True) -> tuple[bytes | None, str]:
     """The blob of `path` at `ref` in the repository of the current folder, or an error line ("" when it worked).
     Without `read`, only `ref` is resolved: the blob is b"" when it names a commit.
@@ -1534,9 +1567,16 @@ def git_blob(ref: str, path: str, *, read: bool = True) -> tuple[bytes | None, s
 
     Reads with `git cat-file blob`, which gives the raw object: no textconv, filters or external diff programs run.
     GIT_NO_LAZY_FETCH=1 keeps a partial clone from fetching, and GIT_NO_REPLACE_OBJECTS=1 ignores replace objects.
+    A git that does not honour GIT_NO_LAZY_FETCH reads no partial clone: see fetch_refusal().
+    Should one fetch all the same, GIT_ALLOW_PROTOCOL allows one transport with a random name, which nothing has: an
+    empty value would allow a remote helper with an empty name. fetch.bundleURI, which a fetch downloads before it
+    looks at the transport, is emptied, and hook files are switched off. core.useGvfsHelper is false: with it,
+    Microsoft's fork of git starts `git gvfs-helper` for a missing object, which runs the config's credential helper
+    and writes the object. From the fork's source, a lookup makes the folder that gvfs.sharedCache names: `/..` is no
+    path, so the fork takes it as unset. An empty value does not work: the fork ignores it.
     No shell: `ref` and `path` go as arguments, and neither may start with `-`, which git would read as an option.
-    The repository's config cannot run a program here: cat-file reads no attributes, and fsmonitor and hooks are not
-    triggered by it; core.pager and diff drivers apply to other commands.
+    The repository's config cannot run a program here: cat-file reads no attributes, fsmonitor is not triggered by
+    it, and core.pager and diff drivers apply to other commands.
     """
     error = ""
     blob: bytes | None = None
@@ -1552,7 +1592,8 @@ def git_blob(ref: str, path: str, *, read: bool = True) -> tuple[bytes | None, s
         env = dict(os.environ)
 
         def git(*args: str) -> subprocess.CompletedProcess[bytes]:
-            command = [git_path, *args]
+            off = ("fetch.bundleURI=", "core.hooksPath=/dev/null", "core.useGvfsHelper=false", "gvfs.sharedCache=/..")
+            command = [git_path, *(part for setting in off for part in ("-c", setting)), *args]
             return subprocess.run(
                 command, env=env, stdin=subprocess.DEVNULL, capture_output=True, check=False, timeout=30
             )
@@ -1562,7 +1603,12 @@ def git_blob(ref: str, path: str, *, read: bool = True) -> tuple[bytes | None, s
                 for variable in git("rev-parse", "--local-env-vars").stdout.decode().split():
                     if variable not in ("GIT_CONFIG_PARAMETERS", "GIT_CONFIG_COUNT"):  # git keeps these two then
                         env.pop(variable, None)
-            env |= {"GIT_NO_LAZY_FETCH": "1", "GIT_NO_REPLACE_OBJECTS": "1", "LC_ALL": "C"}  # English reasons
+            env |= {"GIT_NO_LAZY_FETCH": "1", "GIT_NO_REPLACE_OBJECTS": "1"}
+            env["GIT_ALLOW_PROTOCOL"] = f"none-{os.urandom(8).hex()}"
+            env.pop("GIT_CONFIG", None)  # the one file that `git config` would read, and no other command
+            env["LC_ALL"] = "C"  # English reasons
+            if refusal := fetch_refusal(git, ref, path):
+                return None, refusal
             found = git("rev-parse", "--verify", "--quiet", f"{ref}^{{commit}}")
             # A git that runs nothing, as the macOS stub without developer tools, exits 1 too, with a message.
             if found.returncode == 1 and not (found.stderr and git("--version").returncode):
@@ -1728,7 +1774,7 @@ def resolve_rev_args(argv: list[str]) -> list[str]:
             # Only a ref that resolves makes this a git reference for certain: without one the argument is kept, and
             # the rest of the call is answered.
             unread = ("unknown revision", "not a git repository", "git is not found", "git cannot open")
-            unread += ("the working folder is gone",)
+            unread += ("git may fetch", "the working folder is gone")
             if error.startswith(tuple(f"readdef: {reason}" for reason in unread)):
                 if lines := only_files(ref, path):
                     CALL.rev_errors[arg] = CALL.rev_errors[f"{ref}:{path}"] = lines
