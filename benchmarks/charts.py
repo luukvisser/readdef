@@ -200,7 +200,7 @@ def agents_picture():
     parts.append(area(20, 276, 860, 260, "Each server runs every call in one of two modes"))
     stayed = ["a fresh worker forked per call", "from the preloaded server"]
     parts.append(box((40, 322, 400, 86), "default", stayed))
-    parts.append(box((480, 322, 400, 86), "READDEF_STAY_ALIVE=0", ["a fresh readdef process", "per call"]))
+    parts.append(box((480, 322, 400, 86), "READDEF_STAY_ALIVE=0", ["a fresh Python process", "per call"]))
     parts += [arrow("M240 410V444"), arrow("M680 410V444")]
     parts.append(panel(40, 446, 840, 70))
     parts.append(words(460, 471, "the code files", size=15, colour=DARK, weight=700, anchor="middle"))
@@ -208,7 +208,7 @@ def agents_picture():
     parts.append(panel(20, 552, 860, 84))
     head = "Calls made at the same time run side by side; none waits for another"
     parts.append(words(34, 577, head, size=15, colour=DARK, weight=700))
-    windows = "In both modes on POSIX; on Windows calls run one at a time, each in a readdef process (no os.fork)."
+    windows = "Windows has no os.fork: calls there run as with READDEF_STAY_ALIVE=0."
     parts.append(words(34, 598, windows))
     parts.append(words(34, 617, "The two sessions are separate processes: no server or worker is shared between them."))
     title = "Two agent sessions, each with its own readdef-mcp server"
@@ -216,8 +216,8 @@ def agents_picture():
         "Two agent sessions each have their own readdef-mcp server process over stdio. In session 1 a main agent and "
         "two subagents share it, in Claude Code (documented); other harnesses differ. Nothing is shared between the "
         "sessions. Each server runs every call in one of two modes: default, a fresh worker forked per call from the "
-        "preloaded server, or READDEF_STAY_ALIVE=0, a fresh readdef process per call. Both modes read the code "
-        "files. Calls made at the same time run side by side; none waits for another."
+        "preloaded server, or READDEF_STAY_ALIVE=0, as always on Windows, a fresh Python process per call. Both modes "
+        "read the code files. In both, calls made at the same time run side by side."
     )
     return card(900, 656, title, description, parts)
 

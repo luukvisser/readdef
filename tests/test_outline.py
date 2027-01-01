@@ -661,17 +661,17 @@ def test_the_aliases_keep_working_and_signatures_forces_the_style(tmp_path):
     (tmp_path / "sub" / "b.py").write_text(PYTHON)
     names = PYTHON_NAMES.replace("a.py", "sub/b.py")
     signatures = PYTHON_OUTLINE.replace("a.py", "sub/b.py")
-    # --list is --outline as it picks the style, with the tip that names the command it means.
-    assert answer("--list", "a.py", cwd=tmp_path) == (0, PYTHON_OUTLINE + "tip: readdef --outline a.py\n")
-    assert answer("--list", "sub", cwd=tmp_path) == (0, names + "tip: readdef --outline sub\n")
+    # --list is --outline as it picks the style.
+    assert answer("--list", "a.py", cwd=tmp_path) == (0, PYTHON_OUTLINE)
+    assert answer("--list", "sub", cwd=tmp_path) == (0, names)
     # --signatures is --outline with signatures forced, on a file and on a folder alike.
     assert answer("--signatures", "a.py", cwd=tmp_path) == (
         0,
-        PYTHON_OUTLINE + "tip: readdef --outline --signatures a.py\n",
+        PYTHON_OUTLINE,
     )
     assert answer("--signatures", "sub", cwd=tmp_path) == (
         0,
-        signatures + "tip: readdef --outline --signatures sub\n",
+        signatures,
     )
     assert answer("--list", "parse_args", cwd=tmp_path) == answer("--outline", "parse_args", cwd=tmp_path)
     assert answer("--list", cwd=tmp_path) == answer("--outline", cwd=tmp_path)
@@ -909,16 +909,15 @@ def test_the_read_next_command_keeps_the_forced_style(tmp_path, monkeypatch):
     assert "def function_00(alpha, beta):" not in out
 
 
-def test_the_tip_counts_against_the_size_limit(tmp_path, monkeypatch):
+def test_a_file_that_does_not_fit_is_held_whole_and_named(tmp_path, monkeypatch):
     (tmp_path / "many.py").write_text(MANY)
     (tmp_path / "small.py").write_text("def small():\n    return 1\n")
-    # At this cap the names and the switch note fit, but not with the tip --list adds: many.py is held whole and
-    # named in the read-next line, instead of being cut off mid-file by the limit in answer().
+    # many.py is held whole and named in the read-next line, instead of being cut off mid-file by the limit in
+    # answer().
     code, out = capped("--list", "small.py", "many.py", cwd=tmp_path, cap=700, monkeypatch=monkeypatch)
     assert code == 0
     assert "readdef: over 700 characters; not printed, read next: --outline --names many.py" in out
     assert "function_29" not in out
-    assert "tip: readdef --outline small.py many.py\n" in out
     assert len(out) <= 700
 
 

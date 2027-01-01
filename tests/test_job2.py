@@ -17,10 +17,7 @@ def test_a_pattern_with_names_prints_one_line_per_hit_with_the_definition_around
     # A hit in a method names it; a hit at class level names the class; a hit in no definition keeps the bare line.
     assert answer("-e", "return|x = 1", "--names", "a.py", cwd=tmp_path) == (
         0,
-        "a.py:2: C:     x = 1\na.py:5: m:         return 2\na.py:9: f:     return 3\n"
-        # Three short definitions hold all of them, so their code follows, m within that of C.
-        "== a.py:1-5\n1:class C:\n2:    x = 1\n3:\n4:    def m(self):\n5:        return 2\n"
-        "== a.py:8-9\n8:def f():\n9:    return 3\n",
+        "a.py:2: C:     x = 1\na.py:5: m:         return 2\na.py:9: f:     return 3\n",
     )
 
 
@@ -148,35 +145,25 @@ def test_a_scoped_call_search_says_when_calls_are_outside_the_given_paths(tmp_pa
     )
 
 
-def test_no_code_follows_the_hit_lines_when_a_hit_is_in_no_definition(tmp_path):
-    (tmp_path / "a.py").write_text("def f():\n    return 3\n\n\nprint(3)\n")
-    assert answer("-e", "3", "--names", "a.py", cwd=tmp_path) == (0, "a.py:2: f:     return 3\na.py:5:print(3)\n")
-
-
-@pytest.mark.parametrize(("functions", "lines", "shown"), [(3, 2, True), (4, 2, False), (2, 20, True), (2, 21, False)])
-def test_code_follows_the_hit_lines_of_at_most_3_definitions_of_40_lines(tmp_path, functions, lines, shown):
+@pytest.mark.parametrize(("functions", "lines"), [(1, 3), (3, 2), (2, 20)])
+def test_no_code_follows_the_hit_lines(tmp_path, functions, lines):
     body = "    x = 1\n" * (lines - 2) + "    return 7\n"
     (tmp_path / "a.py").write_text("\n\n".join(f"def f{n}():\n{body}" for n in range(functions)))
     code, out = answer("-e", "return 7", "--names", "a.py", cwd=tmp_path)
-    assert code == 0 and out.count("return 7") == functions * (2 if shown else 1), out
-    assert ("\n== " in out) is shown
-
-
-def test_code_after_hit_lines_never_takes_room_from_the_output_limit(tmp_path, monkeypatch):
-    (tmp_path / "a.py").write_text("def f():\n" + "    y = 2\n" * 30 + "    return 7\n")
-    code, out = capped("-e", "return 7", "--names", "a.py", cwd=tmp_path, cap=300, monkeypatch=monkeypatch)
-    assert (code, out) == (0, "a.py:32: f:     return 7\n")
+    assert code == 0 and out.count("return 7") == functions and "\n== " not in out, out
 
 
 DEFINED = "def uses():\n    return wanted()\n\n\ndef wanted():\n    return 1\n"
+# The same with code that is longer than its hit lines, which --names then prints.
+PADDED = DEFINED.replace("():\n", f"():\n    # {'p' * 100}\n")
 
 
 @pytest.mark.parametrize("pattern", ["wanted", "wanted|absent_name"])
 def test_the_definition_of_a_searched_name_comes_first(tmp_path, pattern):
-    (tmp_path / "a.py").write_text(DEFINED)
+    (tmp_path / "a.py").write_text(PADDED)
     code, out = answer("-e", pattern, "--names", "a.py", cwd=tmp_path)
-    assert code == 0 and out.startswith("a.py:5: wanted: def wanted():\na.py:2: uses:     return wanted()\n"), out
-    assert out.count("a.py:5: wanted: def wanted():") == 1
+    assert code == 0 and out == "a.py:6: wanted: def wanted():\na.py:3: uses:     return wanted()\n", out
+    (tmp_path / "a.py").write_text(DEFINED)
     code, out = answer("-e", pattern, "a.py", cwd=tmp_path)
     assert code == 0 and out.index("def wanted():") < out.index("def uses():"), out
     assert out.count("def wanted():") == 1
@@ -190,9 +177,9 @@ def test_the_definition_line_of_a_searched_class_comes_before_the_blocks_around_
 
 
 def test_a_pattern_that_is_no_name_keeps_the_order_of_files_and_lines(tmp_path):
-    (tmp_path / "a.py").write_text(DEFINED)
+    (tmp_path / "a.py").write_text(PADDED)
     _code, out = answer("-e", "wanted\\(", "--names", "a.py", cwd=tmp_path)
-    assert out.startswith("a.py:2: uses:"), out
+    assert out.startswith("a.py:3: uses:"), out
 
 
 def test_a_call_with_its_parameters_is_read_as_the_name(tmp_path):
@@ -203,10 +190,10 @@ def test_a_call_with_its_parameters_is_read_as_the_name(tmp_path):
     assert answer("absent_name(a, b)", "a.py", cwd=tmp_path)[1].startswith("readdef: not found: absent_name")
 
 
-def test_the_tip_for_a_misspelled_name_with_parameters_names_the_corrected_name(tmp_path):
+def test_a_misspelled_name_with_parameters_shows_the_corrected_name(tmp_path):
     (tmp_path / "a.py").write_text(DEFINED + "\n\ndef parse_args():\n    pass\n")
     out = answer("parse_argz(x)", "wanted", "a.py", cwd=tmp_path)[1]
-    assert "tip: readdef parse_args wanted a.py\n" in out or "showing parse_args" in out, out
+    assert "showing parse_args" in out, out
 
 
 @pytest.mark.parametrize("typed", ["F::operator()", "F::operator()(int)", "F::operator()(int a)"])

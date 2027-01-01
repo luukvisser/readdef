@@ -29,8 +29,8 @@ RANGED = "x = 1\n\n\n@dec\ndef one():\n    a\n    b\n\n\ndef two():\n    c\n    
         ("1-5", (1, 7), ""),  # one() starts in the range
         ("3-4", (3, 7), ""),  # its decorator does
         ("5-5", (5, 7), ""),
-        ("6-7", (6, 7), "readdef: one runs from 4 to 7\ntip: readdef one a.py\n"),  # the range begins inside one()
-        ("6-6", (6, 6), "readdef: one runs from 4 to 7\ntip: readdef one a.py\n"),  # and ends inside it: said once
+        ("6-7", (6, 7), "readdef: one runs 4-7\n"),  # the range begins inside one()
+        ("6-6", (6, 6), "readdef: one runs 4-7\n"),  # and ends inside it: said once
         ("8-9", (8, 9), ""),
         ("9-11:", (9, 12), ""),
         ("1-10", (1, 12), ""),
@@ -68,7 +68,7 @@ def test_a_range_finishes_a_function_in_other_languages(tmp_path, file, source):
 def test_a_range_of_a_c_file_gets_no_warning_about_braces(tmp_path):
     source = "int f(void) {\n  if (a) {\n    b;\n  }\n}\n"
     (tmp_path / "a.c").write_text(source)
-    said = "readdef: f runs from 1 to 5\ntip: readdef f a.c\n"
+    said = "readdef: f runs 1-5\n"
     assert answer("a.c:2-3", cwd=tmp_path) == (0, block("a.c", source, 2, 3) + said)
 
 
@@ -79,23 +79,20 @@ def test_a_range_finishes_a_function_up_to_250_lines(tmp_path, length):
     if length == 249:
         expected = block("a.py", source, 1, 250)
     else:
-        expected = block("a.py", source, 1, 2) + "readdef: f runs from 2 to 251\n"  # over 60 lines: no tip
+        expected = block("a.py", source, 1, 2) + "readdef: f runs 2-251\n"
     assert answer("a.py:1-2", cwd=tmp_path) == (0, expected)
 
 
 def test_a_range_of_more_than_250_lines_is_printed_as_asked(tmp_path):
     source = function("f", 0, 300)
     (tmp_path / "a.py").write_text(source)
-    said = "readdef: f runs from 1 to 300\n"  # over 60 lines: no tip
+    said = "readdef: f runs 1-300\n"
     assert answer("a.py:1-260", cwd=tmp_path) == (0, block("a.py", source, 1, 260) + said)
 
 
 def test_a_range_past_the_end_says_how_long_the_file_is(tmp_path):
     (tmp_path / "a.py").write_text(RANGED)
-    expected = (
-        block("a.py", RANGED, 11, 12)
-        + "readdef: a.py has 12 lines\nreaddef: two runs from 10 to 12\ntip: readdef two a.py\n"
-    )
+    expected = block("a.py", RANGED, 11, 12) + "readdef: a.py has 12 lines\nreaddef: two runs 10-12\n"
     assert answer("a.py:11-99", cwd=tmp_path) == (0, expected)
     assert answer("a.py:13-14", cwd=tmp_path) == (1, "readdef: a.py has 12 lines, no line 13\n")
 
@@ -109,11 +106,7 @@ def test_a_range_that_is_none_is_bad_use(tmp_path, asked):
 
 def test_ranges_of_one_file_that_overlap_print_each_line_once(tmp_path):
     (tmp_path / "a.py").write_text(RANGED)
-    expected = (
-        block("a.py", RANGED, 1, 7)
-        + block("a.py", RANGED, 11, 11)
-        + "readdef: two runs from 10 to 12\ntip: readdef two a.py\n"
-    )
+    expected = block("a.py", RANGED, 1, 7) + block("a.py", RANGED, 11, 11) + "readdef: two runs 10-12\n"
     assert answer("a.py:1-2", "a.py:2-6", "./a.py:11-11", "a.py:3-3", cwd=tmp_path) == (0, expected)
     # One that ends inside what another was finished to, and two that only touch.
     assert answer("a.py:1-5", "a.py:7-9", cwd=tmp_path) == (0, block("a.py", RANGED, 1, 9))
@@ -259,7 +252,7 @@ def test_a_range_whose_second_search_failed_is_printed_and_exits_0(tmp_path):
     [
         ("8-", (8, 12), ""),
         ("5-", (5, 12), ""),
-        ("12-", (12, 12), "readdef: two runs from 10 to 12\ntip: readdef two a.py\n"),
+        ("12-", (12, 12), "readdef: two runs 10-12\n"),
         ("13-", None, "readdef: a.py has 12 lines, no line 13\n"),
     ],
 )
@@ -275,7 +268,7 @@ def test_a_range_to_the_end_of_the_file(tmp_path, asked, printed, note):
         ("-3", (10, 12), ""),
         ("-12", (1, 12), ""),
         ("-99", (1, 12), ""),  # more lines than the file has: the whole file
-        ("-1", (12, 12), "readdef: two runs from 10 to 12\ntip: readdef two a.py\n"),
+        ("-1", (12, 12), "readdef: two runs 10-12\n"),
     ],
 )
 def test_a_range_of_the_last_lines_of_the_file(tmp_path, asked, printed, note):

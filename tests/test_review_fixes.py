@@ -317,9 +317,9 @@ def test_a_call_leaves_nothing_behind_for_the_next_one(tmp_path, monkeypatch):
     as_alone("-e", "return", "f.py", "--names")
 
 
-def test_each_search_of_a_call_says_that_a_file_is_not_utf_8(tmp_path, monkeypatch):
+def test_each_search_of_a_call_says_that_a_file_is_not_utf_8(tmp_path):
     write(tmp_path, {"f3.py": UNSEARCHABLE["latin.py"][0]})
-    monkeypatch.setenv("READDEF_PATTERN", '["-e", "def", "f3.py"]')  # how readdef-mcp asks for a second search
     said = "readdef: not searched for definitions: f3.py (invalidUtf8)\n"
     expected = said + "f3.py:2:    pass\n--- pattern ---\n" + said + "f3.py:1:def plain():\n"
-    assert answer("-e", "pass", "f3.py", cwd=tmp_path) == (0, expected)
+    second = ["-e", "def", "f3.py"]  # how readdef-mcp asks for a second search
+    assert answer("-e", "pass", "f3.py", cwd=tmp_path, pattern=second) == (0, expected)

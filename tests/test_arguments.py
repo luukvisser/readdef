@@ -1,6 +1,5 @@
 """readdef: how the arguments are read."""
 
-import json
 import os
 import sys
 
@@ -12,6 +11,14 @@ from helpers import PAIR, USAGE, answer, block, readdef
 def test_names_are_split_by_spaces_or_commas(tmp_path, args):
     (tmp_path / "a.py").write_text(PAIR)
     assert answer(*args, "a.py", cwd=tmp_path) == (0, block("a.py", PAIR, 1, 2) + block("a.py", PAIR, 5, 6))
+
+
+def test_the_command_line_takes_a_later_word_that_is_there_as_a_path(tmp_path):
+    folder, beside = "def finish():\n    pass\n", "def finish():\n    return 2\n\n\ndef run():\n    pass\n"
+    (tmp_path / "run").mkdir()
+    (tmp_path / "run" / "a.py").write_text(folder)
+    (tmp_path / "b.py").write_text(beside)
+    assert answer("finish", "run", cwd=tmp_path) == (0, block("run/a.py", folder, 1, 2))
 
 
 def test_a_first_argument_that_is_also_a_folder_is_a_name(tmp_path):
@@ -146,13 +153,13 @@ def test_a_definition_wins_over_the_file_it_is_named_like(tmp_path):
     (tmp_path / "a.log").write_text("one\ntwo\n")
     source = "class a:\n    def log(self):\n        pass\n"
     (tmp_path / "b.py").write_text(source)
-    # The definition wins, and a tip names the file, which ./- always means.
-    assert answer("a.log", cwd=tmp_path) == (0, block("b.py", source, 2, 3) + "tip: readdef ./a.log\n")
+    # The definition wins.
+    assert answer("a.log", cwd=tmp_path) == (0, block("b.py", source, 2, 3))
     (tmp_path / "notes").write_text("three\n")
     (tmp_path / "c.py").write_text("def notes():\n    pass\n")
     assert answer("notes", cwd=tmp_path) == (
         0,
-        block("c.py", "def notes():\n    pass\n", 1, 2) + "tip: readdef ./notes\n",
+        block("c.py", "def notes():\n    pass\n", 1, 2),
     )
 
 
@@ -192,10 +199,21 @@ def test_a_binary_file_named_is_said_to_be_binary(tmp_path):
 
 # Windows takes at most 32,767 characters in a variable.
 DEEP = "[" * (32_000 if os.name == "nt" else 100_000)
-MALFORMED = ["not json", "5", "null", "{}", '"text"', "[1]", '["\\ud800"]', '["a\\u0000b"]', DEEP]
+# No list of words, which is what a readdef-mcp writes.
+MALFORMED = ["not json", "5", "null", "{}", '"text"', "[1]", DEEP]
+# In these a readdef-mcp from before an upgrade, which starts this command per call, sends a part of its request.
+OLD_SERVER = [
+    "READDEF_OUTLINE",
+    "READDEF_PATTERN",
+    "READDEF_NOTE",
+    "READDEF_NAMED",
+    "READDEF_SIGNATURES",
+    "READDEF_CALLS",
+    "READDEF_PLACED",
+]
 
 
-@pytest.mark.parametrize("variable", ["READDEF_NOTE", "READDEF_OUTLINE", "READDEF_CALLS", "READDEF_PLACED"])
+@pytest.mark.parametrize("variable", OLD_SERVER)
 @pytest.mark.parametrize("value", MALFORMED, ids=[value[:12] for value in MALFORMED])
 def test_a_variable_of_the_mcp_server_that_it_did_not_write_is_ignored(tmp_path, monkeypatch, variable, value):
     (tmp_path / "a.py").write_text("def plain():\n    pass\n")
@@ -204,26 +222,61 @@ def test_a_variable_of_the_mcp_server_that_it_did_not_write_is_ignored(tmp_path,
     assert [answer(name, "a.py", cwd=tmp_path) for name in ("plain", "gone")] == plain
 
 
-NOTHING_TO_RUN = {
-    "READDEF_OUTLINE": [[], [""], ["--names"], ["-h"], ["--bad", "a.py"], ["-e", "("]],
-    "READDEF_CALLS": [[], [""], ["a.py"], ["-h"], ["plain", "--bad"], ["a.py:9-1"], ["HEAD:a.py"]],
-}
-
-
-@pytest.mark.parametrize(
-    ("variable", "words"),
-    [(variable, words) for variable, values in NOTHING_TO_RUN.items() for words in values],
-)
-def test_a_variable_with_nothing_to_run_is_ignored(tmp_path, monkeypatch, variable, words):
+@pytest.mark.parametrize("variable", OLD_SERVER)
+@pytest.mark.parametrize("value", ["[]", '["a.py"]'], ids=["empty", "words"])
+def test_a_server_from_before_an_upgrade_is_told_to_restart(tmp_path, monkeypatch, variable, value):
     (tmp_path / "a.py").write_text("def plain():\n    pass\n")
-    plain = [answer(name, "a.py", cwd=tmp_path) for name in ("plain", "gone")]
-    monkeypatch.setenv(variable, json.dumps(words))
-    assert [answer(name, "a.py", cwd=tmp_path) for name in ("plain", "gone")] == plain
+    monkeypatch.setenv(variable, value)
+    said = "readdef: upgraded since this MCP server started: restart the readdef MCP server\n"
+    assert answer("plain", "a.py", cwd=tmp_path) == (2, said)
 
 
 @pytest.mark.parametrize("name", ["plain", "gone"])
-def test_a_note_does_not_change_the_exit_code(tmp_path, monkeypatch, name):
+def test_a_note_does_not_change_the_exit_code(tmp_path, name):
     (tmp_path / "a.py").write_text("def plain():\n    pass\n")
     code, out = answer(name, "a.py", cwd=tmp_path)
-    monkeypatch.setenv("READDEF_NOTE", '["hello"]')
-    assert answer(name, "a.py", cwd=tmp_path) == (code, "hello\n" + out)
+    assert answer(name, "a.py", cwd=tmp_path, note=["hello"]) == (code, "hello\n" + out)
+
+
+FLAGS = 'def flag():\n    return "-e"\n'
+
+
+@pytest.mark.parametrize(
+    ("args", "code", "line"),
+    [
+        (["--code", "--names"], 2, "readdef: --code leaves comments out of source"),
+        (["--names"], 0, "flags.py:2: flag: "),
+        (["--outline"], 2, "readdef: --outline does not go with -e"),
+        (["--outline", "--names"], 2, "drop --outline: readdef -e -e flags.py ("),
+        (["--callers"], 2, "readdef: --callers needs a NAME"),
+        (["-h"], 0, "usage:"),
+    ],
+    ids=["code", "names", "outline", "outline-names", "callers", "help"],
+)
+def test_a_flag_after_the_pattern_e_is_a_flag(tmp_path, args, code, line):
+    (tmp_path / "flags.py").write_text(FLAGS)
+    said = answer("-e", "-e", *args, "flags.py", cwd=tmp_path, process=True)
+    assert said[0] == code and line in said[1], said
+
+
+def test_an_alias_of_e_takes_e_as_the_pattern(tmp_path):
+    (tmp_path / "flags.py").write_text(FLAGS)
+    code, out = answer("--grep", "-e", "-h", "flags.py", cwd=tmp_path, process=True)
+    assert code == 0 and out.startswith("usage:"), out
+
+
+@pytest.mark.parametrize(
+    "args",
+    [["--code"], ["-h"], ["--outline"], ["--callers"], ["--names", "--code"]],
+    ids=["code", "help", "outline", "callers", "names-code"],
+)
+def test_a_pattern_spelled_as_a_flag_is_searched_for(tmp_path, args):
+    (tmp_path / "flags.py").write_text(f'def flag():\n    return "{args[0]}"\n')
+    code, out = answer("-e", *args, "flags.py", cwd=tmp_path, process=True)
+    assert code == 0 and f'2:    return "{args[0]}"' in out, out
+
+
+def test_the_pattern_names_stays_in_the_command_offered_without_outline(tmp_path):
+    (tmp_path / "flags.py").write_text(FLAGS)
+    code, out = answer("--outline", "-e", "--names", "flags.py", cwd=tmp_path, process=True)
+    assert code == 2 and "readdef -e --names flags.py (" in out, out

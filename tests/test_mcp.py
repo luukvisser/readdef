@@ -8,7 +8,7 @@ import sys
 import tomllib
 
 import pytest
-from helpers import READDEF, ROOT, Client, block, install, needs_scripts, readdef
+from helpers import READDEF, ROOT, Client, block, git, install, needs_scripts, readdef, write
 
 pytestmark = [needs_scripts, pytest.mark.process]
 
@@ -60,9 +60,9 @@ def tree(tmp_path):
     return folder
 
 
-@pytest.fixture(params=[{}, {"READDEF_STAY_ALIVE": "0"}], ids=["fork", "subprocess"])
+@pytest.fixture(params=[{}, {"READDEF_STAY_ALIVE": "0"}], ids=["fork", "per-call"])
 def client(command, tree, request):
-    """One server per backend; without os.fork both are the subprocess one."""
+    """One server per way of running a call; without os.fork both start a Python per call."""
     instance = Client(command, tree, request.param)
     yield instance
     instance.close()
@@ -99,6 +99,7 @@ def test_tools_list(client):
     }
     assert tool["inputSchema"]["additionalProperties"] is False
     assert tool["annotations"]["readOnlyHint"] is True
+    assert tool["title"] == tool["annotations"]["title"] == "readdef"
     # The answer is sent in every session: it must stay small.
     assert len(json.dumps(reply)) < 2400
 
@@ -459,13 +460,7 @@ def test_the_only_definition_of_a_name_is_an_answer_of_the_tool(client):
 def test_the_location_the_outline_error_names_prints_the_lines(client):
     text, failed = client.call({"locations": ["sample.py:6-8"]})
     assert not failed
-    assert text == (
-        "== sample.py:6-8\n"
-        "6:def greet(name):\n"
-        '7:    """Greet someone."""\n'
-        '8:    return f"hello {name}"\n'
-        'tip: read with {"locations": ["sample.py:6"]}\n'
-    )
+    assert text == ('== sample.py:6-8\n6:def greet(name):\n7:    """Greet someone."""\n8:    return f"hello {name}"\n')
 
 
 def test_outline_with_a_folder_outlines_its_files_with_names(client, tree):
@@ -720,9 +715,13 @@ def stub(path, script):
     return path
 
 
-def test_timeout(command, tree):
-    slow = stub(tree / "slow-readdef", "exec sleep 30")
-    client = Client(command, tree, env={"READDEF_BIN": str(slow), "READDEF_TIMEOUT_S": "1"})
+@pytest.mark.parametrize("stay_alive", ["0", "1"])
+def test_timeout(command, tree, stay_alive):
+    slow = tree.parent / "slow"
+    slow.mkdir()
+    stub(slow / "rg", "exec sleep 30")
+    env = {"PATH": str(slow) + os.pathsep + os.environ["PATH"], "READDEF_TIMEOUT_S": "1"}
+    client = Client(command, tree, env={**env, "READDEF_STAY_ALIVE": stay_alive})
     try:
         text, failed = client.call({"names": ["greet"]})
     finally:
@@ -731,21 +730,19 @@ def test_timeout(command, tree):
     assert "longer than 1 s" in text
 
 
-def test_the_readdef_beside_the_command_runs_unless_another_is_named(command, tree):
-    # PATH has rg and another readdef: the one installed with the command still runs.
+@pytest.mark.parametrize("stay_alive", ["0", "1"])
+def test_the_core_beside_the_command_runs_not_a_readdef_on_path(command, tree, stay_alive):
     other = tree.parent / "other"
     other.mkdir()
     (other / "rg").symlink_to(shutil.which("rg"))
     stub(other / "readdef", "echo the readdef on PATH")
-    named = stub(other / "named", "echo the named readdef")
-    for env, expected in (({}, "def greet(name):"), ({"READDEF_BIN": str(named)}, "the named readdef")):
-        client = Client(command, tree, env={"PATH": str(other), **env})
-        try:
-            text, failed = client.call({"names": ["greet"], "paths": ["sample.py"]})
-        finally:
-            client.close()
-        assert not failed, text
-        assert expected in text
+    client = Client(command, tree, env={"PATH": str(other), "READDEF_STAY_ALIVE": stay_alive})
+    try:
+        text, failed = client.call({"names": ["greet"], "paths": ["sample.py"]})
+    finally:
+        client.close()
+    assert not failed, text
+    assert "def greet(name):" in text
 
 
 def call_with_pythonpath(command, tree, stay_alive):
@@ -908,10 +905,7 @@ def test_pattern_with_style_signatures_prints_one_line_per_hit_and_no_code(clien
         'sample.py:8: greet:     return f"hello {name}"\n',
         False,
     )
-    text = client.call({**arguments, "style": "names"})[0]
-    assert text.startswith('sample.py:8: greet:     return f"hello {name}"\n== sample.py:6-8\n6:def greet(name):\n'), (
-        text
-    )
+    assert client.call({**arguments, "style": "names"}) == ('sample.py:8: greet:     return f"hello {name}"\n', False)
 
 
 def test_calls_with_names_in_one_call(client):
@@ -1055,10 +1049,183 @@ def test_a_path_in_calls_is_taken_as_one_of_paths(client, tree):
     narrowed = client.call({"calls": ["build"], "paths": ["other"]})
     assert not narrowed[1] and narrowed[0].startswith("other/more.py:2: again:     return build()\n")
     assert "such as app.py (not printed)" in narrowed[0]
-    assert client.call({"calls": ["build", "other"]}) == narrowed
+    assert client.call({"calls": ["build", "./other"]}) == narrowed
     assert client.call({"calls": ["build", "other/more.py"]}) == narrowed
     said, failed = client.call({"calls": ["other/more.py"]})
     assert failed and "calls takes names" in said
+
+
+SWITCH_PY = (
+    "def finish():\n    pass\n\n\ndef run():\n    pass\n\n\ndef cancel():\n    pass\n\n\n"
+    "def go():\n    finish()\n    run()\n    cancel()\n"
+)
+
+
+@pytest.fixture
+def switch(tmp_path):
+    """A file outside the folder of the server."""
+    return str(write(tmp_path / "elsewhere", {"switch.py": SWITCH_PY}) / "switch.py")
+
+
+def in_the_way(folder, kind, name):
+    """A file or a folder named `name` in `folder`, holding what no answer about another folder may show."""
+    if kind == "file":
+        (folder / name).write_text("echo decoy\n")
+    else:
+        write(folder / name, {"inside.py": "def decoy():\n    pass\n"})
+
+
+@pytest.mark.parametrize("kind", ["file", "folder"])
+def test_a_bare_name_stays_a_name_whatever_the_server_folder_holds(client, tree, switch, kind):
+    every = ["finish", "run", "cancel"]
+    asked = [
+        {"names": ["run"]},
+        {"names": every},
+        {"names": ["run", "finish"]},
+        {"names": every, "style": "signatures"},
+        {"calls": ["run"]},
+        {"calls": every},
+        {"calls": every, "locations": [f"{switch}:1-2"]},
+        {"calls": every, "pattern": "pass"},
+        {"names": every, "calls": every},
+    ]
+    asked = [{**arguments, "paths": [switch]} for arguments in asked]
+    before = [client.call(arguments) for arguments in asked]
+    assert all("run" in text and not failed for text, failed in before), before
+    in_the_way(tree, kind, "run")
+    for arguments, plain in zip(asked, before, strict=True):
+        assert client.call(arguments) == plain, arguments
+
+
+@pytest.mark.parametrize("kind", ["file", "folder"])
+def test_a_bare_name_that_is_not_found_gets_the_not_found_line(client, tree, switch, kind):
+    in_the_way(tree, kind, "gone")
+    for names in (["gone"], ["finish", "gone"]):
+        arguments = {"names": names, "paths": [switch]}
+        text = client.call(arguments)[0]
+        assert "readdef: not found: gone" in text and "decoy" not in text, (arguments, text)
+    text = client.call({"calls": ["finish", "gone"], "paths": [switch]})[0]
+    assert "readdef: no call found: gone" in text and "no such file" not in text and "decoy" not in text, text
+
+
+def told(name):
+    return f"readdef: {name} is read as a name here; for the file or folder, give ./{name} in a call of its own\n"
+
+
+@pytest.mark.parametrize("name", ["Makefile", "data.csv", "src"])
+def test_an_unparsed_file_or_folder_that_is_the_whole_call_is_printed(client, tree, name):
+    source = "one,two\n"
+    if name == "src":
+        write(tree / name, {"a.txt": source})
+    else:
+        (tree / name).write_text(source)
+    for arguments in ({"names": [name]}, {"names": name, "style": "signatures"}):
+        text, failed = client.call(arguments)
+        assert "1:one,two\n" in text and not failed, (arguments, text)
+
+
+@pytest.mark.parametrize("name", ["Makefile", "data.csv", "src"])
+def test_beside_other_values_a_word_is_only_a_name(client, tree, switch, name):
+    source = "one,two\n"
+    if name == "src":
+        write(tree / name, {"a.txt": source})
+    else:
+        (tree / name).write_text(source)
+    for arguments in (
+        {"names": ["main", name]},
+        {"names": [name], "paths": [switch]},
+        {"names": [name], "locations": ["sample.py:1"]},
+        {"names": [name], "pattern": "return"},
+    ):
+        text = client.call(arguments)[0]
+        assert f"readdef: not found: {name}" in text and told(name) in text and "one,two" not in text, (arguments, text)
+
+
+@pytest.mark.parametrize(
+    ("name", "heading"),
+    [("1.0", "## 1.0"), ("my folder", "# My folder setup"), ("solo", "# Solo mode")],
+    ids=["release", "start of a heading", "start of a heading by one word"],
+)
+def test_a_value_that_is_found_gets_no_line_about_the_folder_called_so(client, tree, name, heading):
+    (tree / "log.md").write_text(f"{heading}\n\nfixed\n")
+    (tree / name).mkdir()
+    text, failed = client.call({"names": [name], "paths": ["log.md"]})
+    assert not failed and "fixed" in text and "is read as a name here" not in text, text
+
+
+def test_a_pattern_spelled_as_a_style_flag_goes_with_style_code(client, tree):
+    (tree / "flags.py").write_text('def flags():\n    return "--names"\n')
+    text, failed = client.call({"pattern": "--names", "style": "code", "paths": ["flags.py"]})
+    assert not failed and 'return "--names"' in text, text
+
+
+def test_a_file_beside_names_that_cannot_be_looked_up_in_is_said(client, tree):
+    (tree / "Makefile").write_text("all:\n")
+    for arguments in ({"names": ["main"], "locations": ["Makefile"]}, {"names": ["main", "./Makefile"]}):
+        text = client.call(arguments)[0]
+        assert "Makefile (file type not covered)\n" in text and "all:" not in text, (arguments, text)
+
+
+def test_digits_after_a_file_in_names_are_no_line_range(client, tree, switch):
+    (tree / "Makefile").write_text("all:\n\techo make\n")
+    assert "echo make" not in client.call({"names": ["Makefile", "1", "2"], "paths": [switch]})[0]
+
+
+def test_a_dashed_or_dotted_name_stays_a_name(client, tree, tmp_path):
+    other = write(
+        tmp_path / "elsewhere",
+        {
+            "tools.sh": "my-func() {\n  :\n}\n\nmain() {\n  my-func\n}\n",
+            "more.py": "class Greeter:\n    def greet(self):\n        self.greet()\n",
+        },
+    )
+    asked = [
+        {"names": ["my-func"]},
+        {"names": ["main", "my-func"]},
+        {"names": ["Greeter.greet"]},
+        {"names": ["main", "Greeter.greet"]},
+        {"calls": ["my-func"]},
+        {"calls": ["main", "my-func"]},
+        {"calls": ["main", "Greeter.greet"]},
+    ]
+    asked = [{**arguments, "paths": [str(other)]} for arguments in asked]
+    before = [client.call(arguments) for arguments in asked]
+    assert all("== " in text or "tools.sh:6: main:" in text or "more.py:3: greet:" in text for text, _ in before), (
+        before
+    )
+    (tree / "my-func").mkdir()
+    (tree / "Greeter.greet").write_text("echo decoy\n")
+    for arguments, plain in zip(asked, before, strict=True):
+        assert client.call(arguments) == plain, arguments
+
+
+def test_a_pattern_and_a_release_are_not_files_of_the_server_folder(client, tree, tmp_path):
+    other = write(
+        tmp_path / "elsewhere",
+        {"tools.sh": "run-all() {\n  :\n}\n", "CHANGELOG.md": "# Changes\n\n## [Unreleased]\n\n- new\n"},
+    )
+    asked = [
+        {"names": ["run-*"]},
+        {"names": ["run-all", "[Unreleased]"]},
+        {"names": ["1.2.3"]},
+    ]
+    asked = [{**arguments, "paths": [str(other)]} for arguments in asked]
+    before = [client.call(arguments) for arguments in asked]
+    for name in ("run-1", "U"):
+        (tree / name).write_text("echo decoy\n")
+    for arguments, plain in zip(asked, before, strict=True):
+        assert client.call(arguments) == plain, arguments
+
+
+def test_a_value_spelled_as_a_path_is_still_one(client, tree, switch):
+    write(tree / "run", {"inside.py": "def finish():\n    return 1\n"})
+    inside = block("run/inside.py", "def finish():\n    return 1\n", 1, 2)
+    assert client.call({"names": ["finish", "./run"]}) == (inside, False)
+    assert client.call({"calls": ["finish", "./run"]})[0].startswith("readdef: no call found: finish")
+    for place in ("sample.py:3", "sample.py:CONSTANT"):
+        text, failed = client.call({"names": ["finish", place], "paths": [switch]})
+        assert not failed and "== sample.py:3-3" in text and "switch.py:1-2" in text, (place, text)
+    assert client.call({"names": ["notes.md"]}) == (block("notes.md", NOTES_MD, 1, 12), False)
 
 
 def test_the_tool_description_and_agents_text_name_patterns(client, command, tree):
@@ -1132,7 +1299,8 @@ def test_a_name_with_its_own_file_is_not_looked_up_in_paths(client, tree, name):
     (tree / "my dir").mkdir()
     (tree / "my dir" / "script").write_text("text\n")
     text = client.call({"names": [name], "paths": ["other.py"]})[0]
-    assert text.startswith(IGNORED) and "unrelated" not in text, text
+    # A FILE that is not there has its own message: no note about `paths` comes before it.
+    assert text.startswith(IGNORED) == ("script" in name) and "unrelated" not in text, text
 
 
 @pytest.mark.parametrize(
@@ -1181,7 +1349,9 @@ def test_paths_left_out_beside_an_outline_are_said(client, tree):
         assert client.call({**arguments, "paths": paths}) == (plain, False), paths
 
 
-@pytest.mark.parametrize("variable", ["READDEF_NOTE", "READDEF_OUTLINE", "READDEF_CALLS", "READDEF_PLACED"])
+@pytest.mark.parametrize(
+    "variable", ["READDEF_NOTE", "READDEF_OUTLINE", "READDEF_CALLS", "READDEF_PLACED", "READDEF_NAMED"]
+)
 @pytest.mark.parametrize("stay_alive", ["0", "1"])
 def test_variables_of_the_server_are_not_passed_on_to_readdef(command, tree, variable, stay_alive):
     client = Client(command, tree, {variable: '["sample.py"]', "READDEF_STAY_ALIVE": stay_alive})
@@ -1359,7 +1529,7 @@ def test_a_line_or_range_in_names_is_read_as_a_location(client):
         assert client.call({"names": [place], "paths": ["sample.py"]}) == client.call({"locations": [place]})
 
 
-def test_a_server_without_a_core_beside_it_runs_the_named_readdef(tree, tmp_path):
+def test_a_server_without_a_core_beside_it_says_so(tree, tmp_path):
     lone = tmp_path / "lone"
     lone.mkdir()
     for name in ("readdef_mcp.py", "readdef_start.py"):
@@ -1371,23 +1541,14 @@ def test_a_server_without_a_core_beside_it_runs_the_named_readdef(tree, tmp_path
         % (sys.executable, str(lone))
     )
     command.chmod(0o755)
-    (tmp_path / "bin").mkdir()
-    stub(tmp_path / "bin" / "named-readdef", 'echo "ran: $*"')
     done = subprocess.run([str(command), "--version"], capture_output=True, text=True, check=False, timeout=60)
     said = "readdef-mcp: cannot read the version (no core here)\n"
     assert (done.returncode, done.stdout, done.stderr) == (2, "", said)
-    client = Client(command, tree, env={"PATH": str(tmp_path / "bin"), "READDEF_BIN": "named-readdef"})
+    client = Client(command, tree)
     try:
         assert client.request("initialize", {})["result"]["serverInfo"]["version"] == "unknown"
-        for arguments, ran in (
-            ({"outline": ["sample.py"]}, "--outline sample.py"),
-            ({"names": ["greet"], "paths": ["sample.py"]}, "greet sample.py"),
-            ({"names": ["sample.py:greet"], "paths": ["."]}, "sample.py:greet"),
-            ({"names": ["sample.py:1.2.3"]}, "sample.py:1.2.3"),
-        ):
-            text, failed = client.call(arguments)
-            assert not failed, text
-            assert f"ran: {ran}\n" in text + "\n", (arguments, text)
+        text, failed = client.call({"names": ["greet"], "paths": ["sample.py"]})
+        assert failed and "no core here" in text, text
     finally:
         client.close()
 
@@ -1439,3 +1600,118 @@ def test_reading_and_searching_goes_with_calls_outline_and_style(client, extra, 
     assert not is_error
     assert text.startswith("== sample.py:6-8\n6:def greet(name):\n")
     assert has in text and lacks not in text
+
+
+def test_the_lines_around_a_line_stand_before_the_outline(client, tree):
+    (tree / "long.py").write_text("def long():\n" + "    pass\n" * 399)
+    text, failed = client.call({"locations": ["long.py:200"], "outline": ["sample.py"]})
+    assert not failed
+    assert 0 <= text.find("200:    pass") < text.find("--- outline ---"), text
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"names": ["check"], "locations": ["src/app.py:5-6"]},
+        {"names": ["check", "src/app.py:other"]},
+        {"names": ["check", "lint"]},
+        {"names": ["check", "lint"], "pattern": "return"},
+        {"names": ["check"], "paths": ["src", "check"]},
+        {"names": ["check"], "paths": [".", "Makefile"]},
+    ],
+    ids=["location", "file-name", "two", "pattern", "path", "tree"],
+)
+def test_a_definition_wins_from_a_file_of_the_same_name(client, tree, arguments):
+    write(tree, {"src/app.py": "def check():\n    return 1\n\n\ndef lint():\n    return 2\n"})
+    write(tree, {"check": "check file\n", "lint": "lint file\n", "Makefile": "make file\n"})
+    text, is_error = client.call(arguments)
+    assert not is_error and "def check()" in text, text
+    assert "check file" not in text and "lint file" not in text and "make file" not in text, text
+
+
+def test_a_release_shaped_word_that_is_not_found_says_how_to_get_the_folder(client, tree, switch):
+    in_the_way(tree, "folder", "2.0")
+    text = client.call({"names": ["finish", "2.0"], "paths": [switch]})[0]
+    assert "readdef: not found: 2.0\n" in text and told("2.0") in text and "decoy" not in text, text
+
+
+def test_a_name_found_as_a_heading_gets_no_line_about_the_folder(client, tree):
+    write(tree / "docs", {"guide.md": "# docs\n\nhow to\n"})
+    text = client.call({"names": ["docs"], "paths": ["docs/guide.md"]})[0]
+    assert "how to" in text and "read as a name" not in text, text
+
+
+def test_a_name_that_is_defined_elsewhere_says_how_to_get_the_folder(client, tree, switch, tmp_path):
+    other = write(tmp_path / "elsewhere", {"more/defs.py": "def greet():\n    pass\n"})
+    git(other, "init", "-q")
+    in_the_way(tree, "folder", "greet")
+    text = client.call({"names": ["greet", "finish"], "paths": [switch]})[0]
+    assert "readdef: not found: greet; " in text and told("greet") in text and "decoy" not in text, text
+
+
+def test_style_code_with_several_names_keeps_the_line_about_the_folder(client, tree, switch):
+    in_the_way(tree, "folder", "docs")
+    text = client.call({"names": ["finish", "docs"], "paths": [switch], "style": "code"})[0]
+    assert "def finish" in text and "readdef: not found: docs" in text and told("docs") in text, text
+    assert "decoy" not in text, text
+
+
+@pytest.mark.parametrize("pattern", ["--call-lines", "--callers"])
+def test_a_pattern_spelled_as_a_flag_leaves_the_paths_as_they_are(client, tree, pattern):
+    write(tree, {"app_main.py": f"def main():\n    return '{pattern}'\n\n\nmain()\n"})
+    text, failed = client.call({"pattern": pattern, "calls": ["main"], "paths": ["app*"]})
+    assert not failed and "no file matches" not in text and "app_main.py:5" in text, text
+
+
+@pytest.mark.parametrize("name", ["docs (old)", "a; b"])
+def test_a_name_with_punctuation_that_is_not_found_says_how_to_get_the_folder(client, tree, switch, name):
+    in_the_way(tree, "folder", name)
+    text = client.call({"names": ["finish", name], "paths": [switch]})[0]
+    assert f"readdef: not found: {name}\n" in text and told(name) in text and "decoy" not in text, text
+
+
+def test_a_name_that_is_found_gets_no_line_for_a_longer_one_that_is_not(client, tree, switch):
+    in_the_way(tree, "folder", "run")
+    text = client.call({"names": ["run", "run (deprecated)"], "paths": [switch]})[0]
+    assert "def run" in text and "readdef: not found: run (deprecated)\n" in text, text
+    assert "read as a name" not in text, text
+
+
+@pytest.mark.parametrize(("value", "name"), [("one,v1", "v1"), ("one build", "build")])
+def test_each_name_of_a_list_in_one_value_says_how_to_get_the_folder(client, tree, switch, value, name):
+    in_the_way(tree, "folder", name)
+    text = client.call({"names": [value, "finish"], "paths": [switch]})[0]
+    assert f"readdef: not found: {name}\n" in text and told(name) in text, text
+
+
+def test_a_heading_with_a_space_says_how_to_get_the_folder(client, tree):
+    in_the_way(tree, "folder", "my folder")
+    write(tree, {"CHANGELOG.md": "# Changes\n\n## 1.0\n\n- first\n"})
+    text = client.call({"names": ["my folder", "1.0"], "paths": ["CHANGELOG.md"]})[0]
+    assert told("my folder") in text and "decoy" not in text, text
+
+
+def test_the_pattern_e_keeps_style_code(client, tree):
+    write(tree, {"flags.py": 'def flag():\n    # gone with code\n    return "-e"\n'})
+    text, failed = client.call({"pattern": "-e", "style": "code", "paths": ["flags.py"]})
+    assert not failed and 'return "-e"' in text and "gone with code" not in text, text
+
+
+def test_a_name_missing_in_its_class_says_how_to_get_the_folder(client, tree, switch):
+    in_the_way(tree, "folder", "Nope.finish")
+    text = client.call({"names": ["Nope.finish", "run"], "paths": [switch]})[0]
+    assert "readdef: not found: Nope.finish" in text and told("Nope.finish") in text, text
+
+
+def test_a_dotted_heading_that_is_found_gets_no_line_about_the_folder(client, tree, switch):
+    in_the_way(tree, "folder", "Nope.finish")
+    write(tree, {"dotted.md": "## Nope.finish\n\nhow\n"})
+    text = client.call({"names": ["Nope.finish", "run"], "paths": [switch, "dotted.md"]})[0]
+    assert "how" in text and "read as a name" not in text, text
+
+
+def test_a_name_that_starts_several_headings_says_how_to_get_the_folder(client, tree):
+    in_the_way(tree, "folder", "setup")
+    write(tree, {"starts.md": "## setup one\n\na\n\n## setup two\n\nb\n"})
+    text = client.call({"names": ["setup", "other"], "paths": ["starts.md"]})[0]
+    assert "2 headings start so" in text and told("setup") in text, text

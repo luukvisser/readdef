@@ -1,4 +1,6 @@
-"""readdef-mcp's stay-alive backend, a forked worker per call, the default, and the calls side by side in both."""
+"""readdef-mcp's forked worker per call, the default, with the calls side by side, and its other way of running a call,
+a Python per call.
+"""
 
 import contextlib
 import json
@@ -20,7 +22,7 @@ pytestmark = [
     pytest.mark.skipif(not hasattr(os, "fork"), reason="the stay-alive backend needs os.fork"),
 ]
 
-SUBPROCESS = {"READDEF_STAY_ALIVE": "0"}
+PER_CALL = {"READDEF_STAY_ALIVE": "0"}
 SAMPLE_PY = '''"""Sample module."""
 
 CONSTANT = 42
@@ -106,8 +108,8 @@ SEQUENCE = [
     {"locations": ["sample.py:13"]},  # FILE:LINE
     {"names": ["greet"], "bogus": 1},  # bad use, refused by the server
     {"names": ["greet"], "paths": ["../nope/"]},  # bad use, exit 2
-    {"locations": ["sample.py:6-8"]},  # a range that is one definition: prints a tip
-    {"names": ["greet"], "paths": ["sample.py"]},  # must not print that tip
+    {"locations": ["sample.py:6-8"]},  # a range that is one definition
+    {"names": ["greet"], "paths": ["sample.py"]},
     {"locations": ["big/big.py"]},  # over the READDEF_MAX_CHARS cap
     {"names": ["greet"], "paths": ["sample.py"]},  # clean after the over-cap call
     {"locations": ["big/big.py"]},  # the same over-cap call again, identical
@@ -125,35 +127,19 @@ def run_session(command, cwd, env):
     return results, client.proc.stderr.read()
 
 
-def test_the_same_sequence_in_both_backends(command, tree):
-    plain, err_plain = run_session(command, tree, SUBPROCESS)
+def test_the_same_sequence_with_and_without_fork(command, tree):
+    plain, err_plain = run_session(command, tree, PER_CALL)
     alive, err_alive = run_session(command, tree, None)
-    # No fallback warning on stderr: the stay-alive session really ran the forked-worker backend.
+    # No fallback warning on stderr: the stay-alive session really forked its workers.
     assert err_plain == err_alive == ""
     assert alive == plain
     # The sequence means what it says, in the stay-alive session too:
     assert not alive[0][1] and "def greet(name):" in alive[0][0]
     assert not alive[2][1] and "not found" in alive[2][0]
     assert alive[5][1] and alive[6][1]  # both bad uses are tool errors
-    assert 'tip: read with {"locations": ["sample.py:6"]}' in alive[7][0]  # a call that prints a tip
-    assert "tip:" not in alive[8][0]  # and the next call does not inherit it
     assert "over 24000 characters" in alive[9][0]
-    assert "tip:" not in alive[10][0] and "def greet(name):" in alive[10][0]
+    assert "def greet(name):" in alive[10][0]
     assert alive[11] == alive[9]  # the over-cap call left nothing behind either
-
-
-def test_readdef_bin_keeps_the_subprocess_backend(command, tree):
-    # READDEF_BIN set means subprocess, also with READDEF_STAY_ALIVE=1: the named command runs, not a worker.
-    named = tree / "named-readdef"
-    named.write_text("#!/bin/sh\necho the named readdef\n")
-    named.chmod(0o755)
-    client = Client(command, tree, env={"READDEF_STAY_ALIVE": "1", "READDEF_BIN": str(named)})
-    try:
-        text, failed = client.call({"names": ["greet"]})
-    finally:
-        client.close()
-    assert not failed
-    assert "the named readdef" in text
 
 
 def _child_of(pid):
@@ -230,11 +216,11 @@ def _script_of(pid):
 
 
 def _mode_of(server, child, timeout=1.0):
-    """The backend that produced `child`: "fork" or "subprocess".
+    """How `child` was started: "fork" or "exec".
 
     A forked worker never execs, so its cmdline stays the server's own. A child of Popen shows the server's
-    cmdline only in the fork-to-exec window and then the readdef command's, so a single snapshot cannot tell
-    the two apart; watching for the exec can. Used only for fork workers, which never exec.
+    cmdline only in the fork-to-exec window and then its own, so a single snapshot cannot tell the two apart;
+    watching for the exec can.
     """
     own = _script_of(server.proc.pid)
     deadline = time.monotonic() + timeout
@@ -243,7 +229,7 @@ def _mode_of(server, child, timeout=1.0):
         if not script:
             return "gone"
         if own and script != own:
-            return "subprocess"
+            return "exec"
         time.sleep(0.005)
     return "fork"
 
@@ -359,7 +345,6 @@ import time
 
 src, tree, logdir = sys.argv[1:4]
 os.environ["READDEF_STAY_ALIVE"] = "1"
-os.environ.pop("READDEF_BIN", None)
 os.chdir(tree)
 sys.path.insert(0, src)
 
@@ -567,30 +552,29 @@ def test_the_server_forks_from_one_thread_without_a_warning(command, tree, tmp_p
 
 
 def test_a_fast_call_answers_first_while_a_slow_call_runs(command, tree, tmp_path):
-    """A slow call never delays a fast one: the fast call's reply arrives first, in both modes."""
-    for label, extra in (("subprocess", SUBPROCESS), ("fork", {})):
-        stub, hold, _pidfile = make_slow_tool(tmp_path, "fast-" + label)
-        hold.touch()
-        env = {"PATH": str(stub) + os.pathsep + os.environ["PATH"], **extra}
-        client = Client(command, tree, env=env)
-        try:
-            client.send({"names": ["f0500"], "paths": ["big"]})  # id 1: a folder search, the stub rg sleeps
-            time.sleep(0.2)
-            client.send({"names": ["greet"], "paths": ["sample.py"]})  # id 2: a named file, no rg
-            first = client.read_message()
-            second = client.read_message()
-            assert first["id"] == 2, (label, first)  # the fast call answered first
-            assert second["id"] == 1, (label, second)
-            assert not first["result"]["isError"] and "def greet(name):" in first["result"]["content"][0]["text"]
-            assert not second["result"]["isError"] and "def f0500():" in second["result"]["content"][0]["text"]
-        finally:
-            hold.unlink(missing_ok=True)
-            client.close()
+    """A slow call never delays a fast one: the fast call's reply arrives first."""
+    stub, hold, _pidfile = make_slow_tool(tmp_path, "fast")
+    hold.touch()
+    env = {"PATH": str(stub) + os.pathsep + os.environ["PATH"]}
+    client = Client(command, tree, env=env)
+    try:
+        client.send({"names": ["f0500"], "paths": ["big"]})  # id 1: a folder search, the stub rg sleeps
+        time.sleep(0.2)
+        client.send({"names": ["greet"], "paths": ["sample.py"]})  # id 2: a named file, no rg
+        first = client.read_message()
+        second = client.read_message()
+        assert first["id"] == 2, first  # the fast call answered first
+        assert second["id"] == 1, second
+        assert not first["result"]["isError"] and "def greet(name):" in first["result"]["content"][0]["text"]
+        assert not second["result"]["isError"] and "def f0500():" in second["result"]["content"][0]["text"]
+    finally:
+        hold.unlink(missing_ok=True)
+        client.close()
 
 
 def test_concurrent_replies_are_whole_and_carry_their_ids(command, tree):
-    """Replies written while calls run side by side are whole lines, each with its own request id."""
-    for label, extra in (("subprocess", SUBPROCESS), ("fork", {})):
+    """Replies to calls sent at once are whole lines, each with its own request id."""
+    for label, extra in (("per-call", PER_CALL), ("fork", {})):
         client = Client(command, tree, env=extra)
         try:
             calls = [
@@ -613,8 +597,8 @@ def test_concurrent_replies_are_whole_and_carry_their_ids(command, tree):
 
 
 def test_one_calls_timeout_does_not_affect_another(command, tree, tmp_path):
-    """One call's timeout fails only that call; the call running beside it answers normally, in both modes."""
-    for label, extra in (("subprocess", SUBPROCESS), ("fork", {})):
+    """One call's timeout fails only that call; the call sent behind it answers normally, in both modes."""
+    for label, extra in (("per-call", PER_CALL), ("fork", {})):
         stub, hold, _pidfile = make_slow_tool(tmp_path, "tmo-" + label)
         hold.touch()
         env = {"PATH": str(stub) + os.pathsep + os.environ["PATH"], "READDEF_TIMEOUT_S": "1", **extra}
@@ -622,13 +606,10 @@ def test_one_calls_timeout_does_not_affect_another(command, tree, tmp_path):
         try:
             client.send({"names": ["f0500"], "paths": ["big"]})  # id 1: the stub rg sleeps past the 1 s limit
             time.sleep(0.2)
-            client.send({"names": ["greet"], "paths": ["sample.py"]})  # id 2: fast, running beside it
-            first = client.read_message()
-            second = client.read_message()
-            assert first["id"] == 2 and not first["result"]["isError"], (label, first)
-            assert "def greet(name):" in first["result"]["content"][0]["text"]
-            assert second["id"] == 1 and second["result"]["isError"], (label, second)
-            assert "longer than 1 s" in second["result"]["content"][0]["text"]
+            client.send({"names": ["greet"], "paths": ["sample.py"]})  # id 2: fast
+            results = {m["id"]: m["result"] for m in (client.read_message(), client.read_message())}
+            assert not results[2]["isError"] and "def greet(name):" in results[2]["content"][0]["text"], label
+            assert results[1]["isError"] and "longer than 1 s" in results[1]["content"][0]["text"], label
             hold.unlink()
             text, failed = client.call({"names": ["greet"], "paths": ["sample.py"]})
             assert not failed and "def greet(name):" in text  # the server still serves
@@ -639,8 +620,8 @@ def test_one_calls_timeout_does_not_affect_another(command, tree, tmp_path):
 
 @needs_proc
 def test_one_calls_crash_does_not_affect_another(command, tree, tmp_path):
-    """One call's crash fails only that call; the call running beside it still answers, in both modes."""
-    for label, extra in (("subprocess", SUBPROCESS), ("fork", {})):
+    """One call's crash fails only that call; the other call, beside it, still answers, in both modes."""
+    for label, extra in (("per-call", PER_CALL), ("fork", {})):
         stub, hold, _pidfile = make_slow_tool(tmp_path, "crash-" + label)
         hold.touch()
         env = {"PATH": str(stub) + os.pathsep + os.environ["PATH"], **extra}
@@ -670,7 +651,7 @@ def test_one_calls_crash_does_not_affect_another(command, tree, tmp_path):
 @needs_proc
 def test_a_call_has_its_own_session(command, tree, tmp_path):
     """A call's process leads its own session, so that nothing it starts can prompt on the server's terminal."""
-    for label, extra in (("subprocess", SUBPROCESS), ("fork", {})):
+    for label, extra in (("per-call", PER_CALL), ("fork", {})):
         stub, hold, pidfile = make_slow_tool(tmp_path, "session-" + label)
         hold.touch()
         client = Client(command, tree, env={"PATH": str(stub) + os.pathsep + os.environ["PATH"], **extra})
@@ -691,37 +672,36 @@ def test_a_call_has_its_own_session(command, tree, tmp_path):
 @needs_proc
 def test_a_cancelled_call_gets_no_reply_and_leaves_no_orphans(command, tree, tmp_path):
     """A cancel notification kills that call's processes, gets no reply, and leaves nothing running."""
-    for label, extra in (("subprocess", SUBPROCESS), ("fork", {})):
-        stub, hold, pidfile = make_slow_tool(tmp_path, "cancel-" + label)
-        hold.touch()
-        env = {"PATH": str(stub) + os.pathsep + os.environ["PATH"], **extra}
-        client = Client(command, tree, env=env)
-        try:
-            client.send({"names": ["f0500"], "paths": ["big"]})  # id 1: slow
-            children = _wait_children(client.proc.pid, 1)
-            assert children, label
-            client.send_message({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1}})
-            client.send({"names": ["greet"], "paths": ["sample.py"]})  # id 2: fast, after the cancel
-            hold.unlink()
-            first = client.read_message()
-            assert first["id"] == 2, (label, first)  # no reply for the cancelled call
-            assert not first["result"]["isError"]
-            text, failed = client.call({"names": ["greet"], "paths": ["sample.py"]})
-            assert not failed and "def greet(name):" in text  # still serves; a late id-1 reply would surface here
-            pids = list(children)
-            if pidfile.exists():
-                pids.append(int(pidfile.read_text()))
-            assert _all_dead(pids), (label, pids)  # the cancelled call left nothing running
-            assert _wait_no_children(client.proc.pid), label
-        finally:
-            hold.unlink(missing_ok=True)
-            client.close()
+    stub, hold, pidfile = make_slow_tool(tmp_path, "cancel")
+    hold.touch()
+    env = {"PATH": str(stub) + os.pathsep + os.environ["PATH"]}
+    client = Client(command, tree, env=env)
+    try:
+        client.send({"names": ["f0500"], "paths": ["big"]})  # id 1: slow
+        children = _wait_children(client.proc.pid, 1)
+        assert children
+        client.send_message({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1}})
+        client.send({"names": ["greet"], "paths": ["sample.py"]})  # id 2: fast, after the cancel
+        hold.unlink()
+        first = client.read_message()
+        assert first["id"] == 2, first  # no reply for the cancelled call
+        assert not first["result"]["isError"]
+        text, failed = client.call({"names": ["greet"], "paths": ["sample.py"]})
+        assert not failed and "def greet(name):" in text  # still serves; a late id-1 reply would surface here
+        pids = list(children)
+        if pidfile.exists():
+            pids.append(int(pidfile.read_text()))
+        assert _all_dead(pids), pids  # the cancelled call left nothing running
+        assert _wait_no_children(client.proc.pid)
+    finally:
+        hold.unlink(missing_ok=True)
+        client.close()
 
 
 @needs_proc
 def test_closing_stdin_or_a_signal_leaves_no_orphans(command, tree, tmp_path):
     """End of stdin lets the calls in flight finish; a signal kills them: neither leaves anything running."""
-    for label, extra in (("subprocess", SUBPROCESS), ("fork", {})):
+    for label, extra in (("per-call", PER_CALL), ("fork", {})):
         for how in ("eof", "sigterm"):
             stub, hold, pidfile = make_slow_tool(tmp_path, f"bye-{label}-{how}")
             hold.touch()
@@ -757,7 +737,7 @@ def test_closing_stdin_or_a_signal_leaves_no_orphans(command, tree, tmp_path):
                 client.close()
 
 
-MODES = [pytest.param(SUBPROCESS, id="subprocess"), pytest.param({}, id="fork")]
+MODES = [pytest.param(PER_CALL, id="per-call"), pytest.param({}, id="fork")]
 SLOW = {"names": ["f0500"], "paths": ["big"]}  # a folder search: it runs rg
 FAST = {"names": ["greet"], "paths": ["sample.py"]}  # a named file: no rg
 
@@ -911,8 +891,9 @@ def test_calls_that_share_an_id_each_get_a_reply(command, tree, tmp_path, mode):
         client.close_stdin()
         texts = [client.read_message(), client.read_message()]
         assert [m["id"] for m in texts] == [1, 1]
-        assert "def greet(name):" in texts[0]["result"]["content"][0]["text"]
-        assert "def f0500():" in texts[1]["result"]["content"][0]["text"]
+        fast, slow = texts  # the fast one first: the calls run side by side
+        assert "def greet(name):" in fast["result"]["content"][0]["text"]
+        assert "def f0500():" in slow["result"]["content"][0]["text"]
         assert client.proc.wait(timeout=10) == 0
     finally:
         hold.unlink(missing_ok=True)
@@ -982,13 +963,13 @@ def test_a_call_that_cannot_open_its_pipes_keeps_no_file_open(command, tree, mod
     client = Client(command, tree, env=mode)
     try:
         # One call before the baseline, so that the backend's one-time setup is done: on Python 3.14, importing
-        # ctypes (for the death signal — at the preload in the fork backend, at the first call in the subprocess
-        # one) keeps the interpreter binary open, as readlink /proc/<pid>/fd/3 shows. No call's pipes stay open,
-        # so the repeated failing calls below must leave the descriptor set exactly as the baseline has it.
+        # ctypes, which the preload for forked workers does for the death signal, keeps the interpreter binary open,
+        # as readlink /proc/<pid>/fd/3 shows. No call's pipes stay open, so the repeated failing calls below must
+        # leave the descriptor set exactly as the baseline has it.
         client.call(FAST)
         used = {int(fd) for fd in os.listdir(f"/proc/{client.proc.pid}/fd")}
         free = [fd for fd in range(64) if fd not in used]
-        # Room for three more descriptors: the first of a call's two pipes, not the second.
+        # Room for three more descriptors: the first of a call's pipes, not the second.
         _soft, hard = resource.prlimit(client.proc.pid, resource.RLIMIT_NOFILE)
         resource.prlimit(client.proc.pid, resource.RLIMIT_NOFILE, (free[2] + 1, hard))
         for _ in range(3):
@@ -1009,7 +990,7 @@ def test_a_value_that_no_program_can_take_is_refused_alike_and_keeps_no_file_ope
         {"pattern": "a\0b"},
     ]
     answers = []
-    for mode in (SUBPROCESS, {}):
+    for mode in (PER_CALL, {}):
         client = Client(command, tree, env=mode)
         try:
             client.call(FAST)
@@ -1046,16 +1027,19 @@ def test_a_cancel_right_behind_its_call_ends_it(command, tree, tmp_path, mode):
 
 
 @needs_proc
-def test_a_signal_while_a_call_is_being_ended_leaves_no_process(command, tree, tmp_path):
-    # A READDEF_BIN program that ignores SIGTERM holds the server in the grace period before the kill. Its child does
-    # not die with the server: only the kill of the whole group ends it.
-    program, pidfile = tmp_path / "program", tmp_path / "program.pid"
-    program.write_text(f"#!/bin/sh\ntrap '' TERM\nsleep 30 &\necho $! > {shlex.quote(str(pidfile))}\nwait\n")
-    program.chmod(0o755)
-    client = Client(command, tree, env={"READDEF_BIN": str(program)})
+@pytest.mark.parametrize("mode", MODES)
+def test_a_signal_while_a_call_is_being_ended_leaves_no_process(command, tree, tmp_path, mode):
+    # A stopped worker takes no SIGTERM, which holds the server in the grace period before the kill. The sleep of the
+    # call's rg ignores SIGTERM and does not die with the server: only the kill of the whole group ends it.
+    stub, pidfile = tmp_path / "stub", tmp_path / "sleep.pid"
+    stub.mkdir()
+    (stub / "rg").write_text(f"#!/bin/sh\ntrap '' TERM\nsleep 30 &\necho $! > {shlex.quote(str(pidfile))}\nwait\n")
+    (stub / "rg").chmod(0o755)
+    client = Client(command, tree, env=stubbed(stub, mode))
     try:
-        client.send({"names": ["run"]})
+        client.send(SLOW)
         assert _wait_file(pidfile)
+        os.kill(_wait_child(client.proc.pid), signal.SIGSTOP)
         client.send_message({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1}})
         time.sleep(0.1)
         client.proc.send_signal(signal.SIGTERM)
@@ -1066,6 +1050,137 @@ def test_a_signal_while_a_call_is_being_ended_leaves_no_process(command, tree, t
         if pidfile.exists() and pidfile.read_text().strip():
             with contextlib.suppress(ProcessLookupError):
                 os.kill(int(pidfile.read_text()), signal.SIGKILL)
+
+
+@needs_proc
+@pytest.mark.parametrize("how", ["cancel", "timeout"])
+@pytest.mark.parametrize("mode", MODES)
+def test_an_ended_call_kills_what_ignores_sigterm(command, tree, tmp_path, mode, how):
+    stub, pidfile = tmp_path / "stub", tmp_path / "sleep.pid"
+    stub.mkdir()
+    # An rg that ignores SIGTERM, as does its sleep.
+    script = "#!/bin/sh\ntrap '' TERM\nsleep 30 &\necho $! > %s\nwait\n" % shlex.quote(str(pidfile))
+    (stub / "rg").write_text(script)
+    (stub / "rg").chmod(0o755)
+    extra = {"READDEF_TIMEOUT_S": "2"} if how == "timeout" else {}
+    client = Client(command, tree, env=stubbed(stub, mode, **extra))
+    try:
+        client.send(SLOW)
+        assert _wait_file(pidfile)
+        if how == "cancel":
+            client.send_message({"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": 1}})
+        else:
+            assert "longer than 2 s" in client.read_reply()[0]
+        assert _all_dead([int(pidfile.read_text())])
+    finally:
+        discard(client)
+        if pidfile.exists() and pidfile.read_text().strip():
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(int(pidfile.read_text()), signal.SIGKILL)
+
+
+# The server in argv[1] with every signal to another process refused, as a security module can.
+REFUSING = """
+import os, sys
+sys.path.insert(0, sys.argv.pop(1))
+import readdef_start
+
+kill = os.kill
+
+
+def refuse(pid, signum):
+    if pid != os.getpid():
+        raise PermissionError(1, "Operation not permitted")
+    kill(pid, signum)
+
+
+os.kill = os.killpg = refuse
+sys.exit(readdef_start.mcp())
+"""
+
+
+@needs_proc
+def test_a_refused_kill_holds_up_no_request_and_leaves_no_zombie(tree, tmp_path):
+    stub, hold, pidfile = make_slow_tool(tmp_path, "stub", seconds=8)
+    hold.touch()
+    env = stubbed(stub, {}, READDEF_TIMEOUT_S="1")
+    client = Client([sys.executable, "-c", REFUSING, str(ROOT / "src")], tree, env=env)
+    try:
+        started = time.monotonic()
+        client.send(SLOW)
+        assert _wait_file(pidfile)
+        assert "longer than 1 s" in client.read_reply()[0]
+        assert client.request("ping")["result"] == {}
+        assert time.monotonic() - started < 5  # the limit and two grace times, not the 8 s of the call
+        assert _wait_child(client.proc.pid) is not None  # the worker runs on
+        hold.unlink()  # its later runs of rg do not sleep
+        assert _wait_no_children(client.proc.pid, timeout=20)  # and is reaped once it ends
+    finally:
+        hold.unlink(missing_ok=True)
+        discard(client)
+
+
+@needs_proc
+@pytest.mark.parametrize("how", ["lines", "batch"])
+@pytest.mark.parametrize("mode", MODES)
+def test_cancels_that_arrive_together_share_one_wait(tree, tmp_path, mode, how):
+    stub, pids = tmp_path / "stub", tmp_path / "pids"
+    stub.mkdir()
+    (stub / "rg").write_text(f"#!/bin/sh\necho $$ >> {shlex.quote(str(pids))}\nexec sleep 8\n")
+    (stub / "rg").chmod(0o755)
+    client = Client([sys.executable, "-c", REFUSING, str(ROOT / "src")], tree, env=stubbed(stub, mode))
+    try:
+        assert client.proc.stdin
+        for ident in (101, 102, 103):
+            params = {"name": "read", "arguments": SLOW}
+            client.send_message({"jsonrpc": "2.0", "id": ident, "method": "tools/call", "params": params})
+        deadline = time.monotonic() + 20
+        while not pids.exists() or len(pids.read_text().split()) < 3:
+            assert time.monotonic() < deadline, "the three calls did not start"
+            time.sleep(0.02)
+        cancels = [
+            {"jsonrpc": "2.0", "method": "notifications/cancelled", "params": {"requestId": ident}}
+            for ident in (101, 102, 103)
+        ]
+        text = json.dumps(cancels) + "\n" if how == "batch" else "".join(json.dumps(c) + "\n" for c in cancels)
+        started = time.monotonic()
+        client.proc.stdin.write(text)  # one write: the server reads them together
+        assert client.request("ping")["result"] == {}
+        assert time.monotonic() - started < 2.2  # two grace times once, not once for each of the three
+    finally:
+        discard(client)
+        for pid in pids.read_text().split() if pids.exists() else []:
+            with contextlib.suppress(ProcessLookupError):
+                os.kill(int(pid), signal.SIGKILL)
+
+
+@pytest.mark.skipif(not hasattr(os, "waitid"), reason="needs os.waitid")
+@pytest.mark.parametrize(("command_line", "late"), [(["echo", "done"], False), (["yes"], True)])
+def test_a_call_past_its_limit_is_read_to_its_end_before_it_counts_as_late(monkeypatch, command_line, late):
+    # As after a wait in end(): the limit has passed, and what the call wrote still sits in its pipes. One that keeps
+    # writing is late all the same.
+    monkeypatch.syspath_prepend(str(ROOT / "src"))
+    import readdef_mcp  # noqa: PLC0415 - here: from the folder added above
+
+    loop = readdef_mcp._Loop(None)  # ty: ignore[invalid-argument-type]  # no call is started, no core is used
+    call = readdef_mcp._Call(1, {}, 0)
+    with subprocess.Popen(command_line, stdout=subprocess.PIPE, stderr=subprocess.PIPE) as proc:
+        assert proc.stdout and proc.stderr
+        call.pid = proc.pid
+        loop.calls.append(call)
+        loop.watch(call, os.dup(proc.stdout.fileno()), "out")
+        loop.watch(call, os.dup(proc.stderr.fileno()), "err")
+        if not late:
+            os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOWAIT)  # ended, and left for the loop to reap
+        try:
+            loop.expire()
+        finally:
+            loop.drop(call)
+            loop.selector.close()
+            proc.kill()
+    reply = json.loads(loop.unsent)["result"]
+    assert reply["isError"] == late
+    assert ("longer than" if late else "done") in reply["content"][0]["text"]
 
 
 @needs_proc
@@ -1089,7 +1204,7 @@ def test_only_zero_turns_stay_alive_off(command, tree, tmp_path, value):
 
 
 @pytest.mark.parametrize("mode", MODES)
-def test_an_upgrade_on_disk_takes_effect_in_a_running_server(tmp_path, tree, mode):
+def test_an_upgrade_on_disk_asks_to_restart_a_running_server(tmp_path, tree, mode):
     source = tmp_path / "src"
     shutil.copytree(ROOT / "src", source, ignore=shutil.ignore_patterns("__pycache__"))
     client = Client(install(tmp_path / "bin", source) / "readdef-mcp", tree, env=mode)
@@ -1097,22 +1212,24 @@ def test_an_upgrade_on_disk_takes_effect_in_a_running_server(tmp_path, tree, mod
         assert "def greet(name):" in client.call(FAST)[0]
         core = source / "readdef_core.py"
         upgraded = tmp_path / "upgraded.py"
-        upgraded.write_text(core.read_text(encoding="utf-8") + '\ndef cli():\n    print("upgraded")\n    sys.exit()\n')
+        upgraded.write_text(core.read_text(encoding="utf-8"), encoding="utf-8")
         os.replace(upgraded, core)  # as an installer does: a new file in its place
-        assert [client.call(FAST) for _ in range(2)] == [("upgraded\n", False)] * 2
+        said = "readdef: upgraded since this MCP server started: restart the readdef MCP server"
+        assert [client.call(FAST) for _ in range(2)] == [(said, True)] * 2
+        assert client.request("ping")["result"] == {}
     finally:
         client.close()
 
 
-def test_a_core_that_cannot_be_imported_leaves_the_subprocess_backend(tmp_path, tree):
+def test_a_core_that_cannot_be_imported_leaves_a_python_per_call(tmp_path, tree):
     source = tmp_path / "src"
     shutil.copytree(ROOT / "src", source, ignore=shutil.ignore_patterns("__pycache__"))
     (source / "readdef_core.py").write_text("raise ImportError('broken')\n")
     client = Client(install(tmp_path / "bin", source) / "readdef-mcp", tree)
     try:
         text, failed = client.call({"names": ["greet"]})
-        assert failed and "ImportError: broken" in text  # of the command, which the server started
+        assert failed and "ImportError: broken" in text  # of the Python that the server started for the call
     finally:
         client.close()
     assert client.proc.stderr is not None
-    assert "cannot stay alive (broken); running readdef per call" in client.proc.stderr.read()
+    assert "cannot stay alive (broken); starting a Python per call" in client.proc.stderr.read()

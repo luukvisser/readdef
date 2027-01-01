@@ -55,7 +55,7 @@ sources = ["src"]
 
 [tool.hatch.build.targets.sdist]
 include = [
-    "/src", "/tests", "/docs", "/benchmarks",
+    "/src", "/tests", "/docs", "/benchmarks", "/examples",
     "/CHANGELOG.md", "/CONTRIBUTING.md", "/SECURITY.md", "/AGENTS.md", "/CLAUDE.md", "/uv.lock",
 ]
 

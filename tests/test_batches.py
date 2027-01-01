@@ -130,7 +130,7 @@ def test_a_closed_pipe_ends_it_without_a_traceback(tmp_path):
     )
     assert proc.stdout is not None and proc.stderr is not None
     try:
-        assert proc.stdout.readline() == b"== big.py:1-9001\n"
+        assert proc.stdout.readline() == b"== big.py:1-1040\n"
         proc.stdout.close()
         assert proc.stderr.read() == b""
         proc.wait(timeout=60)

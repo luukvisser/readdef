@@ -16,6 +16,7 @@ from helpers import (
     UNSEARCHABLE,
     WANTED,
     answer,
+    assert_next_is_new,
     block,
     capped,
     core,
@@ -54,13 +55,20 @@ THREE = of_lines("one", 10) + of_lines("two", 40) + of_lines("three", 5)
 
 @pytest.mark.parametrize(
     "args",
-    [("one,two,three", "a.py"), ("a.py:1", "a.py:11", "a.py:51"), ("a.py:1-10,11-50,51-55",), ("-e", "def |a = ")],
+    [("one,two,three", "a.py"), ("a.py:1-10,11-50,51-55",), ("-e", "def |a = ")],
 )
 def test_a_block_that_does_not_fit_is_named_and_a_smaller_one_after_it_is_printed(tmp_path, args, monkeypatch):
     (tmp_path / "a.py").write_text(THREE)
     note = "readdef: over 1000 characters; not printed, read next: a.py:11-50\n"
     code, out = capped(*args, cwd=tmp_path, cap=1000, monkeypatch=monkeypatch)
     assert (code, out) == (0, block("a.py", THREE, 1, 10) + block("a.py", THREE, 51, 55) + note)
+
+
+def test_the_line_asked_for_of_a_block_that_does_not_fit_is_printed(tmp_path, monkeypatch):
+    (tmp_path / "a.py").write_text(THREE)
+    code, out = capped("a.py:1", "a.py:11", "a.py:51", cwd=tmp_path, cap=1000, monkeypatch=monkeypatch)
+    assert code == 0 and {"1", "11", "51"} <= {line.partition(":")[0] for line in out.splitlines()}, out
+    assert_next_is_new(out)
 
 
 def test_the_line_that_names_the_rest_counts_in_the_cap(tmp_path, monkeypatch):
@@ -142,7 +150,7 @@ def test_one_definition_over_the_cap_is_cut_and_the_next_calls_give_every_line_o
     (tmp_path / "a.py").write_text(source)
     code, out = capped("long", cwd=tmp_path, cap=2000, monkeypatch=monkeypatch)
     said = re.search(r"\nreaddef: over 2000 characters; cut after line (\d+); not printed, read next: (.*)\n$", out)
-    assert code == 0 and said and out.startswith("== a.py:1-200\n1:def long():\n")
+    assert code == 0 and said and out.startswith("== a.py:1-%s\n1:def long():\n" % said[1])
     assert said[2] == "a.py:%d-200" % (int(said[1]) + 1)
     assert followed("long", cwd=tmp_path, cap=2000, monkeypatch=monkeypatch) == numbered("a.py", source)
 
@@ -150,7 +158,7 @@ def test_one_definition_over_the_cap_is_cut_and_the_next_calls_give_every_line_o
 def test_a_range_inside_a_function_is_not_widened_to_the_function(tmp_path):
     source = of_lines("long", 100)
     (tmp_path / "a.py").write_text(source)
-    said = "readdef: long runs from 1 to 100\n"  # over 60 lines: no tip with the command that prints it whole
+    said = "readdef: long runs 1-100\n"
     assert answer("a.py:40-100", cwd=tmp_path) == (0, block("a.py", source, 40, 100) + said)
 
 
@@ -193,7 +201,7 @@ def test_a_cap_that_is_no_positive_integer_exits_2(tmp_path, value, monkeypatch)
 def test_messages_are_printed_before_blocks_over_the_cap_and_the_exit_code_stays(tmp_path, monkeypatch):
     (tmp_path / "a.py").write_text(of_lines("one", 30))
     code, out = capped("one,absent", "a.py", cwd=tmp_path, cap=1000, monkeypatch=monkeypatch)
-    assert code == 0 and out.startswith("readdef: not found: absent\n== a.py:1-30\n")
+    assert code == 0 and out.startswith("readdef: not found: absent\n== a.py:1-16\n")
 
 
 def test_many_messages_are_bounded_and_leave_half_to_the_blocks(tmp_path, monkeypatch):
@@ -317,9 +325,9 @@ NESTED = (
 @pytest.mark.parametrize(
     ("asked", "named"),
     [
-        ("5-13", ["inner runs from 4 to 6"]),  # it ends inside last() too, which is finished
-        ("5-6", ["inner runs from 4 to 6", "outer runs from 2 to 7"]),
-        ("7-10", ["outer runs from 2 to 7"]),
+        ("5-13", ["inner runs 4-6"]),  # it ends inside last() too, which is finished
+        ("5-6", ["inner runs 4-6", "outer runs 2-7"]),
+        ("7-10", ["outer runs 2-7"]),
         ("9-10", []),
         ("1-8", []),
     ],
@@ -384,10 +392,8 @@ def test_a_quote_after_a_backslash_in_an_ansi_c_string_of_bash_stays_in_it(tmp_p
 def test_a_folder_called_minus_is_a_folder_and_not_the_input(tmp_path, how):
     (tmp_path / "-").mkdir()
     (tmp_path / "-" / "a.py").write_bytes(DEFINITION)
-    # With -e the pattern is a bare defined name and nothing but its definition is found: the name form is tipped,
-    # naming the block's file (./- so the leading dash is not read as an option).
-    tip_line = "tip: readdef plain ./-/a.py\n" if how[0] == "-e" else ""
-    assert answer(*how, cwd=tmp_path) == (0, block("./-/a.py", DEFINITION.decode(), 1, 2) + tip_line)
+    # ./- so the leading dash of the block's file is not read as an option.
+    assert answer(*how, cwd=tmp_path) == (0, block("./-/a.py", DEFINITION.decode(), 1, 2))
     assert answer("-/a.py:1", cwd=tmp_path) == (0, block("./-/a.py", DEFINITION.decode(), 1, 2))
 
 
@@ -457,7 +463,7 @@ def test_the_note_of_replaced_characters_is_short_and_of_printed_lines_only(tmp_
 
 
 def test_the_note_of_replaced_characters_says_nothing_of_a_block_that_is_left_out(tmp_path, monkeypatch):
-    (tmp_path / "a.txt").write_bytes(b"one \xe9\n" * 3)
+    (tmp_path / "a.txt").write_bytes((b"one " * 12 + b"\xe9\n") * 3)
     (tmp_path / "b.txt").write_bytes((b"x" * 100 + b" \xe9\n") * 40)
     code, out = capped("a.txt", "b.txt", cwd=tmp_path, cap=1000, monkeypatch=monkeypatch)
     assert code == 0 and bad_lines(out)[1] == [("a.txt", "1-3")] and "read next: b.txt:1-40\n" in out, out
@@ -529,8 +535,6 @@ def test_what_the_paths_have_of_a_name_stays_beside_where_it_is_defined(tmp_path
     expected = f"readdef: not found: wanted; {said}defined at other/b.py:1 (outside the given paths)\n{lines}"
     header = " (not found: wanted; showing wanted, outside the given paths)\n"
     expected += block("other/b.py", WANTED, 1, 2).replace("\n", header, 1)
-    if said.startswith("near:"):  # the misspelled name gets the full command with the suggestion in its place
-        expected += "tip: readdef Wanted sub\n"
     assert answer("wanted", "sub", cwd=tmp_path) == (0 if lines else 1, expected)
 
 
@@ -659,7 +663,7 @@ def test_the_runs_of_replaced_lines_are_not_gone_through_for_each_line_of_a_cut_
     module.line_spans = counted
     monkeypatch.chdir(tmp_path)
     monkeypatch.setenv("READDEF_MAX_CHARS", "24000")
-    assert module.answer(["a.txt"]) == 0
+    assert module.answer(module.Request(["a.txt"])) == 0
     printed = len(re.findall(r"(?m)^\d+:", capsys.readouterr().out))
     assert printed > 2000 and sum(handled) < 30 * 6000, (printed, sum(handled))
 
@@ -673,14 +677,14 @@ METHODS = (
 )
 
 
-RUNS = "readdef: outer runs from 1 to 243\n"
+RUNS = "readdef: outer runs 1-243\n"
 
 
 @pytest.mark.parametrize("cap", [700, 1200])
 def test_what_a_range_says_is_no_member_of_a_list_that_is_cut(tmp_path, monkeypatch, cap):
     (tmp_path / "n.py").write_text(METHODS)
     out = answer("n.py:2", "n.py:2-2", cwd=tmp_path)[1]
-    assert out.endswith("n.py:241 m119\n" + RUNS)  # outer is over 60 lines: no tip
+    assert out.endswith("n.py:241 m119\n" + RUNS)  # outer is over 60 lines
     out = capped("n.py:2", "n.py:2-2", cwd=tmp_path, cap=cap, monkeypatch=monkeypatch)[1]
     said = re.search(r"lines of the list of members left out: (\d+), of the class n\.py:2-242", out)
     assert said and int(said[1]) == 120 - len(re.findall(r"(?m)^n\.py:\d+ m\d+$", out)), out
@@ -689,7 +693,7 @@ def test_what_a_range_says_is_no_member_of_a_list_that_is_cut(tmp_path, monkeypa
 
 def test_what_a_range_says_is_said_when_the_cap_takes_the_list_of_members(tmp_path, monkeypatch):
     (tmp_path / "n.py").write_text(METHODS)
-    (tmp_path / "a.txt").write_text("one\n" * 3)
+    (tmp_path / "a.txt").write_text(("one " * 12 + "\n") * 3)
     out = capped("a.txt:1-3", "n.py:2", "n.py:2-2", cwd=tmp_path, cap=900, monkeypatch=monkeypatch)[1]
     assert RUNS in out and "read next: n.py:2\n" in out and " m0\n" not in out, out
 
@@ -787,20 +791,29 @@ def test_two_dollars_before_a_quote_of_bash_start_no_ansi_c_string(tmp_path):
     assert answer("plain", cwd=tmp_path) == (0, block("a.sh", source, 3, 6))
 
 
-@pytest.mark.parametrize("asked", [2500, 3000])
-def test_a_line_far_down_a_huge_function_is_printed_with_its_head(tmp_path, asked):
-    source = "def huge():\n" + "".join("    value_%d = %d\n" % (n, n) for n in range(2, 3001))
-    (tmp_path / "a.py").write_text(source)
+# At most 250 lines, too long for one call.
+WIDE = "def huge():\n" + "".join("    value_%d = %d  # %s\n" % (n, n, "x" * 150) for n in range(2, 251))
+
+
+@pytest.mark.parametrize("asked", [200, 250])
+def test_a_line_past_where_a_huge_function_is_cut_gets_the_lines_around_it_alone(tmp_path, asked):
+    (tmp_path / "a.py").write_text(WIDE)
     code, out = answer("a.py:%d" % asked, cwd=tmp_path)
-    assert code == 0 and out.startswith("== a.py:1-3000 excerpt, whole: a.py:1-3000\n1:def huge():\n"), out[:200]
-    assert f"\n{asked}:    value_{asked} = {asked}\n" in out and "\n...\n" in out and len(out) < 8000, len(out)
+    # Not also the start of the function, which was not asked for.
+    assert code == 0 and out.startswith(f"== a.py:{asked - 40}-{min(asked + 40, 250)}\n"), out[:200]
+    assert f"\n{asked}:    value_{asked} = {asked}  #" in out and "read next: a.py:1-" in out, out[-200:]
+
+
+def test_a_name_asked_with_a_line_past_the_cut_still_prints_its_start(tmp_path):
+    (tmp_path / "a.py").write_text(WIDE)
+    code, out = answer("huge", "a.py:200", cwd=tmp_path)
+    assert code == 0 and "\n1:def huge():\n" in out and "\n200:" in out, out[:200]
 
 
 def test_a_line_near_the_top_of_a_huge_function_prints_it_from_the_top_as_far_as_fits(tmp_path):
-    source = "def huge():\n" + "".join("    value_%d = %d\n" % (n, n) for n in range(2, 3001))
-    (tmp_path / "a.py").write_text(source)
-    code, out = answer("a.py:100", cwd=tmp_path)
-    assert code == 0 and "excerpt" not in out and "\n500:" in out and "cut after line" in out, out[-200:]
+    (tmp_path / "a.py").write_text(WIDE)
+    code, out = answer("a.py:20", cwd=tmp_path)
+    assert code == 0 and "excerpt" not in out and "\n100:" in out and "cut after line" in out, out[-200:]
 
 
 @pytest.mark.parametrize("cap", [1500, 4000])
@@ -856,3 +869,46 @@ def test_the_lines_to_read_next_are_a_short_list_and_the_hits_beyond_it_are_coun
     spots = named[1].split(",")
     assert spots[0] == f"{2 * printed + 1}-{2 * printed + 1}"
     assert printed + len(spots) + int(named[2]) == 3000
+
+
+def test_lines_given_by_number_take_the_room_before_names(tmp_path, monkeypatch):
+    (tmp_path / "a.py").write_text(of_lines("aaa", 30) + of_lines("zzz", 30))
+    code, out = capped("aaa", "a.py:31-60", cwd=tmp_path, cap=2500, monkeypatch=monkeypatch)
+    assert code == 0 and "== a.py:31-60\n" in out and "def aaa" not in out, out
+    assert "read next: a.py:1-30" in out, out
+
+
+def test_names_take_the_room_in_the_order_asked(tmp_path, monkeypatch):
+    (tmp_path / "a.py").write_text(of_lines("aaa", 30) + of_lines("zzz", 30))
+    code, out = capped("zzz", "aaa", "a.py", cwd=tmp_path, cap=2500, monkeypatch=monkeypatch)
+    assert code == 0 and "== a.py:31-60\n" in out and "def aaa" not in out, out
+
+
+def test_the_lines_asked_take_the_room_before_the_end_of_their_definition(tmp_path, monkeypatch):
+    (tmp_path / "a.py").write_text(of_lines("aaa", 30) + of_lines("zzz", 60))
+    code, out = capped("aaa", "a.py:31-45", cwd=tmp_path, cap=2600, monkeypatch=monkeypatch)
+    assert code == 0 and "== a.py:31-45\n" in out and "45:" in out and "46:" not in out, out
+    assert "def aaa" in out and "read next: a.py:46-90" in out, out
+    code, out = capped("a.py:31-45", cwd=tmp_path, cap=8000, monkeypatch=monkeypatch)
+    assert code == 0 and "90:" in out and "read next" not in out, out
+
+
+@pytest.mark.parametrize(("asked", "cap"), [(("t.py:1-10", "t.py:5-"), 4000), (("aaa", "t.py:61-", "t.py"), 4000)])
+def test_an_open_range_is_asked_up_to_its_end(tmp_path, monkeypatch, asked, cap):
+    (tmp_path / "t.py").write_text(of_lines("aaa", 40) + of_lines("zzz", 60))
+    code, out = capped(*asked, cwd=tmp_path, cap=cap, monkeypatch=monkeypatch)
+    assert code == 0 and re.search(r"(?m)^61:", out), out[-300:]
+
+
+def test_a_long_class_asked_first_keeps_its_place(tmp_path, monkeypatch):
+    methods = "".join("    def m%d(self):\n        pass\n" % n for n in range(100))
+    (tmp_path / "a.py").write_text("class Long:\n" + methods + of_lines("other", 40))
+    code, out = capped("Long", "other", "a.py", cwd=tmp_path, cap=2500, monkeypatch=monkeypatch)
+    assert code == 0 and "readdef: Long runs to line 201" in out and "def other" not in out, out
+
+
+def test_a_block_that_does_not_fit_is_printed_in_part_when_the_output_is_nearly_empty(tmp_path, monkeypatch):
+    (tmp_path / "a.py").write_text(of_lines("one", 700))
+    (tmp_path / "b.py").write_text(of_lines("two", 3))
+    code, out = capped("a.py:1-700", "b.py:1-3", cwd=tmp_path, monkeypatch=monkeypatch)
+    assert code == 0 and len(out) > 20_000 and "read next: a.py:" in out, out[-300:]

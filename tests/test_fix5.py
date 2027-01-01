@@ -384,7 +384,8 @@ def test_a_relative_file_that_two_folders_of_paths_have_is_not_guessed(tmp_path)
     try:
         paths = [str(tmp_path / "one"), str(tmp_path / "two")]
         text, failed = client.call({"locations": ["src/core.py:1-2"], "paths": paths})
-        assert failed and "no such file or directory: src/core.py" in text, text
+        found = ", ".join(str(tmp_path / folder / "src/core.py") for folder in ("one", "two"))
+        assert failed and text == f"readdef: several files src/core.py: {found}; give one by its path\n", text
     finally:
         client.close()
 

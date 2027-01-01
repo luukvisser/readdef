@@ -22,7 +22,7 @@ repository below the searched folder it may not count, which shows more than git
 
 ## Programs it starts
 
-readdef starts `ast-grep`, `rg` and, for `REF:path`, `git`. Each runs only from a folder that `PATH` gives as an
+readdef starts `ast-grep`, `rg` and, for `REF:path` and `--outline A..B`, `git`. Each runs only from a folder that `PATH` gives as an
 absolute path, so a program of that name in the working folder or in a searched one does not run, unless `PATH` names
 that folder so. The `ast-grep` installed with readdef, beside the command, comes first.
 
@@ -72,16 +72,18 @@ ast-grep walks itself is not split: the line names it, and readdef exits with 2.
 A worker forked from the server keeps readdef_core imported, its patterns compiled and its imports loaded. It runs the
 same code with the same limit, environment and cleanup as the command.
 
-The server starts the `readdef` command for each call instead (the one installed beside it, or else the one on `PATH`):
-
-- with `READDEF_STAY_ALIVE=0`;
-- with `READDEF_BIN`, which names the readdef to run;
-- without `os.fork` (Windows);
-- when readdef_core cannot be imported, with a warning on stderr;
-- from the first call that finds readdef_core.py replaced on disk, as by an upgrade, so that the new readdef runs
-  without a restart of the server.
+Where the server does not fork, it starts a Python for each call, which runs the request that the server read: with
+`READDEF_STAY_ALIVE=0`, without `os.fork` (Windows), and when readdef_core cannot be imported, with a warning on stderr.
+Once readdef_core.py is replaced on disk, as by an upgrade, every call is answered with the request to restart the
+server, whose own code is still that from before.
 
 A client that does not read its replies stalls no call. A call is ended with `SIGTERM`, on which readdef removes its
-temporary folder; what still runs half a second later is killed. A server killed with `SIGKILL` cannot do this: on Linux
-its readdef processes or workers and their `ast-grep` die with it, but an `rg` or `git` that one of them had started
-runs until it ends by itself, and a temporary folder stays behind. The server is a single thread and forks only from it.
+temporary folder; what still runs half a second later is killed and waited for another half second, 1.0 s in total.
+Windows has no such signal: `taskkill` ends the call with everything it started, and its temporary folder stays
+behind; the wait there is 2.5 s at most. A process that outlives the wait is reaped later. A server killed with `SIGKILL` cannot do any of
+this: on Linux its workers, or the Python it started for a call, and their `ast-grep` die with it, but an `rg` or `git`
+that one of them had started runs until it ends by itself, and a temporary folder stays behind. Elsewhere its calls run
+until they end by themselves.
+
+A server that forks is a single thread and forks only from it. One that does not uses threads to wait on stdin, stdout
+and the calls' pipes, as Windows cannot watch pipes with a selector.

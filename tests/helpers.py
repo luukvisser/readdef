@@ -7,6 +7,7 @@ import io
 import json
 import os
 import pathlib
+import re
 import shlex
 import shutil
 import subprocess
@@ -396,14 +397,16 @@ def crashing(folder, log, die=KILLED, only=".*"):
     )
 
 
-def answer(*args, cwd, process=False, module=None):
+def answer(*args, cwd, process=False, module=None, **words):
     """(exit code, stdout) of a run that must leave stderr empty.
 
     It runs in this process, with a new core() and with what it changes put back, or with `process` in one of its own,
     for what needs that: the start file, signals, a crash, a limit or the encoding of the output. `module`, a core() of
-    the caller, takes the place of the new one, for calls that follow one another in it.
+    the caller, takes the place of the new one, for calls that follow one another in it. `words` are those of Request
+    beside the arguments, as readdef-mcp passes them.
     """
     if process:
+        assert not words
         done = readdef(*args, cwd=cwd)
         assert done.stderr == ""
         return done.returncode, done.stdout
@@ -414,7 +417,8 @@ def answer(*args, cwd, process=False, module=None):
     # tempfile reads TMPDIR once in a process.
     with contextlib.chdir(cwd), mock.patch.dict(os.environ), mock.patch.object(tempfile, "tempdir", None):
         with contextlib.redirect_stdout(out), contextlib.redirect_stderr(said):
-            code = module.dispatch([str(arg) for arg in args])
+            argv = [str(arg) for arg in args]
+            code = module.answer(module.Request(argv, **words)) if words else module.dispatch(argv)
         out.flush()
     assert said.getvalue() == ""
     return code, io.TextIOWrapper(io.BytesIO(written.getvalue()), encoding="utf-8").read()
@@ -564,3 +568,25 @@ class Client:
         with contextlib.suppress(OSError):
             self.close_stdin()
         self.proc.wait(timeout=10)
+
+
+def printed_numbers(out, name):
+    """The line numbers that the blocks of the file `name` print in `out`."""
+    numbers, of = [], None
+    for line in out.splitlines():
+        if line.startswith("== "):
+            of = line[3:].split(":")[0].split(" ")[0]
+        elif of == name and (number := line.partition(":")[0]).isdigit():
+            numbers.append(int(number))
+    return numbers
+
+
+def assert_next_is_new(out):
+    """What `out` names to read next is not printed in it, and no line is named twice."""
+    for calls in re.findall(r"read next: (.*)$", out, re.MULTILINE):
+        for name, spans in re.findall(r"(\S+?):([\d,-]+)", calls):
+            named = [
+                n for span in spans.split(",") for n in range(int(span.split("-")[0]), int(span.split("-")[-1]) + 1)
+            ]
+            assert len(named) == len(set(named)), out
+            assert not set(named) & set(printed_numbers(out, name)), out

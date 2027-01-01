@@ -415,13 +415,13 @@ def test_a_program_that_only_the_working_folder_has_is_not_found(tmp_path, entry
 
 
 @pytest.mark.skipif(os.name != "posix", reason="scripts stand in for the programs")
-def test_the_server_does_not_start_a_named_readdef_from_the_working_folder(tmp_path):
+def test_a_python_per_call_starts_no_program_of_the_working_folder(tmp_path):
     bindir = install(tmp_path / "installed")
     project = tmp_path / "project"
     project.mkdir()
     (project / "a.py").write_bytes(DEFINITION)
     ran = plant(project)
-    env = {"PATH": os.pathsep.join((".", str(bindir), os.environ["PATH"])), "READDEF_BIN": "readdef"}
+    env = {"PATH": os.pathsep.join((".", str(bindir), os.environ["PATH"])), "READDEF_STAY_ALIVE": "0"}
     client = Client(bindir / "readdef-mcp", project, env)
     try:
         text, failed = client.call({"names": ["plain"]})

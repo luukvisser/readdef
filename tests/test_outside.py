@@ -11,7 +11,7 @@ from test_narrow import FORMS, USES
 MISS = "readdef: not found: wanted\n"
 LINE = "readdef: not searched outside the paths: %s\n"
 LARGE = LINE % "a file holding it is too large"
-MANY = LINE % "too many files hold it"
+MANY = LINE % "too many files hold it; give one of these folders as a path: ./other"
 PADDING = "#" * 500_000 + "\n"
 TOO_LARGE = WANTED + PADDING + PADDING
 

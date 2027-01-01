@@ -35,7 +35,8 @@ Open an issue first for a larger change. A change in behaviour has a test of the
 
 ## Add a language
 
-All of it is in [`src/readdef_core.py`](src/readdef_core.py).
+A language can also be a [plug-in file](docs/languages.md#plug-ins), with no change to readdef. A built-in one is all in
+[`src/readdef_core.py`](src/readdef_core.py).
 
 1. Add its suffixes to `EXTENSIONS`, under ast-grep's name for the language, and remove them from `UNREAD`.
 2. Add the node kinds that define a name: to `BY_NAME_FIELD` when the grammar has a `name` field, else a rule of its

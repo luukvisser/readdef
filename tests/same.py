@@ -344,8 +344,7 @@ proj/app.py --callers parse_args
 --last 3 proj/app.py
 --from 25 proj/app.py
 --head 3
-READDEF_HINTS=0 --grep load_config proj
-READDEF_HINTS=0 long/huge.py
+long/huge.py
 READDEF_RANGES=0 proj/app.py:1-3
 READDEF_MAX_CHARS=abc load_config proj
 READDEF_MAX_CHARS=0 load_config proj
@@ -460,14 +459,13 @@ cd repo && {"names": ["removed"], "paths": ["HEAD:sub/a.py"]}
 {"names": ["P49"], "paths": ["docs/plan.md"]}
 READDEF_MAX_CHARS=600 {"names": ["setup", "Wide"], "pattern": "KEY", "outline": ["proj"]}
 READDEF_MAX_CHARS=3000 {"pattern": "return", "paths": ["proj"], "calls": ["render", "helper"]}
-READDEF_HINTS=0 {"locations": ["long/huge.py"]}
 READDEF_STAY_ALIVE=0 {"names": ["load_config", "nosuch"], "paths": ["proj"]}
 READDEF_STAY_ALIVE=0 {"locations": ["proj/app.py:13"], "calls": ["helper"], "outline": ["proj/base.py"]}
 READDEF_STAY_ALIVE=0 {"pattern": "load_config", "paths": ["proj"], "style": "names"}
 """
 
 PREFIX = re.compile(r"cd (?P<folder>\S+) && |(?P<name>READDEF_\w+)=(?P<value>\S*) ")
-# The server of the sources in argv[1]. argv[2] is the readdef it starts when it does not fork: it looks beside itself.
+# The server of the sources in argv[1], with argv[2] as its sys.argv[0].
 SERVE = (
     "import sys; sys.path.insert(0, sys.argv[1]); sys.argv = [sys.argv[2]]; "
     "import readdef_mcp; sys.exit(readdef_mcp.main())"

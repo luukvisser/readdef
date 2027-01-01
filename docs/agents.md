@@ -90,9 +90,12 @@ allowlist_extra = ["readdef"]
 name = "readdef"
 transport = "stdio"
 command = "readdef-mcp"
+tool_timeout_sec = 120
+prompt = "Read code and Markdown: definitions, sections, line ranges, regex search. Use instead of read_file ranges, rg, grep, sed -n and cat."
 ```
 
-Or register MCP with `vibe mcp add readdef --transport stdio --command readdef-mcp`.
+Or register MCP with `vibe mcp add readdef --transport stdio --command readdef-mcp`, then add the last two lines to
+its entry.
 
 Vibe offers no direct MCP tool: `search_tool_functions` finds it as
 `mcp_readdef.read`, and a `run_typescript` program calls it as `await tools.mcp_readdef.read({...})`.

@@ -4,31 +4,30 @@ It is the installed command readdef-mcp, started by mcp() in readdef_start.py. T
 readdef instead of Read with line ranges or sed -n.
 
 Environment:
-  READDEF_BIN        the readdef to run per call (default: the one installed beside readdef-mcp, else readdef on
-                     PATH); set, it turns the stay-alive backend off
   READDEF_TIMEOUT_S  seconds one call may take (default 60; also for a value that is not above 0 and at most
                      2000000)
   READDEF_MAX_CHARS  not read here: passed through to readdef, which caps its own output at that many
                      characters (default 24000)
-  READDEF_STAY_ALIVE 0: turn the stay-alive backend off and start the readdef command per call.
+  READDEF_STAY_ALIVE 0: fork no workers, run each call in a Python of its own.
 
-The stay-alive backend, the default, runs each call in a worker forked from this server, which keeps readdef_core
-imported, its lazy regexes compiled and its lazy imports preloaded, so no call starts a Python and readdef. The
-subprocess backend starts the command per call: with READDEF_STAY_ALIVE=0 or READDEF_BIN, without os.fork
-(Windows), when readdef_core cannot be imported, and from the call on that finds readdef_core.py replaced on disk,
-so that an upgrade takes effect in a running server.
+By default the server stays alive: it keeps readdef_core imported, its lazy regexes compiled and its lazy imports
+preloaded, and runs each call in a worker forked from it, so no call starts a Python. Calls then run side by side. The
+server is one thread running one selector loop over stdin and every call's pipes: a request forks its worker at once
+and no call waits for another. Forking happens only in this thread, never while another thread holds the import or
+stdout lock, which is what can hang a forked child. Each reply is written as one whole line with its own request id,
+so replies never interleave and may arrive in any order; a call's timeout, crash or output cap fails only that call. A
+cancel notification ends that call's processes without a reply; a signal ends every call in flight; at the end of
+stdin the calls in flight finish and answer before the server exits. Nothing is left running in any of these cases. A
+call is ended with SIGTERM, on which readdef removes its temporary folder, and what still runs GRACE_S later is
+killed. Replies are written as stdout takes them, so a client that does not read stalls no call.
 
-Calls run side by side in both modes. The server is one thread running one selector loop over stdin and every
-call's pipes: a request starts its call at once — its own forked worker or its own readdef subprocess — and no
-call waits for another. Forking happens only in this thread, never while another thread holds the import or
-stdout lock, which is what can hang a forked child. Each reply is written as one whole line with its own request
-id, so replies never interleave and may arrive in any order; a call's timeout, crash or output cap fails only
-that call. A cancel notification ends that call's processes without a reply; a signal ends every call in
-flight; at the end of stdin the calls in flight finish and answer before the server exits. Nothing is left
-running in any of these cases. A call is ended with SIGTERM, on which readdef removes its temporary folder, and
-what still runs GRACE_S later is killed. Replies are written as stdout takes them, so a client that does not read
-stalls no call. The requests of a batch are answered one by one, each with its own reply line. On Windows, where
-selectors cannot watch pipes and os.fork is absent, calls run one at a time.
+Without os.fork (Windows), with READDEF_STAY_ALIVE=0 or when readdef_core cannot be imported, each call runs in a
+Python of its own, and all of the above holds, with threads in place of the selector: they only wait on stdin, stdout
+and the calls' pipes, and the main thread does everything else. Windows has no process groups and no SIGTERM: there a
+call is ended with taskkill, together with all it started, and it leaves its temporary files.
+
+The requests of a batch are answered one by one, each with its own reply line. From the time readdef_core.py is
+replaced on disk, as by an upgrade, every call is answered with the request to restart the server.
 
 readdef runs in the server's own current directory, with the server's environment, as an argument list (no shell).
 Exit 0 (all found) and 1 (not found) are normal results; exit 2 and a crash or timeout are tool errors.
@@ -38,16 +37,18 @@ Stdout carries protocol messages only. Python stdlib only.
 import contextlib
 import errno
 import importlib
+import io
 import json
 import math
 import os
+import queue
 import re
 import select
 import selectors
-import shlex
 import signal
 import subprocess
 import sys
+import threading
 import time
 from collections.abc import Callable, Generator
 from types import ModuleType
@@ -56,12 +57,16 @@ VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
 TIMEOUT_S = 60.0
 LONGEST_S = 2_000_000.0  # poll() takes its timeout in milliseconds as a C int
 GRACE_S = 0.5  # what a call has to end on SIGTERM before it is killed
+TASKKILL_S = 2.0  # for all the taskkills of calls that end together, on Windows
+DRAIN_ROUNDS = 64  # reads of each pipe before calls expire, so that one that keeps producing cannot hold that up
 ARGUMENTS = ("names", "locations", "pattern", "calls", "paths", "outline", "style")
 STYLES = ("names", "signatures", "code")
 # Fields of other search tools that only cap how much is printed: ignored, with a line that says so. Every other unknown
 # one is refused: it can be a misspelled `paths`, and without it the call would read more than was meant.
 IGNORED = ("head_limit", "limit", "max_results")
 SIGNALS = [signal.SIGTERM, signal.SIGINT] + ([signal.SIGHUP] if hasattr(signal, "SIGHUP") else [])
+FOLDER = os.path.dirname(os.path.realpath(__file__))  # of this file and readdef_core.py
+RESTART = "readdef: upgraded since this MCP server started: restart the readdef MCP server"
 
 USAGE = (
     "usage: readdef-mcp   (the MCP server, over stdin and stdout)\n"
@@ -89,6 +94,7 @@ INSTRUCTIONS = (
 
 TOOL = {
     "name": "read",
+    "title": "readdef",  # what a client shows for a call, instead of the name: Read is another tool
     "description": (
         "Print whole definitions and Markdown sections, with line numbers, by name, line or regex. "
         "Replaces Read with line ranges and sed -n."
@@ -130,7 +136,7 @@ TOOL = {
                 "items": {"type": "string"},
                 "description": (
                     "Files, FILE:A-B or folders (not the root): definitions with line ranges, no bodies; signatures"
-                    " for files, names for folders."
+                    " for files, names for folders. A..B, A.. (working tree): what a git diff changes."
                 ),
             },
             "style": {
@@ -152,7 +158,7 @@ TOOL = {
         },
         "additionalProperties": False,
     },
-    "annotations": {"readOnlyHint": True, "openWorldHint": False},
+    "annotations": {"title": "readdef", "readOnlyHint": True, "openWorldHint": False},
 }
 # What no program takes as an argument: a NUL ends it, and a lone surrogate, which JSON can write, has no UTF-8.
 UNSENDABLE = re.compile(r"[\x00\ud800-\udfff]")
@@ -169,27 +175,6 @@ RESULT_LINE = re.compile(rf"(?:[^:]+:)?[^:]+:\d+: ({DOTTED}): ")
 # A name after its place, "path:line: name", "path:A-B: name" or "path:name: name": the last name is the one asked. The
 # path does not narrow the search: it says where the name is, and its calls can be in any file.
 PLACED_NAME = re.compile(rf"(?:[^:]+:)?[^:]+:(?:\d+(?:-\d+)?: ?|{DOTTED}: )({DOTTED})")
-# Between the arguments for definitions and those of what follows them, the pattern search, the calls or the outline:
-# no value holds a NUL.
-OUTLINE = "\0outline"
-PATTERN = "\0pattern"
-SIGNATURES = "\0signatures"
-CALLS = "\0calls"
-# Before a line that readdef prints first, so that it is within the output limit.
-NOTE = "\0note"
-# Before the pairs that forgiven() gives for readdef to see which of them are a REF:path.
-PLACED = "\0placed"
-# The variable that gives readdef the arguments after each marker; those of PLACED and NOTE come last, so they are
-# taken off first.
-# The markers stand in check()'s arguments in the reverse of this order: each takes all that is left after it.
-FOLLOWING = {
-    PLACED: "READDEF_PLACED",
-    NOTE: "READDEF_NOTE",
-    SIGNATURES: "READDEF_SIGNATURES",  # nothing follows it: no bodies, of the names' definitions or after hit lines
-    OUTLINE: "READDEF_OUTLINE",
-    CALLS: "READDEF_CALLS",
-    PATTERN: "READDEF_PATTERN",
-}
 OUTLINE_LINES = re.compile(r":-?\d[-\d,:]*$")  # the lines of a FILE:A-B
 
 
@@ -226,7 +211,12 @@ def is_path(value: str) -> bool:
     """
     if "/" in value:
         return not OUTLINE_LINES.search(value)
-    return not IDENT.fullmatch(value) and "\0" not in value and os.path.exists(value)
+    if "\0" in value or not os.path.exists(value):
+        return False
+    core = core_if_there()
+    if core is None:
+        return not CALL_PART.fullmatch(value)
+    return not (len(value.split()) == 1 and core.bare_name(value))
 
 
 def call_name(value: str) -> str:
@@ -237,10 +227,9 @@ def call_name(value: str) -> str:
 
 def core_module() -> ModuleType:
     """readdef_core of the file beside this one."""
-    folder = os.path.dirname(os.path.realpath(__file__))
-    if folder not in sys.path:
+    if FOLDER not in sys.path:
         # As in the start file readdef: before the installed packages, after the modules of Python's.
-        sys.path.insert(next((i for i, p in enumerate(sys.path) if p.endswith("-packages")), len(sys.path)), folder)
+        sys.path.insert(next((i for i, p in enumerate(sys.path) if p.endswith("-packages")), len(sys.path)), FOLDER)
     import readdef_core  # noqa: PLC0415 - here: only when a call or the stay-alive backend needs it
 
     if not getattr(readdef_core, "LOADED", False):
@@ -258,7 +247,9 @@ def server_version() -> str:
 
 
 def core_if_there() -> ModuleType | None:
-    """core_module(), or None where there is none to import: the calls then go to a READDEF_BIN that has its own."""
+    """core_module(), or None where there is none to import: the call then fails in its worker or Python, which says
+    why.
+    """
     try:
         return core_module()
     except Exception:  # also a file that is cut off, as during an upgrade: the calls then say what is wrong
@@ -278,7 +269,11 @@ def looked_names(names: list[str], others: list[str]) -> list[str]:
     """
     core = core_if_there()
     if core is None:  # what is a file, or says one, is no name
-        return [name for name in names if "\0" not in name and not os.path.exists(file_part(name))]
+        return [
+            name
+            for name in names
+            if "\0" not in name and (CALL_PART.fullmatch(name) or not os.path.exists(file_part(name)))
+        ]
     markdown = any(value.lower().endswith(core.MARKDOWN) and os.path.isfile(value) for value in [*names, *others])
     return [name for name in names if "\0" not in name and core.looked_up(name, markdown=markdown)]
 
@@ -322,10 +317,11 @@ def may_be_revision(value: str) -> bool:
 
 
 def forgiven(args: dict) -> tuple[dict, list[str], list[str]]:
-    """`args` with the slips whose meaning is plain put right, the lines that say so, and pairs for PLACED: a value
-    whose FILE was taken from `paths`, then that value as asked, where it is spelled as a REF:path too and is read so
-    when git resolves its REF. git can be slow, so it is the call that asks it. Whatever else is wrong stays
-    for check(). A `style` in quotes loses them; a field of IGNORED is left out when something is left to read;
+    """`args` with the slips whose meaning is plain put right, the lines that say so, and the pairs for `placed` of
+    readdef_core.Request: a value whose FILE was taken from `paths`, then that value as asked, where it is spelled as a
+    REF:path too and is read so when git resolves its REF. git can be slow, so it is the call that asks it. Whatever
+    else is wrong stays for check(). A `style` in quotes loses them; a field of IGNORED is left out when something is
+    left to read;
     FILE:1-0 is the whole FILE; a lone FILE:/REGEX/ is the pattern REGEX in FILE; a lone CHANGELOG.md:1.2.3 is that
     release in that file; and a relative FILE that is not there, in FILE:NAME, FILE:A-B or `locations`, is the one
     file of `paths` that it names.
@@ -396,6 +392,8 @@ def paths_note(args: dict) -> str:
     """
     values = {key: args.get(key) or [] for key in ("names", "locations", "calls", "paths", "outline")}
     values = {key: [value] if isinstance(value, str) else value for key, value in values.items()}
+    if not (values["names"] or values["calls"]) and diffs(values["outline"]):
+        return ""  # they narrow the diff
     calls = [call_name(value) for value in values["calls"]]
     if (
         not (values["paths"] or any(map(is_path, calls)))
@@ -407,11 +405,24 @@ def paths_note(args: dict) -> str:
     files = [*values["outline"], *map(named_file, [*values["names"], *values["locations"]])]
     if values["paths"] and all(says_where(path, files) for path in values["paths"]):
         return ""
+    # A FILE that is not there is looked for from `paths`, so they are not ignored; a text with spaces and no `/`
+    # reads as a heading.
+    core = core_if_there()
+    for value in [*values["names"], *values["locations"]]:
+        file = core.file_part(value) if core and "\0" not in value else file_part(value)
+        if ("/" in file or not re.search(r"\s", file)) and not os.path.exists(value) and not os.path.exists(file):
+            return ""
     return "readdef: paths ignored: with no name to look up there; give a file to print in locations"
 
 
-def check(args: object) -> list[str]:
-    """The readdef arguments for the tool's arguments, or ValueError saying what is wrong.
+def diffs(outline: list[str]) -> bool:
+    """Whether a value of `outline` is a range of revisions, A..B or A.., whose diff `paths` then narrows."""
+    core = core_if_there()
+    return core is not None and any(".." in value and core.diff_range(value) for value in outline)
+
+
+def check(args: object) -> dict[str, object]:
+    """The words of readdef_core.Request for the tool's arguments, or ValueError saying what is wrong.
 
     No name, location or path may start with "-": readdef reads a leading dash as its own option ("-e" switches
     the whole call to pattern search, "--near" is stripped, "-h" prints its usage and exits 0), never as a name.
@@ -419,16 +430,16 @@ def check(args: object) -> list[str]:
     which takes it as its argument. A `calls` value must be a name or a path, not a FILE:LINE; of a result line
     of `calls`, or of a name after its place, the name is taken, and a path in `calls` goes to `paths`. An `outline`
     value is a file, a FILE:A-B or a folder; `style` forces the outline style, and "names" or "signatures" gives the
-    hits of `pattern` one line each. "signatures" also prints the definitions of `names` as signatures, after the
-    arguments of which SIGNATURES then stands last, as it does with `pattern`, whose hit lines then get no code after
-    them; `locations` print their lines whatever the style.
+    hits of `pattern` one line each. "signatures" also prints the definitions of `names` as signatures, for which
+    `signatures` is then set, as it is with `pattern`, whose hit lines then never give way to code; `locations` print
+    their lines whatever the style.
 
     All of these go together, each answered as if asked alone, but that a pattern without `locations` or `paths` is
     searched in the files of `outline`, and one without `paths` in `locations`, which are then not printed unless
-    there are `names`. The first arguments are for the definitions and locations, or for the pattern or the calls
-    when there is nothing before them; then PATTERN and the arguments of -e, when they are not first; CALLS and the
-    names and paths for --call-lines, when there are `locations` or `pattern`; OUTLINE and the arguments of
-    --outline, when there is something before it.
+    there are `names`. `argv` holds the arguments for the definitions and locations, or for the pattern or the calls
+    when there is nothing before them; `pattern` those of -e, when they are not in `argv`; `calls` the names and paths
+    for --call-lines, when there are `locations` or `pattern`; `outline` those of --outline, when there is something
+    before it.
 
     `paths` says where names are looked up; without names, calls or pattern it may only repeat files of `outline` or
     name folders that hold them, which is then left out. With nothing to look up there (no calls or pattern, and no
@@ -475,6 +486,7 @@ def check(args: object) -> list[str]:
         )
     if not names and not locations and not calls and not outline and pattern is None:
         raise ValueError("give at least one of names, locations, calls, outline or pattern")
+    within = list(paths)  # the paths as given, before those of `calls` and also when nothing is looked up in them
     calls = [call_name(value) for value in calls]
     if where := [value for value in calls if is_path(value)]:
         calls = [value for value in calls if value not in where]
@@ -486,6 +498,19 @@ def check(args: object) -> list[str]:
             raise ValueError(f'calls takes names, not {value!r}; e.g. "calls": ["async_load"]')
     if any(UNSENDABLE.search(v) for v in [*names, *locations, *paths, *calls, *outline, pattern or ""]):
         raise ValueError("a name, location, pattern, path or outline file holds a NUL or a lone surrogate")
+    narrow: list[str] = []  # the paths that narrow the diff of a range in `outline`
+    if outline and diffs(outline):
+        narrow = paths
+        # from:FILE goes on with the diff alone: it is no place to look names or a pattern up in.
+        paths = [path for path in paths if not path.startswith(core_module().FROM) or os.path.exists(path)]
+        if pattern is not None and not (locations or paths):
+            raise ValueError(
+                "a range in outline gives no files to search for pattern: give them in paths or locations, or ask for"
+                " the pattern in another call"
+            )
+    if outline and narrow and not (names or calls or pattern is not None):
+        outline, paths = [*outline, *narrow], []
+        narrow = []
     if outline and paths and not (names or calls or pattern is not None):
         if not all(says_where(path, outline) for path in paths):
             raise ValueError(
@@ -499,107 +524,86 @@ def check(args: object) -> list[str]:
     code = ["--code"] if style == "code" else []  # for what prints source; an outline keeps its own style
     one_line = style in ("names", "signatures")
     first: list[str] = []
-    then: list[str] = []
+    then: dict[str, object] = {"within": within} if within else {}  # the words beside `argv`
     if pattern is not None:
         found = ["-e", pattern, *(["--names"] if one_line else [])]
         where = [*locations, *paths] or outline
         if names or (locations and paths):  # locations are printed; without names, `paths` alone is then searched
             first = [*code, *names, *locations, *(paths if looked else [])]
-            then = [PATTERN, *found, *(where if names else paths)]
+            then["pattern"] = [*found, *(where if names else paths)]
         else:
             first = [*found, *code, *where]
         if calls:
-            then += [CALLS, *calls, *paths]
+            then["calls"] = [*calls, *paths]
     elif calls:
         if locations:
             # Not as `--call-lines` on the command line, which takes a file before it as a limit and does not print it.
             first = [*code, *names, *locations, *(paths if looked else [])]
-            then = [CALLS, *calls, *paths]
+            then["calls"] = [*calls, *paths]
         else:
             first = [*code, *names, "--call-lines", *calls, *paths]
     elif names or locations:
         first = [*code, *names, *locations, *paths]
     if outline:
-        files = [*([f"--{style}"] if one_line else []), *outline]
+        files = [*([f"--{style}"] if one_line else []), *outline, *narrow]
         if not first:
-            return ["--outline", *files]
-        then += [OUTLINE, *files]
+            return {"argv": ["--outline", *files], **then}
+        then["outline"] = files
+    # A value that is the whole call keeps what it means on the command line.
+    if (names or calls) and sum(map(len, lists.values())) + (pattern is not None) > 1:
+        then["named"] = (len(names), len(calls))
     if style == "signatures" and (names or pattern is not None):
-        then.append(SIGNATURES)
-    return [*first, *then]
-
-
-def command_line(argv: list[str]) -> tuple[list[str], dict[str, str]]:
-    """The arguments and environment of the readdef run for check()'s `argv`: what follows OUTLINE is outlined, and
-    what follows CALLS has its calls listed, after the definitions in the same run. readdef takes it from the
-    variable of FOLLOWING.
-    """
-    env = {key: value for key, value in os.environ.items() if key not in FOLLOWING.values()}
-    for marker, variable in FOLLOWING.items():
-        if marker in argv:
-            at = argv.index(marker)
-            argv, env[variable] = argv[:at], json.dumps(argv[at + 1 :])
-    return argv, env
+        then["signatures"] = True
+    return {"argv": first, **then}
 
 
 # The modules a forked worker would otherwise import lazily during a call: every module readdef_core imports
 # inside a function — re-derive with: grep -nE '^[[:space:]]+(import|from)[[:space:]]' src/readdef_core.py |
 # grep -vE '^[0-9]+:(import|from)[[:space:]]' (resource sits in a module-level platform if, so the core import
 # itself loads it) — plus this file's own on the worker's paths (ctypes in _death_signal, traceback
-# in _work's crash path; readdef_start in _command is parent-only). Their own imports come along: glob with
+# in _work's crash path). Their own imports come along: glob with
 # pathlib, struct with ctypes, heapq with difflib, random and weakref with tempfile. math already sits at this
 # file's top; it is listed to keep the list identical to readdef_core's. _preload imports them in the parent,
 # once, before readdef_core, so a worker never pays an import during a call;
 # test_a_forked_call_imports_no_new_module fails when a call of any kind still imports one.
-LAZY_IMPORTS = ("pathlib", "ctypes", "warnings", "tokenize", "tempfile", "difflib", "math", "shlex", "traceback", "pwd")
-
-
-class _State:
-    """The backend choice, the preloaded core and the subprocess death-signal hook, set once."""
-
-    backend: str | None = None  # "fork" or "subprocess"
-    core: ModuleType | None = None  # readdef_core, imported when the fork backend starts
-    stamp: tuple[int, ...] | None = None  # _core_stamp() of the preloaded core
-    preexec_tried: bool = False  # whether the subprocess death-signal hook was already built
-    preexec: Callable[[], None] | None = None  # PR_SET_PDEATHSIG for subprocess children, Linux only
-
-
-_state = _State()
-
-
-def _stay_alive_requested() -> bool:
-    """Whether to stay alive: unless READDEF_STAY_ALIVE is 0, a READDEF_BIN is named or os.fork is absent."""
-    return os.environ.get("READDEF_STAY_ALIVE") != "0" and not os.environ.get("READDEF_BIN") and hasattr(os, "fork")
+LAZY_IMPORTS = (
+    "pathlib",
+    "ctypes",
+    "warnings",
+    "tokenize",
+    "tempfile",
+    "difflib",
+    "hashlib",
+    "math",
+    "shlex",
+    "traceback",
+    "pwd",
+)
 
 
 def _core_stamp() -> tuple[int, ...] | None:
-    """What tells whether the file of the preloaded core was replaced since; None when it is gone."""
-    assert _state.core is not None
+    """What tells whether the file of the core was replaced; None when it is gone."""
     try:
-        found = os.stat(str(_state.core.__file__))
+        found = os.stat(os.path.join(FOLDER, "readdef_core.py"))
     except OSError:
         return None
     return found.st_dev, found.st_ino, found.st_size, found.st_mtime_ns
 
 
-def select_backend() -> str:
-    """The backend: "fork", the stay-alive one, unless _stay_alive_requested() or the preload says "subprocess"; a
-    failed preload warns and never fails a call.
+STARTED_STAMP = _core_stamp()  # taken before the core is imported, so that no replacement is missed
+
+
+def select_backend() -> ModuleType | None:
+    """The core to fork a worker per call from, or None for a Python per call: with
+    READDEF_STAY_ALIVE=0, without os.fork, and when the core cannot be imported, which warns and never fails a call.
     """
-    if _state.backend is not None:
-        return _state.backend
-    if not _stay_alive_requested():
-        _state.backend = "subprocess"
-        return _state.backend
+    if os.environ.get("READDEF_STAY_ALIVE") == "0" or not hasattr(os, "fork"):
+        return None
     try:
-        _state.core = _preload()
-    except Exception as e:  # no core to run in a worker: the command still runs per call
-        print(f"readdef-mcp: cannot stay alive ({e}); running readdef per call", file=sys.stderr)
-        _state.backend = "subprocess"
-        return _state.backend
-    _state.stamp = _core_stamp()
-    _state.backend = "fork"
-    return _state.backend
+        return _preload()
+    except Exception as e:
+        print(f"readdef-mcp: cannot stay alive ({e}); starting a Python per call", file=sys.stderr)
+        return None
 
 
 def _preload() -> ModuleType:
@@ -621,9 +625,9 @@ def _preload() -> ModuleType:
 
 
 def _death_signal(parent: int) -> None:
-    """Ask Linux to SIGKILL this worker when the server ends, so that a dead server leaves no worker behind.
+    """Ask Linux to SIGKILL this process of a call when the server ends, so that a dead server leaves none behind.
 
-    Best effort: without it a worker still ends once its output pipe to the dead server breaks.
+    Best effort: without it one still ends once its output pipe to the dead server breaks.
     """
     if sys.platform != "linux":
         return
@@ -637,7 +641,7 @@ def _death_signal(parent: int) -> None:
         os._exit(1)
 
 
-def _work(core: ModuleType, argv: list[str], parent: int, pipes: tuple[int, int, int, int]) -> None:
+def _work(core: ModuleType, words: dict[str, object], parent: int, pipes: tuple[int, int, int, int]) -> None:
     """The forked worker: run one call like the readdef command does, then os._exit. Never returns.
 
     `pipes` are (out_r, out_w, err_r, err_w). fd 0 becomes /dev/null (the server's stdin is the protocol pipe),
@@ -669,13 +673,8 @@ def _work(core: ModuleType, argv: list[str], parent: int, pipes: tuple[int, int,
         # A new writer for the pipe: the server's may hold that fd 1 can seek, as a file does, and cli() would then
         # fail to change its encoding.
         sys.stdout = open(1, "w", closefd=False)  # noqa: SIM115 - for as long as the worker lives
-        argv, env = command_line(argv)
-        for variable in FOLLOWING.values():
-            os.environ.pop(variable, None)
-        os.environ.update(env)
-        sys.argv = ["readdef", *argv]
         try:
-            core.cli()  # ends in os._exit(code); a signal's SystemExit comes out here
+            core.cli(core.Request(**words))  # ends in os._exit(code); a signal's SystemExit comes out here
         except SystemExit as e:  # stop(), on a signal: the temporary folder is already removed
             code = e.code if isinstance(e.code, int) else 1
     except BaseException:
@@ -702,69 +701,6 @@ def _pipes() -> tuple[int, int, int, int]:
     return out_r, out_w, err_r, err_w
 
 
-def _command() -> str:
-    """The readdef to run per call: READDEF_BIN, else the one beside this command, else readdef on PATH.
-
-    The one beside the command starts the same readdef_core.py a forked worker runs, so a server on the
-    subprocess backend answers exactly like a warm one.
-    """
-    binary = os.environ.get("READDEF_BIN")
-    if binary:
-        return binary
-    try:
-        from readdef_start import beside  # noqa: PLC0415 - already imported when mcp() started this server
-    except ImportError:
-        return "readdef"
-    return beside("readdef") or "readdef"
-
-
-def _located(binary: str) -> str:
-    """`binary` as it is started: a bare name is looked up on PATH as the core looks up rg, never in the working folder.
-    FileNotFoundError when it is not there.
-    """
-    if os.path.dirname(binary):
-        return binary
-    if core := core_if_there():
-        return core.program(binary)
-    exe = sys.platform == "win32" and os.path.splitext(binary)[1].lower() not in (".exe", ".com", ".bat", ".cmd")
-    name = binary + ".exe" if exe else binary
-    for folder in os.environ.get("PATH", os.defpath).split(os.pathsep):
-        folder = folder.strip('"') if sys.platform == "win32" else folder
-        path = os.path.join(folder, name)
-        if os.path.isabs(folder) and os.path.isfile(path) and os.access(path, os.X_OK):
-            return path
-    raise FileNotFoundError(errno.ENOENT, os.strerror(errno.ENOENT), binary)
-
-
-def _pdeathsig() -> Callable[[], None] | None:
-    """The preexec_fn that SIGKILLs a subprocess child when this server dies (Linux's PR_SET_PDEATHSIG).
-
-    Without it, a SIGKILLed server would leave a subprocess-backend call running until it finished on its own;
-    forked workers already have the same protection via _death_signal. ctypes is loaded here in the parent and
-    only the prctl call runs in the child, as readdef_core's confine() does for ast-grep — safe because the
-    server is one thread. Any failure means no hook, never a failed call.
-    """
-    if not _state.preexec_tried:
-        _state.preexec_tried = True
-        if sys.platform == "linux":
-            try:
-                import ctypes  # noqa: PLC0415 - here: only when a subprocess call starts
-
-                libc = ctypes.CDLL(None)
-                parent = os.getpid()
-
-                def preexec() -> None:
-                    with contextlib.suppress(Exception):
-                        libc.prctl(1, signal.SIGKILL)  # PR_SET_PDEATHSIG
-                    if os.getppid() != parent:  # the server ended before the line above
-                        os._exit(1)
-
-                _state.preexec = preexec
-            except Exception:
-                _state.preexec = None
-    return _state.preexec
-
-
 def error(ident: object, code: int, message: str) -> dict:
     return {"jsonrpc": "2.0", "id": ident, "error": {"code": code, "message": message}}
 
@@ -779,107 +715,25 @@ def _result(ident: object, text: str, failed: bool) -> dict:
     return {"jsonrpc": "2.0", "id": ident, "result": {"content": [{"type": "text", "text": text}], "isError": failed}}
 
 
-LOCATION = re.compile(r".+:-?\d+(?::\d+|-\d*)?(?:,-?\d+(?::\d+|-\d*)?)*:?")
-
-
-FILE_NAME = re.compile(r"(.*[^:]):[^\s:,/\\]+(?:::[^\s:,/\\]+)*")  # as in readdef_core
-
-
-def _tip_arguments(command: str) -> str:
-    """The MCP arguments for a tip's readdef command line, as one JSON object, so that a hint in a reply tells the
-    tool's caller what to give the tool, not a command line it cannot run. The command as a `names` list when it
-    cannot be read."""
-    try:
-        argv = shlex.split(command)
-    except ValueError:
-        return json.dumps({"names": [command]})
-    names: list[str] = []
-    locations: list[str] = []
-    paths: list[str] = []
-    calls: list[str] = []
-    outline: list[str] = []
-    pattern: str | None = None
-    style: str | None = None
-    mode = "names"
-    i = 0
-    while i < len(argv):
-        a = argv[i]
-        if a == "-e" and i + 1 < len(argv):
-            pattern, mode = argv[i + 1], "pattern"
-            i += 2
-            continue
-        if a == "--outline":
-            mode = "outline"
-        elif a in ("--names", "--signatures", "--code"):
-            style = a[2:]
-        elif a in ("--callers", "--call-lines"):
-            mode = "calls"
-        elif a.startswith("-"):
-            pass  # no MCP argument for it (--near, say); the rest still says what to give
-        elif mode == "outline":
-            outline.append(a)
-        elif mode == "calls":
-            name = all(CALL_PART.fullmatch(p) for p in SEPARATOR.split(a)) and not is_path(a)
-            (calls if name else paths).append(a)
-        elif mode == "pattern":
-            (locations if LOCATION.fullmatch(a) or os.path.isfile(a) else paths).append(a)
-        elif LOCATION.fullmatch(a) or os.path.isfile(a):
-            locations.append(a)
-        elif (scoped := FILE_NAME.fullmatch(a)) and os.path.isfile(scoped[1]):
-            names.append(a)
-        elif os.path.lexists(a) or "/" in a:
-            paths.append(a)
-        else:
-            names.append(a)
-        i += 1
-    args: dict[str, object] = {}
-    if names:
-        args["names"] = names
-    if locations:
-        args["locations"] = locations
-    if paths:
-        args["paths"] = paths
-    if calls:
-        args["calls"] = calls
-    if outline:
-        args["outline"] = outline
-    if pattern is not None:
-        args["pattern"] = pattern
-    if style is not None:
-        args["style"] = style
-    return json.dumps(args)
-
-
-def _mcp_tips(text: str) -> str:
-    """`text` with each tip line's command as MCP arguments instead of CLI syntax."""
-    return "".join(
-        f"tip: read with {_tip_arguments(line[len('tip: readdef ') :].rstrip())}\n"
-        if line.startswith("tip: readdef ")
-        else line
-        for line in text.splitlines(keepends=True)
-    )
-
-
 def _map(stdout: bytes, stderr: bytes, code: int) -> tuple[str, bool]:
-    """readdef's stdout plus its stderr lines, and whether the call is an error — shared by both backends.
+    """readdef's stdout plus its stderr lines, and whether the call is an error.
 
     The command's exit code says it, by the command's one rule: it exits 0 when it printed something useful, also
     when another name or file was not found. So exit 0 and 1 (not found) are normal results, and exit 2 (bad use,
     or nothing useful) and a crash are tool errors. A Python crash exits 1 with a traceback on stderr: that is
     not a "not found". A call ended otherwise, by a signal, is an error unless it had printed something useful,
-    which a reply marked as an error may lose: a harness may cut its middle. Tips name MCP arguments, not CLI
-    syntax.
+    which a reply marked as an error may lose: a harness may cut its middle.
     """
     text = stdout.decode(errors="replace")
     err = stderr.decode(errors="replace").strip()
     useful = any(
-        line and line not in ("--- outline ---", "--- pattern ---") and not line.startswith(("readdef: ", "tip: "))
+        line and line not in ("--- outline ---", "--- pattern ---") and not line.startswith("readdef: ")
         for line in text.splitlines()
     )
     if err:
         text += ("\n" if text and not text.endswith("\n") else "") + err + "\n"
     failed = "Traceback" in err or code == 2 or (code not in (0, 1) and not useful)
-    return _mcp_tips(text) or (f"readdef exited with code {code}" if failed else ""), failed
+    return text or (f"readdef exited with code {code}" if failed else ""), failed
 
 
 def _line(reply: dict) -> str:
@@ -887,31 +741,24 @@ def _line(reply: dict) -> str:
     return json.dumps(reply) + "\n"
 
 
-def _send(reply: dict) -> None:
-    """Write one reply at once and whole, for the Windows loop."""
-    sys.stdout.write(_line(reply))
-    sys.stdout.flush()
-
-
 class _Start:
-    """A read call to run side by side: its request id and its validated readdef arguments."""
+    """A read call to run: its request id and its validated words of readdef_core.Request."""
 
-    def __init__(self, ident: object, argv: list[str]) -> None:
+    def __init__(self, ident: object, words: dict[str, object]) -> None:
         self.ident = ident
-        self.argv = argv
+        self.words = words
 
 
 class _Call:
-    """One call in flight: its request id, arguments, deadline, process and pipes."""
+    """One call in flight: its request id, request, deadline, worker and pipes."""
 
-    def __init__(self, ident: object, argv: list[str], limit: float, backend: str) -> None:
+    def __init__(self, ident: object, words: dict[str, object], limit: float) -> None:
         self.ident = ident
-        self.argv = argv
+        self.words = words
         self.limit = limit
         self.deadline = time.monotonic() + limit
-        self.backend = backend
         self.pid: int | None = None
-        self.proc: subprocess.Popen | None = None
+        self.proc: subprocess.Popen | None = None  # of a call that is not forked
         self.code: int | None = None
         self.fds: dict[int, str] = {}  # fd -> "out" or "err"
         self.out: list[bytes] = []
@@ -938,22 +785,25 @@ def _tool_call(ident: object, params: dict) -> dict | _Start:
     """The read call to run, its argument error as a tool result, or the unknown-tool error."""
     if params.get("name") != TOOL["name"]:
         return error(ident, -32602, "unknown tool")
+    if _core_stamp() != STARTED_STAMP:
+        # The server's own code and its preloaded core are those from before: they would answer for the new readdef.
+        return _result(ident, RESTART, True)
     args, notes, revisions = params.get("arguments", {}), [], []
     if isinstance(args, dict):  # else check() refuses them
         args, notes, revisions = forgiven(args)
     try:
-        argv = check(args)
+        words = check(args)
     except ValueError as e:
         return _result(ident, str(e), True)
     if notes := [*notes, *filter(None, [paths_note(args)])]:
-        argv = [*argv, NOTE, *notes]
+        words["note"] = notes
     if revisions:
-        argv = [*argv, PLACED, *revisions]
-    return _Start(ident, argv)
+        words["placed"] = revisions
+    return _Start(ident, words)
 
 
 def handle(message: object) -> dict | _Start | None:
-    """The answer to one parsed message, None where none is due, or a _Start for a call to run side by side."""
+    """The answer to one parsed message, None where none is due, or a _Start for a call to run."""
     if not isinstance(message, dict) or not isinstance(message.get("method"), str) or not sayable(message.get("id")):
         if isinstance(message, dict) and ("result" in message or "error" in message):
             return None
@@ -993,7 +843,8 @@ def _blocked_signals() -> Generator[None, None, None]:
     """Block the cleanup signals while a call starts or ends, so a signal cannot orphan a half-registered call.
 
     A signal that arrives in this window stays pending and is delivered on unblock, when the window is over.
-    A worker or subprocess inherits the mask and unblocks them itself; one sent to it before then waits for that.
+    A worker or the Python of a call inherits the mask and unblocks them itself; one sent to it before then waits for
+    that.
     """
     if not hasattr(signal, "pthread_sigmask"):
         yield
@@ -1005,29 +856,38 @@ def _blocked_signals() -> Generator[None, None, None]:
         signal.pthread_sigmask(signal.SIG_UNBLOCK, SIGNALS)
 
 
-def _signal_call(call: _Call, signum: int) -> None:
-    """Signal the process group of the call: its worker or subprocess and every child that one started."""
-    assert call.pid is not None
+def _signal_group(pid: int, signum: int, *, reaped: bool) -> None:
+    """Signal the process group that a call's process leads: it and every child it started."""
     try:
-        os.killpg(call.pid, signum)
+        os.killpg(pid, signum)
     except OSError:
-        if call.code is None:  # not reaped: the pid is still this call's
+        if not reaped:  # the pid is still this call's
             with contextlib.suppress(OSError):
-                os.kill(call.pid, signum)
+                os.kill(pid, signum)
+
+
+def _reaped(pid: int) -> bool:
+    """Reap the child `pid` if it has ended, without waiting; whether none of that pid is left to reap."""
+    try:
+        return os.waitpid(pid, os.WNOHANG)[0] == pid
+    except ChildProcessError:
+        return True
 
 
 class _Loop:
     """The single-threaded event loop: stdin, stdout and every call's pipes in one selector, calls side by side."""
 
-    def __init__(self, backend: str) -> None:
-        self.backend = backend
+    def __init__(self, core: ModuleType) -> None:
+        self.core = core
         # poll(), not the default epoll, which refuses a file or /dev/null as stdin or stdout.
         self.selector = selectors.PollSelector()
         self.calls: list[_Call] = []  # in flight; two can have the same request id
         self.by_fd: dict[int, _Call] = {}  # pipe fd -> call
         self.buf = b""  # of stdin, after the last whole line
         self.unsent = bytearray()  # of the replies, not yet taken by stdout
+        self.unreaped: list[int] = []  # pids of ended calls whose processes outlived end()
         self.eof = False
+        self.cancelled: list[_Call] = []  # to end together
 
     def run(self) -> int:
         """Read requests and run calls side by side until stdin ends and every call in flight has been answered."""
@@ -1053,9 +913,12 @@ class _Loop:
     def next_timeout(self) -> float | None:
         if any(not call.fds for call in self.calls):  # its pipes are at EOF, its process not yet reaped
             return 0.01
-        if not self.calls:
-            return None
-        return max(0.0, min(call.deadline for call in self.calls) - time.monotonic())
+        left = None
+        if self.calls:
+            left = max(0.0, min(call.deadline for call in self.calls) - time.monotonic())
+        if self.unreaped:  # no event says that one has ended
+            return GRACE_S if left is None else min(left, GRACE_S)
+        return left
 
     def read_stdin(self) -> None:
         """Read available stdin into the line buffer and dispatch complete lines; at EOF, drain the calls."""
@@ -1064,11 +927,17 @@ class _Loop:
         except BlockingIOError:
             return
         if not chunk:
+            with contextlib.suppress(Exception):
+                self.selector.unregister(0)
+        self.feed(chunk)
+        self.end_cancelled()
+
+    def feed(self, chunk: bytes) -> None:
+        """Take what was read of stdin, b"" at its end, and dispatch the complete lines."""
+        if not chunk:
             # End of stdin: no new requests, but the calls in flight finish and answer before the server exits,
             # so that closing stdin never orphans a worker or a grandchild.
             self.eof = True
-            with contextlib.suppress(Exception):
-                self.selector.unregister(0)
             chunk = b"\n"  # ends a last line that has no newline
         self.buf += chunk
         while b"\n" in self.buf:
@@ -1109,26 +978,17 @@ class _Loop:
             self.selector.unregister(1)
 
     def start_call(self, start: _Start) -> None:
-        """Start one call at once: its own forked worker or subprocess, registered before the fork."""
-        if self.backend == "fork" and _core_stamp() != _state.stamp:
-            # The preloaded core is the one from before an upgrade; the command runs what is installed now.
-            print("readdef-mcp: readdef changed on disk; running readdef per call", file=sys.stderr)
-            self.backend = "subprocess"
-        call = _Call(start.ident, start.argv, timeout_s(), self.backend)
+        """Start one call at once in a worker forked for it, registered before the fork."""
+        call = _Call(start.ident, start.words, timeout_s())
         self.calls.append(call)
         try:
             with _blocked_signals():
-                if self.backend == "fork":
-                    self.start_forked(call)
-                else:
-                    self.start_subprocess(call)
-        except (ValueError, OSError, RecursionError, subprocess.SubprocessError) as e:
+                self.start_forked(call)
+        except (ValueError, OSError, RecursionError) as e:
             self.drop(call)
             self.send(_result(call.ident, str(e), True))
 
     def start_forked(self, call: _Call) -> None:
-        core = _state.core
-        assert core is not None  # select_backend() preloaded it
         parent = os.getpid()
         out_r, out_w, err_r, err_w = _pipes()
         try:
@@ -1138,43 +998,11 @@ class _Loop:
                 os.close(fd)
             raise
         if pid == 0:
-            _work(core, call.argv, parent, (out_r, out_w, err_r, err_w))  # never returns
+            _work(self.core, call.words, parent, (out_r, out_w, err_r, err_w))  # never returns
             os._exit(127)  # unreachable: _work ends in os._exit
         call.pid = pid
         os.close(out_w)
         os.close(err_w)
-        self.watch(call, out_r, "out")
-        self.watch(call, err_r, "err")
-
-    def start_subprocess(self, call: _Call) -> None:
-        binary = _command()
-        death_signal = _pdeathsig()
-
-        def preexec() -> None:
-            signal.pthread_sigmask(signal.SIG_UNBLOCK, SIGNALS)  # blocked by the server for the start
-            if death_signal:
-                death_signal()
-
-        argv, env = command_line(call.argv)
-        out_r, out_w, err_r, err_w = _pipes()
-        try:
-            proc = subprocess.Popen(
-                [_located(binary), *argv],
-                env=env,
-                stdin=subprocess.DEVNULL,
-                stdout=out_w,
-                stderr=err_w,
-                start_new_session=True,  # its own process group, so a kill reaches its rg and ast-grep too
-                preexec_fn=preexec,  # noqa: PLW1509 - one thread, so Popen's fork meets no held lock
-            )
-        except (OSError, subprocess.SubprocessError) as e:
-            for fd in (out_r, out_w, err_r, err_w):
-                os.close(fd)
-            raise ValueError(f"cannot run {binary}: {getattr(e, 'strerror', None) or e}") from None
-        os.close(out_w)
-        os.close(err_w)
-        call.proc = proc
-        call.pid = proc.pid
         self.watch(call, out_r, "out")
         self.watch(call, err_r, "err")
 
@@ -1207,21 +1035,14 @@ class _Loop:
             self.try_finish(call)
 
     def poll(self, call: _Call) -> int | None:
-        """The call's exit code if its process has ended, else None; remembers it."""
-        if call.code is not None:
-            return call.code
-        if call.backend == "fork":
-            if call.pid is None:
-                return None
+        """The call's exit code if its worker has ended, else None; remembers it."""
+        if call.code is None and call.pid is not None:
             try:
                 done, status = os.waitpid(call.pid, os.WNOHANG)
             except ChildProcessError:
                 return None
-            if done != call.pid:
-                return None
-            call.code = os.waitstatus_to_exitcode(status)
-        elif call.proc is not None:
-            call.code = call.proc.poll()
+            if done == call.pid:
+                call.code = os.waitstatus_to_exitcode(status)
         return call.code
 
     def try_finish(self, call: _Call) -> None:
@@ -1239,6 +1060,7 @@ class _Loop:
             delay = min(delay * 2, 0.004)
 
     def reap_pending(self) -> None:
+        self.unreaped = [pid for pid in self.unreaped if not _reaped(pid)]
         for call in [call for call in self.calls if not call.fds]:
             code = self.poll(call)
             if code is not None:
@@ -1246,7 +1068,9 @@ class _Loop:
 
     def finish(self, call: _Call, code: int) -> None:
         text, failed = _map(b"".join(call.out), b"".join(call.err), code)
-        _signal_call(call, signal.SIGKILL)  # what a killed or crashed readdef has left running
+        assert call.pid is not None
+        if os.name != "nt":
+            _signal_group(call.pid, signal.SIGKILL, reaped=True)  # what a killed or crashed readdef has left running
         self.drop(call)
         self.send(_result(call.ident, text, failed))
 
@@ -1264,13 +1088,16 @@ class _Loop:
     def end(self, calls: list[_Call]) -> None:
         """End these calls' process groups and reap them, so that nothing is left running; no reply is sent.
 
-        SIGTERM first, on which readdef removes its temporary folder; what still runs after GRACE_S is killed. A
-        signal to the server waits until then: these calls have left self.calls, so cleanup() would not find them.
+        SIGTERM first, on which readdef removes its temporary folder; what still runs after GRACE_S is killed and
+        waited for, GRACE_S for all together. One whose kill was refused can run on: reap_pending() reaps it later. A
+        signal to the server waits until this returns: these calls have left self.calls, so cleanup() would not find
+        them.
         """
         with _blocked_signals():
             started = [call for call in calls if call.pid is not None]
             for call in started:
-                _signal_call(call, signal.SIGTERM)
+                assert call.pid is not None
+                _signal_group(call.pid, signal.SIGTERM, reaped=call.code is not None)
             for call in calls:
                 self.drop(call)  # with the pipes closed, none of them waits for this server to read
             deadline = time.monotonic() + GRACE_S
@@ -1278,74 +1105,275 @@ class _Loop:
                 time.sleep(0.002)
             for call in started:
                 assert call.pid is not None
-                _signal_call(call, signal.SIGKILL)
-                if call.code is not None:
-                    continue
-                if call.backend == "fork":
-                    with contextlib.suppress(ChildProcessError):
-                        _done, status = os.waitpid(call.pid, 0)  # SIGKILL cannot be put off; this reaps it
-                        call.code = os.waitstatus_to_exitcode(status)
-                elif call.proc is not None:
-                    call.code = call.proc.wait()
+                _signal_group(call.pid, signal.SIGKILL, reaped=call.code is not None)
+            left = [call.pid for call in started if call.code is None and call.pid is not None]
+            deadline = time.monotonic() + GRACE_S
+            while (left := [pid for pid in left if not _reaped(pid)]) and time.monotonic() < deadline:
+                time.sleep(0.002)
+            self.unreaped += left
 
     def expire(self) -> None:
         """End the calls past their limit and answer each with its timeout error; other calls are untouched."""
         now = time.monotonic()
+        if any(call.code is None and now >= call.deadline for call in self.calls):
+            self.drain()
         late = [call for call in self.calls if call.code is None and now >= call.deadline]
         self.end(late)
         for call in late:
             self.send(_result(call.ident, f"readdef took longer than {call.limit:g} s", True))
 
+    def drain(self) -> None:
+        """Take what the pipes hold by now: after a wait in end(), a call that finished in time is not yet read to the
+        end of its pipes.
+        """
+        for _ in range(DRAIN_ROUNDS):
+            ready = [key.fd for key, _ in self.selector.select(0) if key.fd > 1]
+            if not ready:
+                break
+            for fd in ready:
+                self.read_pipe(fd)
+        self.reap_pending()
+
     def cancel(self, params: object) -> None:
-        """End the in-flight call the client cancelled; no reply is sent for it."""
+        """Mark the in-flight call the client cancelled for end_cancelled(); no reply is sent for it."""
         if not isinstance(params, dict):
             return
         ident = params.get("requestId")
         # By comparison, as the id can be anything JSON holds; the types too, as True == 1.
-        self.end([call for call in self.calls if type(call.ident) is type(ident) and call.ident == ident])
+        self.cancelled += [
+            call
+            for call in self.calls
+            if type(call.ident) is type(ident) and call.ident == ident and call not in self.cancelled
+        ]
+
+    def end_cancelled(self) -> None:
+        """End the calls cancelled since the last time, all in one end(), so that they share its waits."""
+        calls, self.cancelled = self.cancelled, []
+        self.end(calls)
 
     def cleanup(self) -> None:
         """End every call in flight and reap them: no worker or grandchild is left running."""
         self.end(list(self.calls))
 
 
-def _run_sync(argv: list[str], limit: float) -> tuple[str, bool]:
-    """One call start to finish, for the Windows loop; the POSIX loop runs calls side by side instead."""
-    binary = _command()
-    argv, env = command_line(argv)
-    try:
-        run = subprocess.run(
-            [_located(binary), *argv],
-            env=env,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            timeout=limit,
-            check=False,
-        )
-    except subprocess.TimeoutExpired:
-        return f"readdef took longer than {limit:g} s", True
-    except OSError as e:
-        return f"cannot run {binary}: {e.strerror or e}", True
-    return _map(run.stdout, run.stderr, run.returncode)
+# What a server that does not fork starts for each call: child() of the readdef_mcp in its folder, which the Python
+# finds as core_module() finds the core.
+CHILD = (
+    "import sys; folder = sys.argv[1]; "
+    "sys.path.insert(next((i for i, p in enumerate(sys.path) if p.endswith('-packages')), len(sys.path)), folder); "
+    "import readdef_mcp; readdef_mcp.child(int(sys.argv[2]))"
+)
 
 
-def _one_at_a_time() -> int:
-    """Windows: selectors cannot watch pipes and os.fork is absent, so calls run one at a time."""
-    for line in sys.stdin.buffer:
-        if not line.strip():
-            continue
+def child(server: int) -> None:
+    """The Python of one call: run the request on stdin, the words of readdef_core.Request, as the command does."""
+    if hasattr(signal, "pthread_sigmask"):
+        signal.pthread_sigmask(signal.SIG_UNBLOCK, SIGNALS)  # blocked by the server for the start
+    _death_signal(server)
+    words = json.load(sys.stdin)
+    null = os.open(os.devnull, os.O_RDONLY)
+    os.dup2(null, 0)  # not the pipe: rg would search what it reads there in place of the files
+    os.close(null)
+    # As cli() sets stdout: UTF-8 with LF line ends, as the server reads it.
+    if isinstance(sys.stderr, io.TextIOWrapper):
+        sys.stderr.reconfigure(encoding="utf-8", errors="backslashreplace", newline="\n")
+    core = core_module()
+    core.cli(core.Request(**words))
+
+
+def _kill_trees(procs: list[subprocess.Popen]) -> list[subprocess.Popen]:
+    """Windows, which has no process groups: end the process of each call and all that it started. The taskkills run
+    side by side, TASKKILL_S for all together. Returns them, to reap.
+    """
+    live = [proc for proc in procs if proc.poll() is None]
+    root = os.environ.get("SYSTEMROOT", r"C:\Windows")
+    taskkill = os.path.join(root, "System32", "taskkill.exe")
+    killers: list[subprocess.Popen] = []
+    for proc in live:
+        with contextlib.suppress(OSError):
+            command = [taskkill, "/F", "/T", "/PID", str(proc.pid)]
+            null = subprocess.DEVNULL
+            killers.append(subprocess.Popen(command, stdin=null, stdout=null, stderr=null))
+    deadline = time.monotonic() + TASKKILL_S
+    for killer in killers:
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            killer.wait(max(0.0, deadline - time.monotonic()))
+    for proc in [*killers, *live]:  # a taskkill that hangs, and a call where taskkill failed
+        with contextlib.suppress(OSError):  # PermissionError: it still counts as running while it ends
+            proc.kill()
+    return killers
+
+
+def _reap(procs: list[subprocess.Popen]) -> None:
+    """Wait for killed processes, GRACE_S for all together. One whose kill was refused can run on: the server does not
+    wait for it, and the thread of its call reaps it when it ends.
+    """
+    deadline = time.monotonic() + GRACE_S
+    for proc in procs:
+        with contextlib.suppress(subprocess.TimeoutExpired):
+            proc.wait(max(0.0, deadline - time.monotonic()))
+
+
+def _thread(target: Callable[..., None], *args: object) -> threading.Thread:
+    """Start a thread that does not keep the server from exiting. Start it with the signals blocked: it inherits the
+    mask, so that they reach the main thread, which waits for them.
+    """
+    thread = threading.Thread(target=target, args=args, daemon=True)
+    thread.start()
+    return thread
+
+
+class _Spawning(_Loop):
+    """_Loop for a server that does not fork: a Python per call. A selector on Windows takes no pipes, so a thread
+    reads stdin, one writes stdout and one per call reads its pipes. What they get goes into one queue, which the main
+    thread takes from; they touch nothing else.
+    """
+
+    def __init__(self) -> None:  # without the selector and the core of _Loop
+        self.calls = []
+        self.buf = b""
+        self.eof = False
+        self.cancelled = []
+        self.events: queue.Queue[tuple] = queue.Queue()  # (method for the main thread, its arguments...)
+        self.replies: queue.Queue[bytes | None] = queue.Queue()  # to write; None after the last
+        self.failed: OSError | None = None  # of stdout
+
+    def run(self) -> int:
+        with _blocked_signals():
+            _thread(self.read_stdin)
+            writer = _thread(self.write_stdout)
+        while self.calls or not self.eof:
+            with contextlib.suppress(queue.Empty):
+                method, *args = self.events.get(timeout=self.next_timeout())
+                method(*args)
+                for _ in range(self.events.qsize()):  # all that is here, so that no call that ended counts as late
+                    method, *args = self.events.get()
+                    method(*args)
+                self.end_cancelled()
+            self.expire()
+        self.replies.put(None)
+        writer.join()
+        if self.failed:
+            self.fail(self.failed)
+        return 0
+
+    def next_timeout(self) -> float | None:
+        left = None
+        if self.calls:
+            left = max(0.0, min(call.deadline for call in self.calls) - time.monotonic())
+        if os.name == "nt":  # a wait there does not end on Ctrl+C
+            return 0.5 if left is None else min(left, 0.5)
+        return left
+
+    def read_stdin(self) -> None:
+        """The thread of stdin."""
         try:
-            messages = _messages(line)
-        except (ValueError, RecursionError):
-            _send(error(None, -32700, "parse error"))
-            continue
-        for message in messages:
-            outcome = handle(message)
-            if isinstance(outcome, _Start):
-                text, failed = _run_sync(outcome.argv, timeout_s())
-                _send(_result(outcome.ident, text, failed))
-            elif outcome is not None:
-                _send(outcome)
+            while True:
+                try:
+                    chunk = os.read(0, 65536)
+                except BlockingIOError:  # a caller can have set it so
+                    time.sleep(0.01)
+                    continue
+                self.events.put((self.feed, chunk))
+                if not chunk:
+                    return
+        except OSError as e:
+            self.events.put((self.fail, e))
+
+    def write_stdout(self) -> None:
+        """The thread of stdout: it alone waits for a client that does not read."""
+        try:
+            while (line := self.replies.get()) is not None:
+                rest = memoryview(line)
+                while rest:
+                    try:
+                        rest = rest[os.write(1, rest) :]
+                    except BlockingIOError:
+                        time.sleep(0.01)
+        except OSError as e:
+            self.failed = e
+            self.events.put((self.fail, e))
+
+    def fail(self, e: OSError) -> None:
+        raise e
+
+    def drain(self) -> None:
+        """Nothing: the threads read the pipes, and run() takes all they have queued before calls expire."""
+
+    def send(self, reply: dict) -> None:
+        self.replies.put(_line(reply).encode())
+
+    def start_call(self, start: _Start) -> None:
+        call = _Call(start.ident, start.words, timeout_s())
+        self.calls.append(call)
+        try:
+            with _blocked_signals():
+                call.proc = subprocess.Popen(
+                    [sys.executable, "-I", "-c", CHILD, FOLDER, str(os.getpid())],
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                    start_new_session=True,  # its own process group, so a kill reaches its rg and ast-grep too
+                )
+                call.pid = call.proc.pid
+                _thread(self.wait_for, call, json.dumps(call.words).encode())
+        except (OSError, RuntimeError) as e:  # RuntimeError: no thread can be started
+            self.end([call])
+            why = getattr(e, "strerror", None) or e
+            self.send(_result(call.ident, f"cannot run {sys.executable}: {why}", True))
+
+    def wait_for(self, call: _Call, words: bytes) -> None:
+        """The thread of one call."""
+        assert call.proc is not None
+        out, err = call.proc.communicate(words)
+        self.events.put((self.ended, call, out, err))
+
+    def ended(self, call: _Call, out: bytes, err: bytes) -> None:
+        if call not in self.calls or call in self.cancelled:  # cancelled or timed out: it gets no other reply
+            return
+        assert call.proc is not None
+        call.out, call.err = [out], [err]
+        self.finish(call, call.proc.returncode)
+
+    def end(self, calls: list[_Call]) -> None:
+        """As _Loop.end(); the thread of a call reads on until its pipes close, so that none waits for this server,
+        and reaps a process that outlives the kill. On Windows it waits TASKKILL_S + GRACE_S at most.
+        """
+        with _blocked_signals():
+            procs = [call.proc for call in calls if call.proc]
+            for call in calls:
+                self.drop(call)
+            if os.name == "nt":
+                _reap(procs + _kill_trees(procs))
+                return
+            for proc in procs:
+                if proc.poll() is None:
+                    _signal_group(proc.pid, signal.SIGTERM, reaped=False)
+            deadline = time.monotonic() + GRACE_S
+            for proc in procs:
+                with contextlib.suppress(subprocess.TimeoutExpired):
+                    proc.wait(max(0.0, deadline - time.monotonic()))
+            for proc in procs:
+                _signal_group(proc.pid, signal.SIGKILL, reaped=proc.returncode is not None)
+            _reap(procs)
+
+
+def _serve(core: ModuleType | None) -> int:
+    """Serve stdin to its end: with a worker forked from `core` per call, or with a Python per call without one."""
+    loop = _Spawning() if core is None else _Loop(core)
+    try:
+        return loop.run()
+    finally:
+        loop.cleanup()  # also on an error: a failed write to stdout, say
+
+
+def version() -> int:
+    """What --version prints."""
+    try:
+        print(core_module().VERSION_TEXT)
+    except Exception as e:  # as in select_backend(): a broken core can raise anything
+        print(f"readdef-mcp: cannot read the version ({e})", file=sys.stderr)
+        return 2
     return 0
 
 
@@ -1355,30 +1383,26 @@ def main() -> int:
         print(AGENTS)
         return 0
     if argv:
-        code = 0 if argv in (["-h"], ["--help"]) else 2
-        if argv != ["--version"]:
-            print(USAGE)
-        else:
-            try:
-                print(core_module().VERSION_TEXT)
-                code = 0
-            except Exception as e:  # as in select_backend(): a broken core can raise anything
-                print(f"readdef-mcp: cannot read the version ({e})", file=sys.stderr)
-        return code
-    if os.name == "nt":
-        return _one_at_a_time()
-    backend = select_backend()  # to stay alive, this imports readdef_core here, in the parent
-    for signum in SIGNALS:
-        signal.signal(signum, _raise_signal)
-    loop = _Loop(backend)
+        if argv == ["--version"]:
+            return version()
+        print(USAGE)
+        return 0 if argv in (["-h"], ["--help"]) else 2
+    if os.environ.get("READDEF_BIN"):
+        print("readdef-mcp: READDEF_BIN is not used", file=sys.stderr)
+    core = None
+    if os.name != "nt":  # Windows forks no worker and has no signals to handle
+        core = select_backend()  # to stay alive, this imports readdef_core here, in the parent
+        for signum in SIGNALS:
+            signal.signal(signum, _raise_signal)
     try:
-        try:
-            return loop.run()
-        finally:
-            loop.cleanup()  # also on an error: a failed write to stdout, say
+        return _serve(core)
     except _Signal as s:
         signal.signal(s.signum, signal.SIG_DFL)
         os.kill(os.getpid(), s.signum)  # die by the signal itself, after the cleanup
         return 128 + s.signum  # unreachable
-    except BrokenPipeError:
+    except OSError as e:  # a client that closed stdout; Windows can say EINVAL for that
+        if not (isinstance(e, BrokenPipeError) or (os.name == "nt" and e.errno == errno.EINVAL)):
+            raise
+        null = os.open(os.devnull, os.O_WRONLY)
+        os.dup2(null, 1)  # what sys.stdout still holds goes nowhere: no second error at shutdown
         return 0

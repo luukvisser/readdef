@@ -1,0 +1,62 @@
+# GDScript (Godot) for readdef, plug-in format 1. To use it, build the grammar beside this file as README.md says and
+# set READDEF_LANGUAGES to the absolute path of this file or of its folder.
+format = 1
+name = "gdscript"
+suffixes = ["gd"]
+description = "GDScript (Godot)"
+function_word = "func"   # the word a function's header has
+
+[grammar]
+library = "gdscript.so"  # beside this file, or an absolute path; build it as README.md says
+expando_char = "_"       # ast-grep reads $N as _N: a `$` starts a node path in GDScript
+capture = "$$N"          # the pattern that captures the name node: `_init` is an unnamed one
+
+[definitions]
+by_name = ["function_definition", "class_definition", "class_name_statement", "enum_definition", "signal_statement"]
+# An annotation on a line of its own is a sibling before its definition; the match then starts at it. Not at one
+# that holds for a group of definitions: an inspector heading, or the start or end of ignored warnings (`except`).
+preceded_by = { kind = "annotation", between = ["annotation", "comment"], except = '^@(export_(category|group|subgroup)|warning_ignore_(start|restore))\b' }
+
+# The name of `_init` is an unnamed node, which only the grammar's own capture pattern holds.
+[[definitions.extra]]
+kind = "constructor_definition"
+[definitions.extra.has]
+all = [ { regex = "^_init$" }, { matches = "nm" } ]
+
+[variables]
+preceded_by = { kind = "annotation", between = ["annotation", "comment"], except = '^@(export_(category|group|subgroup)|warning_ignore_(start|restore))\b' }
+
+# A local variable or constant stands in one of these bodies, and is no result.
+[[variables.extra]]
+any = [
+  { kind = "variable_statement", has = { field = "name", matches = "nm" } },
+  { kind = "const_statement", has = { field = "name", matches = "nm" } },
+]
+[variables.extra.not.inside]
+any = [
+  { kind = "function_definition" },
+  { kind = "constructor_definition" },
+  { kind = "lambda" },
+  { kind = "set_body" },
+  { kind = "get_body" },
+]
+stopBy = "end"
+
+[calls]
+# GDScript has a kind for a call at the end of a chain, a.b(), and one for super(), whose word is no identifier.
+[[calls.extra]]
+any = [ { kind = "call" }, { kind = "attribute_call" } ]
+has = { kind = "identifier", matches = "nm" }
+
+[header]
+style = "colon"
+words = '\b(?:(?:static\s+)?func|class|class_name|enum|signal)\b'
+cut_at = { ":" = true, "{" = false }   # an enum's `{` opens the body and stays out of the header
+
+[comments]
+alias = "python"       # the same comments and strings
+indent_rule = true     # a comment indented further belongs to the definition above
+line_comment = "#"
+
+[containers]
+file_pattern = '\bclass_name\s+$'   # `class_name X` names the class that the whole file is

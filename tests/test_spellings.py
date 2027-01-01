@@ -20,16 +20,16 @@ def test_all_arguments_are_files_readdef_cannot_parse_prints_them_all(tmp_path):
 def test_one_file_alone_is_still_looked_up_as_a_name_first(tmp_path):
     (tmp_path / "a.log").write_text("one\ntwo\n")
     (tmp_path / "b.py").write_text("class a:\n    def log(self):\n        pass\n")
-    # A definition wins over the file, and the tip names the file.
+    # A definition wins over the file.
     assert answer("a.log", cwd=tmp_path) == (
         0,
-        block("b.py", "class a:\n    def log(self):\n        pass\n", 2, 3) + "tip: readdef ./a.log\n",
+        block("b.py", "class a:\n    def log(self):\n        pass\n", 2, 3),
     )
-    # With a place given and no definition there, the file is printed whole and the -e command is tipped.
+    # With a place given and no definition there, the file is printed whole.
     (tmp_path / "c.py").write_text("def other():\n    pass\n")
     assert answer("a.log", "c.py", cwd=tmp_path) == (
         0,
-        block("a.log", "one\ntwo\n", 1, 2) + "tip: readdef -e 'a\\.log' c.py\n",
+        block("a.log", "one\ntwo\n", 1, 2),
     )
 
 
@@ -75,17 +75,17 @@ def test_file_a_b_is_a_range(tmp_path):
     (tmp_path / "a.py").write_text(PAIR)
     assert answer("a.py", "1", "2", cwd=tmp_path) == (
         0,
-        block("a.py", PAIR, 1, 2) + "tip: readdef a.py:1-2\n",
+        block("a.py", PAIR, 1, 2),
     )
     # The suggested command prints the same lines.
-    assert answer("a.py:1-2", cwd=tmp_path) == (0, block("a.py", PAIR, 1, 2) + "tip: readdef one a.py\n")
+    assert answer("a.py:1-2", cwd=tmp_path) == (0, block("a.py", PAIR, 1, 2))
 
 
 def test_file_a_b_does_not_take_existing_files_as_numbers(tmp_path):
     (tmp_path / "a.py").write_text(PAIR)
     (tmp_path / "1").write_text("def one():\n    pass\n")
     (tmp_path / "2").write_text("def two():\n    pass\n")
-    # 1 and 2 exist as files, so they are paths, not line numbers: all three are printed whole, with no tip.
+    # 1 and 2 exist as files, so they are paths, not line numbers: all three are printed whole.
     expected = (
         block("a.py", PAIR, 1, 6)
         + block("1", "def one():\n    pass\n", 1, 2)
@@ -143,27 +143,25 @@ def test_a_pattern_that_matches_nothing_is_not_found(tmp_path):
     assert answer("zzz_*", "t.py", cwd=tmp_path) == (1, "readdef: not found: zzz_*\n")
 
 
-def test_a_pattern_is_shell_quoted_in_its_tip(tmp_path):
+def test_a_pattern_that_matches_is_answered(tmp_path):
     (tmp_path / "t.py").write_text(TESTS)
     code, out = answer("test_*", "t.py", cwd=tmp_path)
-    assert code == 0 and "tip:" not in out  # nothing better than what was asked
+    assert code == 0 and "def test_" in out
 
 
 @pytest.mark.parametrize("alias", ["--grep", "--around", "--containing"])
 def test_the_grep_aliases_are_e(tmp_path, alias):
     (tmp_path / "a.py").write_text(PAIR)
     code, out = answer(alias, "one", "a.py", cwd=tmp_path)
-    assert (code, out) == (0, block("a.py", PAIR, 1, 2) + "tip: readdef one a.py\n")
-    # The pattern form finds the same function, and the alias tip names the canonical command.
-    code, out = answer(alias, "pass", "a.py", cwd=tmp_path)
-    assert code == 0 and out.endswith("tip: readdef -e pass a.py\n")
+    assert (code, out) == (0, block("a.py", PAIR, 1, 2))
+    assert answer(alias, "pass", "a.py", cwd=tmp_path) == answer("-e", "pass", "a.py", cwd=tmp_path)
 
 
 def test_the_list_alias_is_outline(tmp_path):
     (tmp_path / "a.py").write_text(PAIR)
     assert answer("--list", "a.py", cwd=tmp_path) == (
         0,
-        "== a.py\n1-2 def one():\n5-6 def two():\ntip: readdef --outline a.py\n",
+        "== a.py\n1-2 def one():\n5-6 def two():\n",
     )
 
 
@@ -171,9 +169,9 @@ def test_the_signatures_alias_is_outline_with_signatures_forced(tmp_path):
     (tmp_path / "a.py").write_text(PAIR)
     assert answer("--signatures", "a.py", cwd=tmp_path) == (
         0,
-        "== a.py\n1-2 def one():\n5-6 def two():\ntip: readdef --outline --signatures a.py\n",
+        "== a.py\n1-2 def one():\n5-6 def two():\n",
     )
-    # The tip names a command that gives the same answer.
+    # The long spelling gives the same answer.
     assert answer("--outline", "--signatures", "a.py", cwd=tmp_path) == (
         0,
         "== a.py\n1-2 def one():\n5-6 def two():\n",
@@ -184,7 +182,7 @@ def test_the_calls_alias_is_callers(tmp_path):
     (tmp_path / "a.py").write_text("def one():\n    pass\n\n\ndef two():\n    one()\n")
     assert answer("--calls", "one", "a.py", cwd=tmp_path) == (
         0,
-        block("a.py", "def one():\n    pass\n\n\ndef two():\n    one()\n", 5, 6) + "tip: readdef --callers one a.py\n",
+        block("a.py", "def one():\n    pass\n\n\ndef two():\n    one()\n", 5, 6),
     )
 
 
@@ -202,9 +200,7 @@ def test_the_line_aliases_take_lines_from_each_file(tmp_path, args, spot):
     (tmp_path / "a.py").write_text(PAIR)
     code, out = answer(*args, cwd=tmp_path)
     assert code == 0
-    assert out.endswith(f"tip: readdef a.py:{spot}\n")
-    # The suggested command prints the same lines.
-    assert answer(f"a.py:{spot}", cwd=tmp_path)[0] == 0
+    assert (code, out) == answer(f"a.py:{spot}", cwd=tmp_path)
 
 
 def test_a_line_alias_without_a_number_or_a_file_is_one_line(tmp_path):
@@ -216,8 +212,7 @@ def test_a_line_alias_without_a_number_or_a_file_is_one_line(tmp_path):
 def test_the_aliases_quote_file_names_with_spaces(tmp_path):
     (tmp_path / "a b.py").write_text(PAIR)
     code, out = answer("--head", "1", "a b.py", cwd=tmp_path)
-    assert code == 0 and out.endswith("tip: readdef 'a b.py:1-1'\n")
-    assert answer("a b.py:1-1", cwd=tmp_path)[0] == 0
+    assert code == 0 and (code, out) == answer("a b.py:1-1", cwd=tmp_path)
 
 
 @pytest.mark.parametrize(
@@ -232,8 +227,7 @@ def test_the_aliases_quote_file_names_with_spaces(tmp_path):
 def test_the_word_after_e_is_the_text_to_search_for(tmp_path, flag, text):
     source = f'def one():\n    return "{text}"\n'
     (tmp_path / "a.py").write_text(source)
-    tip = "tip: readdef -e %s a.py\n" % text if flag == "--grep" else ""
-    assert answer(flag, text, "a.py", cwd=tmp_path) == (0, block("a.py", source, 1, 2) + tip)
+    assert answer(flag, text, "a.py", cwd=tmp_path) == (0, block("a.py", source, 1, 2))
 
 
 def test_a_line_alias_takes_no_lines_from_the_text_after_e(tmp_path):
@@ -241,4 +235,4 @@ def test_a_line_alias_takes_no_lines_from_the_text_after_e(tmp_path):
     (tmp_path / "a.py").write_text("x = 1\n")
     (tmp_path / "b.py").write_text(source)
     code, out = answer("-e", "a.py", "--head", "2", "b.py", cwd=tmp_path)
-    assert (code, out) == (0, block("b.py", source, 1, 2) + "tip: readdef -e a.py b.py:1-2\n")
+    assert (code, out) == (0, block("b.py", source, 1, 2))

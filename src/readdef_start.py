@@ -45,11 +45,10 @@ def main() -> None:
 
 def mcp() -> int:
     clean_path()
-    # The readdef that the server starts must not take a module from the searched project either.
+    # The Python that the server starts for a call must not take a module from the searched project either.
     os.environ.pop("PYTHONPATH", None)
-    if not os.environ.get("READDEF_BIN"):  # a named readdef finds its own
-        # The server's workers run the core beside it without starting the readdef command: with its ast-grep.
-        use_bundled_ast_grep()
+    # The server runs the core beside it without starting the readdef command: with its ast-grep.
+    use_bundled_ast_grep()
     import readdef_mcp  # noqa: PLC0415 - after sys.path is cleaned
 
     return readdef_mcp.main()

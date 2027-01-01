@@ -9,7 +9,9 @@ import pytest
 from helpers import (
     DEFINITION,
     KILLED,
+    SERVER,
     WANTED,
+    Client,
     answer,
     block,
     capped,
@@ -19,6 +21,7 @@ from helpers import (
     of_lines,
     readdef,
     repository_of,
+    write,
 )
 
 # file -> (source, {what is asked: (first line, last line)})
@@ -121,7 +124,6 @@ OTHER, AFTER = "== a.py:2-3 (", "== a.py:6-7\n"
     [
         (("Foo.other", "wanted", "a.py"), False),
         (("wanted", "a.py:Foo.other", "a.py"), False),
-        (("Foo.other", "wanted", "a.py", "a.py:2"), True),  # asked for by line too
         (("Foo.other", "wanted", "a.py", "a.py:other"), True),  # asked for in its file too
         (("other", "wanted", "a.py:Foo.other", "a.py"), True),  # asked for by name too
     ],
@@ -139,7 +141,7 @@ def test_the_size_limit_leaves_out_the_only_definition_of_a_name_first(tmp_path,
     (tmp_path / "a.py").write_text(source)
     code, out = capped("Foo.other", "wanted", "a.py", cwd=tmp_path, cap=900, monkeypatch=monkeypatch)
     assert code == 0 and block("a.py", source, 14, 23) in out and "def other(self):" not in out, out
-    assert "read next: a.py:2-11" in out, out
+    assert "found: Bar.other a.py:2" in out and "read next" not in out, out
 
 
 def test_a_near_suggestion_and_the_only_definition_of_a_name_share_a_header(tmp_path):
@@ -204,28 +206,24 @@ def test_a_misspelled_member_of_the_wrong_class_prints_no_definition(tmp_path):
     assert (code, "pass" in out) == (1, False), out
 
 
-@pytest.mark.parametrize(("chars", "code_shown"), [(2_000, True), (2_001, False)])
-def test_the_only_definition_of_a_name_is_printed_up_to_2000_characters(tmp_path, chars, code_shown):
-    (tmp_path / "a.py").write_text(printed_as("protect", "x.protect", 1, chars))
-    code, out = answer("x.protect", "a.py", cwd=tmp_path)
-    assert (code, "(not found: x.protect; showing protect)" in out) == (1, code_shown), out
-    assert "readdef: not found: x.protect; found: protect a.py:1\n" in out, out
-
-
-def test_only_definitions_are_printed_up_to_4000_characters_of_one_call(tmp_path):
+def test_the_only_definition_of_a_name_is_printed_however_long_it_is(tmp_path):
     names = ("get_value", "load_config", "parse_args")
-    (tmp_path / "a.py").write_text("".join(sized(name, 1_500) for name in names))
+    (tmp_path / "a.py").write_text("".join(sized(name, 3_000) for name in names))
     code, out = answer("x.get_value", "x.load_config", "x.parse_args", "a.py", cwd=tmp_path)
-    assert code == 1 and out.count("\n== ") == 2, out
-    assert "showing parse_args" not in out and "found: parse_args a.py:7" in out, out
+    assert code == 1 and out.count("\n== ") == 3, out
 
 
-def test_the_only_definition_of_a_name_keeps_the_size_limit(tmp_path, monkeypatch):
+def test_a_long_only_definition_of_a_name_leaves_the_candidates_their_characters(tmp_path):
+    (tmp_path / "a.py").write_text(sized("protect", 5_000) + sized("get_value", 1_500))
+    code, out = answer("x.protect", "get_valuez", "a.py", cwd=tmp_path)
+    assert code == 1 and "showing protect" in out and "showing get_value" in out, out
+
+
+def test_a_definition_longer_than_the_size_limit_is_only_named(tmp_path, monkeypatch):
     long = "class Upload:\n    def read(self):\n" + "".join(f"        x{i} = {i}\n" for i in range(60))
     (tmp_path / "a.py").write_text(long)
     code, out = capped("Field.read", "a.py", cwd=tmp_path, cap=300, monkeypatch=monkeypatch)
-    assert code == 1 and "\n2:    def read(self):\n" in out and "x59 = 59" not in out, out
-    assert "readdef: over 300 characters; cut after line " in out and "read next: a.py:" in out, out
+    assert code == 1 and out == "readdef: not found: Field.read; found: Upload.read a.py:2\n", out
 
 
 @pytest.mark.parametrize(
@@ -281,10 +279,7 @@ FILLER = [f"zeta_{letter}" for letter in "abcdefghijklmnopqrstuvwx"]
 def test_a_missing_name_gets_the_defined_names_sharing_its_words_the_rarer_first(tmp_path):
     names = ["htConvertFrom", "setTypeConvertToEncoding", "maybeConvertToIntset", "set_other", "set_more"]
     (tmp_path / "a.py").write_text(functions(*names))
-    said = (
-        "readdef: not found: setTypeConvertFromHT; near: htConvertFrom a.py:1, setTypeConvertToEncoding a.py:3\n"
-        "tip: readdef htConvertFrom a.py\n"
-    )
+    said = "readdef: not found: setTypeConvertFromHT; near: htConvertFrom a.py:1, setTypeConvertToEncoding a.py:3\n"
     assert answer("setTypeConvertFromHT", "a.py", cwd=tmp_path) == (1, said)
 
 
@@ -314,10 +309,10 @@ def test_a_cut_word_search_drops_its_names_and_no_other(tmp_path, monkeypatch, c
     monkeypatch.chdir(tmp_path)
     module = core()
     args = ["writ_text", "load_user_config", "zeta_omega", "."]
-    module.answer(args)
+    module.answer(module.Request(args))
     assert "load_user_config; near: read_config_of a.py:3\n" in capsys.readouterr().out
     module.HINT_BYTES = 500
-    module.answer(args)
+    module.answer(module.Request(args))
     out = capsys.readouterr().out
     assert "writ_text; near: write_text a.py:1\n" in out and "not found: load_user_config\n" in out
 
@@ -381,7 +376,7 @@ def test_near_leaves_out_a_guess_before_a_block_asked_for(tmp_path, monkeypatch)
     (tmp_path / "a.py").write_text(source)
     code, out = capped("get_valuez", "other", "a.py", "--near", cwd=tmp_path, cap=450, monkeypatch=monkeypatch)
     assert code == 0
-    assert "== a.py:3-33\n" in out and "1:def get_value" not in out and out.endswith(",1-2\n")
+    assert "== a.py:3-21\n" in out and "1:def get_value" not in out and out.endswith(",1-2\n")
 
 
 def test_near_is_refused_with_a_pattern_and_can_be_one(tmp_path):
@@ -403,7 +398,7 @@ def test_a_failing_search_for_word_sharing_names_changes_nothing(tmp_path, monke
         return real(targets, rule_text, names)
 
     module.search = search
-    assert module.answer(["writ_text", "load_user_config", "zeta_omega", "."]) == 1
+    assert module.answer(module.Request(["writ_text", "load_user_config", "zeta_omega", "."])) == 1
     out = capsys.readouterr().out
     assert "writ_text; near: write_text a.py:1\n" in out and "crashed" not in out
 
@@ -413,7 +408,7 @@ def test_too_many_distinct_words_suggest_none_by_words(tmp_path, monkeypatch, ca
     monkeypatch.chdir(tmp_path)
     module = core()
     module.WORD_POOL = 1
-    module.answer(["load_user_config", "zeta_omega", "."])
+    module.answer(module.Request(["load_user_config", "zeta_omega", "."]))
     assert "not found: load_user_config\n" in capsys.readouterr().out
 
 
@@ -685,7 +680,7 @@ def test_a_sole_candidate_is_printed_up_to_2000_characters(tmp_path):
     assert code == 1 and "(not found: get_valuez; showing get_value)" in out, out
     code, out = answer("load_confg", "a.py", cwd=tmp_path)
     assert code == 1 and "\n== " not in out, out
-    assert "tip: readdef load_config a.py\n" in out  # what was not printed still has its command
+    assert "load_config a.py:" in out  # what was not printed is still named
 
 
 def test_sole_candidates_are_printed_up_to_4000_characters_of_one_call(tmp_path):
@@ -734,7 +729,7 @@ def test_a_shared_header_stays_within_the_2000_characters_of_a_block(tmp_path, c
     (tmp_path / "a.py").write_text(printed_as("get_value", "get_valuez", 1, chars))
     out = answer("get_valuez", *(f"get_value{letter}" for letter in "abcdefgh"), "a.py", cwd=tmp_path)[1]
     assert "(not found: get_valuez; showing get_value" in out, out
-    assert len(out[out.index("== ") : out.index("tip: ") if "tip: " in out else None]) <= 2_000, out
+    assert len(out[out.index("== ") :]) <= 2_000, out
 
 
 def test_a_shared_header_names_a_request_that_just_fits(tmp_path):
@@ -754,7 +749,7 @@ def test_shared_headers_stay_within_the_4000_characters_of_one_call(tmp_path, na
     asked = [f"{name}{letter}" for name in names for letter in "abcdef"]
     out = answer(*asked, "a.py", cwd=tmp_path)[1]
     assert out.count("\n== ") == len(names), out
-    assert len(out[out.index("== ") : out.index("tip: ") if "tip: " in out else None]) <= 4_000, len(out)
+    assert len(out[out.index("== ") :]) <= 4_000, len(out)
 
 
 @pytest.mark.parametrize(
@@ -798,3 +793,101 @@ def test_a_large_definition_asked_for_keeps_the_name_of_a_request_that_shares_it
     (tmp_path / "a.py").write_text(of_lines("protect", 60))
     code, out = answer("protect", "x.protect", "a.py", cwd=tmp_path)
     assert code == 0 and "== a.py:1-60 (not found: x.protect; showing protect)\n" in out, out[:600]
+
+
+ASKED = (
+    "def first():\n    return helper()\n\n\ndef helper():\n    return 1\n\n\n"
+    "class Other:\n    def protect(self):\n        pass\n"
+)
+NAMED = "readdef: not found: x.protect; found: Other.protect a.py:10\n"
+
+
+def test_a_call_for_names_alone_prints_the_only_definition_last(tmp_path):
+    (tmp_path / "a.py").write_text(ASKED)
+    code, out = answer("x.protect", "first", "a.py", cwd=tmp_path)
+    assert code == 0 and NAMED in out, out
+    assert out.index("== a.py:1-2") < out.index("== a.py:10-11 (not found: x.protect; showing Other.protect)"), out
+
+
+@pytest.mark.parametrize(
+    ("args", "words"),
+    [
+        (("first", "a.py:5"), {}),
+        (("first", "a.py:5-6"), {}),
+        (("first", "a.py", "5", "6"), {}),
+        (("first", "--head", "2", "a.py"), {}),
+        (("first", "a.py", "--callers", "helper"), {}),
+        (("first", "a.py"), {"pattern": ["-e", "return", "a.py"]}),
+        (("first", "a.py"), {"outline": ["a.py"]}),
+        (("first", "a.py"), {"calls": ["helper", "a.py"]}),
+    ],
+)
+def test_a_call_for_more_than_names_only_names_that_definition(tmp_path, args, words):
+    (tmp_path / "a.py").write_text(ASKED)
+    code, out = answer("x.protect", *args, cwd=tmp_path, **words)
+    expected, without = answer(*args, cwd=tmp_path, **words)
+    assert NAMED in out and "showing" not in out, out
+    assert (code, out.replace(NAMED, "")) == (expected, without), out
+
+
+def test_that_definition_takes_only_the_room_the_asked_ones_leave(tmp_path, monkeypatch):
+    """A method that never fits stands for the output without it: the small one only adds to that."""
+    asked = "".join(f"def {name}():\n" + "    pass\n" * 30 + "\n\n" for name in ("first", "last"))
+    for folder, rows in (("small", 10), ("huge", 5_000)):
+        write(tmp_path / folder, {"a.py": asked + "class Other:\n    def protect(self):\n" + "        pass\n" * rows})
+    added = 0
+    for cap in range(150, 1_500, 25):
+        monkeypatch.setenv("READDEF_MAX_CHARS", str(cap))
+        args = ("x.protect", "first", "last", "a.py")
+        out = answer(*args, cwd=tmp_path / "small")[1]
+        without = answer(*args, cwd=tmp_path / "huge")[1]
+        assert "showing" not in without and out.startswith(without), (cap, out, without)
+        assert len(out) <= cap or out == without, (cap, out)
+        added += out != without
+    assert added
+
+
+def test_that_definition_repeats_no_line_that_is_printed(tmp_path):
+    source = "class Other:\n    def protect(self):\n        def inner():\n            pass\n"
+    (tmp_path / "a.py").write_text(source)
+    code, out = answer("x.protect", "inner", "a.py", cwd=tmp_path)
+    assert code == 0 and "found: Other.protect a.py:2" in out and out.count("def inner") == 1, out
+
+
+@pytest.mark.parametrize(
+    ("beside", "kept"),
+    [
+        ({"outline": ["big.py"], "style": "signatures"}, r"^\d+-\d+ def f\d+"),
+        ({"pattern": "needle", "style": "names", "paths": ["big.py", "a.py"]}, r"^big\.py:\d+:"),
+    ],
+)
+def test_the_block_of_a_guess_takes_no_room_from_an_outline_or_hits(tmp_path, beside, kept):
+    big = "".join(f"def f{i}(first_argument, second_argument):\n    return needle\n\n\n" for i in range(1500))
+    write(tmp_path, {"big.py": big, "a.py": NEAR})
+    client = Client(SERVER, tmp_path)
+    try:
+        plain = client.call(beside)[0]
+        text = client.call({**beside, "names": ["get_valuez"]})[0]
+    finally:
+        client.close()
+    assert "near: get_value" in text, text
+    # Only the not-found line takes room of its own: the guess is printed in what is left over.
+    lost = len(re.findall(kept, plain, re.M)) - len(re.findall(kept, text, re.M))
+    assert lost <= 2, (lost, text[:300])
+
+
+def test_a_guess_beside_an_outline_comes_last(tmp_path):
+    write(tmp_path, {"a.py": NEAR})
+    client = Client(SERVER, tmp_path)
+    try:
+        text, failed = client.call({"names": ["get_valuez"], "outline": ["a.py"]})
+    finally:
+        client.close()
+    assert not failed and text.index("--- outline ---") < text.index("showing get_value"), text
+
+
+def test_a_guess_printed_last_leaves_the_exit_code_of_the_rest(tmp_path):
+    """The outline makes the call succeed, also when the block after it is much longer than it."""
+    write(tmp_path, {"a.py": "def protect(self):\n" + "    pass\n" * 60, "b.py": "def first():\n    pass\n"})
+    code, out = answer("protct", "a.py", cwd=tmp_path, outline=["b.py"])
+    assert code == 0 and "showing protect" in out and out.index("first") < out.index("showing protect"), out

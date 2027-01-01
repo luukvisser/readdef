@@ -57,7 +57,7 @@ def test_a_script_in_a_searched_folder_is_found(tmp_path, monkeypatch, walked):
     assert answer("A.wanted", "bin", cwd=tmp_path) == (0, expected)
     code, out = answer("wantde", "bin", cwd=tmp_path)  # the rg of `walked` fails the search outside the paths too
     said = "readdef: not found: wantde; near: wanted bin/.hidden/tool:3\n"
-    outside = "readdef: not searched outside the paths: the search failed\n" if walked else "tip: readdef wanted bin\n"
+    outside = "readdef: not searched outside the paths: the search failed\n" if walked else ""
     assert (code, out) == (1, said + outside)
 
 

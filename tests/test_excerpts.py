@@ -4,7 +4,7 @@ import re
 import shlex
 
 import pytest
-from helpers import answer, block, capped, dense, repository
+from helpers import answer, assert_next_is_new, block, capped, dense, repository
 
 
 def excerpt(path, source, first, last, *runs):
@@ -78,8 +78,9 @@ def test_an_excerpt_that_the_cap_cuts_names_the_rest_of_the_block(tmp_path, monk
     (tmp_path / "a.py").write_text(source)
     code, out = capped("-e", "KEY", "a.py", cwd=tmp_path, cap=600, monkeypatch=monkeypatch)
     last = max(int(n) for n in re.findall(r"(?m)^(\d+):", out))
-    said = "readdef: over 600 characters; cut after line %d; not printed, read next: a.py:11-300\n" % last
-    assert code == 0 and out.endswith(said) and len(out) <= 600
+    said = "readdef: over 600 characters; cut after line %d; not printed, read next: a.py:" % last
+    assert code == 0 and out.splitlines()[-1].startswith(said) and len(out) <= 600, out
+    assert_next_is_new(out)
 
 
 def test_a_miss_prints_the_first_5_lines_of_a_file_that_is_not_parsed(tmp_path):

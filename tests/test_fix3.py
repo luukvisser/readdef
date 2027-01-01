@@ -278,11 +278,11 @@ def test_nit_signatures_with_e_says_drop_signatures(tmp_path):
     )
 
 
-def test_nit_the_list_alias_after_signatures_gives_one_outline_in_the_tip(tmp_path):
+def test_nit_the_list_alias_after_signatures_gives_one_outline(tmp_path):
     (tmp_path / "a.py").write_text(PY)
     code, out = answer("--signatures", "--list", "a.py", cwd=tmp_path)
     assert code == 0
-    assert out.count("--outline") == 1  # in the tip command
+    assert out == answer("--signatures", "a.py", cwd=tmp_path)[1]
 
 
 def test_c2_an_outline_lists_module_constants_and_variables(tmp_path):
@@ -388,15 +388,6 @@ def test_c1_the_mcp_reply_is_an_error_only_when_nothing_useful_was_printed(tmp_p
     assert failed
     text, failed = readdef_mcp._map(b"", b"", 0)
     assert not failed
-
-
-def test_c4_a_tip_in_an_mcp_reply_names_mcp_arguments(tmp_path):
-    text, _ = readdef_mcp._map(b"tip: readdef --outline --names many.py\n", b"", 0)
-    assert "tip: read with " in text
-    assert '"outline": ["many.py"]' in text and '"style": "names"' in text
-    assert "readdef --outline" not in text
-    text, _ = readdef_mcp._map(b"tip: readdef -e pat src/\n", b"", 0)
-    assert '"pattern": "pat"' in text and '"paths": ["src/"]' in text
 
 
 def test_nit_an_outline_dedups_files_reached_through_nested_folders(tmp_path):

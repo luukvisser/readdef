@@ -61,9 +61,8 @@ class Mcp(adapters.Client):
 
     def __init__(self, stay_alive):
         env = {key: value for key, value in os.environ.items() if not key.startswith("READDEF_")}
-        if not stay_alive:  # a subprocess per call; no readdef is beside the starter, so it is named
+        if not stay_alive:  # a Python per call
             env["READDEF_STAY_ALIVE"] = "0"
-            env["READDEF_BIN"] = "/tmp/readdef/readdef"
         starter = pathlib.Path("/tmp/readdef-mcp")
         starter.write_text(MCP_STARTER)
         starter.chmod(0o755)

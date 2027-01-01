@@ -84,6 +84,12 @@ def test_after_e_it_is_the_text_searched_for(tmp_path):
     assert '2:    return "--code"' in answer("-e", "--code", "a.py", cwd=tmp_path)[1]
 
 
+def test_a_pattern_spelled_as_a_style_flag_is_searched(tmp_path):
+    (tmp_path / "flags.py").write_text('def flags():\n    return "--names"\n')
+    code, out = answer("--code", "-e", "--names", "flags.py", cwd=tmp_path)
+    assert code == 0 and 'return "--names"' in out, out
+
+
 @pytest.mark.parametrize("flag", ["--outline", "--signatures"])
 def test_it_does_not_go_with_an_outline(tmp_path, flag):
     (tmp_path / "a.py").write_text(SOURCES["a.py"])

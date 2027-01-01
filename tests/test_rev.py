@@ -12,19 +12,19 @@ from helpers import (
     DEFINITION,
     PAIR,
     READDEF,
+    ROOT,
     SERVER,
     Client,
     answer,
     block,
     capped,
+    core,
     git,
     patched,
     readdef,
     real_rg,
     write,
 )
-
-from readdef_core import knows_no_lazy_fetch
 
 CHANGED = "def one():\n    return 1\n\n\ndef two():\n    return 2\n"
 
@@ -172,7 +172,7 @@ def test_several_ref_arguments(repo):
 def test_ref_path_with_a_name_and_a_range(repo):
     code, out = answer("one", "HEAD:src/a.py:1-2", cwd=repo)
     expected = block("HEAD:src/a.py", CHANGED, 1, 2) + block("src/a.py", CHANGED, 1, 2)
-    assert (code, out) == (0, expected + "tip: readdef one HEAD:src/a.py\n")
+    assert (code, out) == (0, expected)
 
 
 def test_no_temporary_path_in_the_output(repo):
@@ -320,6 +320,62 @@ def test_a_signal_as_the_folder_for_a_revision_is_made_leaves_nothing(repo, tmp_
     assert list(temporary.iterdir()) == []
 
 
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows ends a process that is sent SIGTERM")
+def test_a_signal_as_the_folder_for_a_revision_is_removed_leaves_nothing(repo, tmp_path, monkeypatch):
+    temporary = tmp_path / "tmp"
+    temporary.mkdir()
+    monkeypatch.setenv("TMPDIR", str(temporary))
+    signalled = "import os, shutil, signal\nreal = shutil.rmtree\ndef rmtree(path, *args, **kwargs):\n"
+    signalled += (
+        "    if os.path.basename(path).startswith('readdef-rev-'):\n        os.kill(os.getpid(), signal.SIGTERM)\n"
+    )
+    signalled += "    real(path, *args, **kwargs)\nshutil.rmtree = rmtree"
+    done = patched(signalled, "HEAD:src/a.py", cwd=repo)
+    assert (done.returncode, done.stderr) == (128 + signal.SIGTERM, "")
+    assert list(temporary.iterdir()) == []
+
+
+# A call that has noted both kinds of temporary file that Windows needs, and gets SIGTERM as the first is removed.
+REMOVING = """
+import os, signal, sys
+sys.path.insert(0, sys.argv[1])
+import readdef_core as core
+
+def held(request, cap):
+    for name in ("config", "rules"):
+        open(name, "w").close()
+    core.CALL.no_config.append("config")
+    core.CALL.rule_files["text"] = "rules"
+    return 0
+
+def remove(path):
+    os.remove = real
+    os.kill(os.getpid(), signal.SIGTERM)
+    real(path)
+
+real, os.remove, core.held = os.remove, remove, held
+signal.signal(signal.SIGTERM, core.stop)
+core.answer(core.Request(["x"]))
+"""
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="Windows ends a process that is sent SIGTERM")
+def test_a_signal_as_a_temporary_file_is_removed_leaves_nothing(tmp_path):
+    command = [sys.executable, "-I", "-c", REMOVING, str(ROOT / "src")]
+    done = subprocess.run(command, cwd=tmp_path, capture_output=True, text=True, check=False, timeout=60)
+    assert (done.returncode, done.stderr) == (128 + signal.SIGTERM, "")
+    assert list(tmp_path.iterdir()) == []
+
+
+def test_a_call_removes_its_temporary_files_once(tmp_path, monkeypatch):
+    (tmp_path / "a.py").write_text("def plain():\n    pass\n")
+    module = core()
+    real, runs = module.clear_temporary, []
+    monkeypatch.setattr(module, "clear_temporary", lambda: runs.append(real()))
+    assert answer("plain", "a.py", cwd=tmp_path, module=module)[0] == 0
+    assert len(runs) == 1
+
+
 def loose_object(repo, spec):
     """The file of the object that `spec` names, made writable."""
     name = git(repo, "rev-parse", spec).stdout.strip()
@@ -448,6 +504,178 @@ def test_a_bare_name_takes_no_start_of_a_heading_at_a_revision_whose_definitions
     assert answer("## two", "HEAD:s.md", cwd=repo)[1].startswith("== HEAD:s.md:1-1 (## two: taken as")
 
 
+THREE = "def one():\n    return 3\n\n\ndef two():\n    return 4\n"  # the functions of `here`, unlike those of `repo`
+
+
+@pytest.fixture
+def here(tmp_path, repo):
+    """A working folder in a repository of its own, beside `repo`, with its src/a.py and a src/own.py."""
+    folder = write(tmp_path / "here", {"src/a.py": THREE, "src/own.py": PAIR})
+    git(folder, "init", "-q")
+    git(folder, "add", "-A")
+    git(folder, "commit", "-q", "-m", "initial")
+    return folder
+
+
+@pytest.mark.parametrize("server", ["plain", "repo"])
+def test_the_server_reads_a_heading_that_is_spelled_as_a_ref_path(repo, tmp_path, server):
+    notes = "# R\n\n## main: setup\n\nhow\n\n## v1.2: Fixes\n\n- f\n"
+    write(repo, {"README.md": notes})
+    git(repo, "checkout", "-q", "-B", "main")
+    git(repo, "tag", "v1.2")
+    (tmp_path / "plain").mkdir()
+    cwd = repo if server == "repo" else tmp_path / "plain"
+    readme = f"{repo.as_posix()}/README.md"
+    calls = [{"names": [name], "paths": [readme]} for name in ("main: setup", "v1.2: Fixes")]
+    for (text, is_error), heading in zip(served(cwd, *calls), ("## main: setup", "## v1.2: Fixes"), strict=True):
+        assert not is_error and heading in text, text
+
+
+@pytest.mark.parametrize("server", ["plain", "repo"])
+def test_the_server_reads_no_relative_revision_in_the_repository_of_paths(repo, tmp_path, server):
+    write(tmp_path / "plain", {"a.py": PAIR})
+    cwd = repo if server == "repo" else tmp_path / "plain"
+    git(repo, "mv", "src/a.py", "src/b.py")
+    git(repo, "commit", "-q", "-m", "moved")
+    text, is_error = served(cwd, {"names": ["one"], "paths": ["HEAD:src", repo.as_posix() + "/src"]})[0]
+    if server == "repo":
+        assert (text, is_error) == ("readdef: src is a folder in HEAD: a REF:path takes one file\n", True)
+    else:
+        assert "readdef: not a git repository\n" in text, text
+
+
+def test_a_file_at_a_revision_with_a_name_after_it(here):
+    for spec in ("HEAD:src/a.py:two", "HEAD:./src/a.py:two"):
+        assert answer(spec, cwd=here) == (0, block(spec.removesuffix(":two"), THREE, 5, 6))
+    code, out = answer("HEAD:src/a.py:one,two", cwd=here)
+    assert (code, out) == (0, block("HEAD:src/a.py", THREE, 1, 2) + block("HEAD:src/a.py", THREE, 5, 6))
+    code, out = answer("HEAD:src/a.py:nothing", cwd=here)
+    assert (code, out) == (1, "readdef: not found: HEAD:src/a.py:nothing\n")
+
+
+def served(cwd, *calls):
+    """The (text, isError) of each of `calls`, in one server that runs in `cwd`."""
+    client = Client(SERVER, cwd)
+    try:
+        return [client.call(arguments) for arguments in calls]
+    finally:
+        client.close()
+
+
+@pytest.mark.parametrize("arguments", [["HEAD:my file"], ["-e", "x", "HEAD:my file"]], ids=["plain", "pattern"])
+def test_a_missing_file_with_a_space_in_its_name_is_said_so(repo, arguments):
+    assert answer(*arguments, cwd=repo) == (2, "readdef: my file is not in HEAD\n")
+
+
+@pytest.mark.parametrize(
+    ("asked", "line"),
+    [
+        ("HEAD:src", "src is a folder in HEAD: a REF:path takes one file"),
+        ("main:app", "app is not in main"),
+        ("HEAD:../x.py", "../x.py is outside the repository"),
+    ],
+    ids=["folder", "like-a-name", "outside"],
+)
+def test_what_a_revision_lacks_ends_the_call(repo, asked, line):
+    git(repo, "branch", "-q", "-f", "main")
+    for arguments in ([asked, "one"], ["HEAD:src/a.py:1-2", asked], ["--outline", "HEAD:src/a.py", asked]):
+        assert answer(*arguments, cwd=repo) == (2, f"readdef: {line}\n"), arguments
+
+
+def test_each_file_that_a_revision_lacks_has_its_line(repo):
+    lines = "readdef: no1.py is not in HEAD\nreaddef: no2.py is not in HEAD\n"
+    assert answer("HEAD:no1.py", "HEAD:no2.py", cwd=repo) == (2, lines)
+    assert answer("--outline", "HEAD:no1.py", "HEAD:no2.py", cwd=repo) == (2, lines)
+    for arguments in (
+        {"locations": ["HEAD:no1.py"], "outline": ["HEAD:no2.py"]},
+        {"outline": ["HEAD:no1.py", "HEAD:no2.py"]},
+    ):
+        assert served(repo, arguments)[0] == (lines, True), arguments
+
+
+def test_a_markdown_file_is_not_printed_beside_a_missing_path_that_may_be_a_heading(repo):
+    write(repo, {"README.md": "# R\n\ntext\n"})
+    git(repo, "branch", "-q", "-f", "main")
+    assert answer("main:setup", "README.md", cwd=repo) == (2, "readdef: setup is not in main\n")
+
+
+@pytest.mark.parametrize(
+    "arguments",
+    [
+        {"pattern": "return", "paths": ["HEAD:no1.py", "HEAD:no2.py"]},
+        {"names": ["one"], "pattern": "return", "paths": ["HEAD:no1.py", "HEAD:no2.py"]},
+    ],
+    ids=["alone", "beside-names"],
+)
+def test_the_server_says_each_file_that_a_revision_lacks_in_a_pattern_call_once(repo, arguments):
+    lines = "readdef: no1.py is not in HEAD\nreaddef: no2.py is not in HEAD\n"
+    assert served(repo, arguments)[0] == (lines, True)
+
+
+def test_a_file_without_a_suffix_at_a_revision_with_a_name_after_it(repo):
+    script = "#!/usr/bin/env python3\ndef main():\n    pass\n"
+    write(repo, {"bin/tool": script})
+    git(repo, "add", "-A")
+    git(repo, "commit", "-q", "-m", "tool")
+    (repo / "bin" / "tool").unlink()
+    for spec in ("HEAD:bin/tool", "HEAD:./bin/tool"):
+        assert answer(f"{spec}:main", cwd=repo) == (0, block(spec, script, 2, 3)), spec
+    assert answer("HEAD:bin/tool:nothing", cwd=repo) == (1, "readdef: not found: HEAD:bin/tool:nothing\n")
+    absent = (2, "readdef: bin/none is not in HEAD\n")
+    assert answer("HEAD:bin/none:main", cwd=repo) == absent
+    assert answer("HEAD:bin/none:main", "HEAD:bin/none:helper", "HEAD:bin/none", cwd=repo) == absent
+    # a line number before the name is no part of FILE:NAME: bin/tool is not read for main
+    code, out = answer("HEAD:bin/tool:3:main", cwd=repo)
+    assert code == 2 and "def main" not in out, out
+
+
+def test_a_missing_file_with_a_suffix_at_a_revision_with_a_name_after_it(repo):
+    assert answer("HEAD:none.py:main", cwd=repo) == (2, "readdef: none.py is not in HEAD\n")
+
+
+def test_a_name_is_not_split_from_an_absolute_path_at_a_revision(repo):
+    spec = f"HEAD:{repo.as_posix()}/src/a.py:one"
+    code, out = answer(spec, cwd=repo)
+    assert code == 2 and "a.py:one" in out and "return" not in out, out
+
+
+@pytest.fixture
+def elsewhere(tmp_path):
+    """A second repository, with `lib/only.py` committed, and the repository the calls run in."""
+    for name, files in (("here", {"h.py": PAIR}), ("other", {"lib/only.py": PAIR})):
+        folder = tmp_path / name
+        write(folder, files)
+        git(folder, "init", "-q")
+        git(folder, "add", "-A")
+        git(folder, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-qm", "one")
+    return tmp_path
+
+
+@pytest.mark.parametrize("spelled", ["HEAD:lib/only.py", "HEAD:{other}/lib/only.py"])
+def test_a_rev_path_of_another_repository_is_read_there(elsewhere, spelled):
+    other = elsewhere / "other"
+    spelled = spelled.format(other=other)
+    code, out = answer(spelled, str(other / "lib"), cwd=elsewhere / "here")
+    assert code == 0 and f"== {spelled}" in out and "def one" in out, out
+
+
+def test_an_absolute_rev_path_needs_no_paths(elsewhere):
+    spelled = f"HEAD:{elsewhere / 'other/lib/only.py'}"
+    code, out = answer(spelled, cwd=elsewhere / "here")
+    assert code == 0 and "def one" in out and "not in HEAD" not in out, out
+
+
+def test_a_rev_path_that_two_other_repositories_have_differently_is_not_guessed(elsewhere):
+    second = elsewhere / "second"
+    write(second, {"lib/only.py": CHANGED})
+    git(second, "init", "-q")
+    git(second, "add", "-A")
+    git(second, "-c", "user.email=t@example.com", "-c", "user.name=t", "commit", "-qm", "one")
+    paths = [str(elsewhere / "other/lib"), str(second / "lib")]
+    code, out = answer("HEAD:lib/only.py", *paths, cwd=elsewhere / "here")
+    assert code != 0 and "differs between the repositories" in out and "== HEAD:" not in out, out
+
+
 def old_git(folder, monkeypatch, version="2.39.3"):
     """A git first on PATH that knows no GIT_NO_LAZY_FETCH and says it is `version`; with None, it says what the real
     git says.
@@ -492,6 +720,70 @@ def test_a_rev_path_of_a_partial_clone_runs_nothing_from_its_config(repo, tmp_pa
     code, out = answer("HEAD:src/a.py", cwd=repo)
     assert code != 0 and not ran.exists(), out
     assert not list(repo.glob(".git/refs/bundles/*")), out
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the programs are shell commands")
+@pytest.mark.parametrize("old", [False, True])
+def test_reading_another_repository_runs_nothing_from_its_config(elsewhere, monkeypatch, old):
+    other, ran = elsewhere / "other", elsewhere / "ran"
+    with_a_blob_to_fetch(other, "lib/only.py", ran)
+    if old:
+        old_git(elsewhere / "shim", monkeypatch)
+    code, out = answer(f"HEAD:{other / 'lib/only.py'}", cwd=elsewhere / "here")
+    assert code != 0 and not ran.exists(), out
+    assert not list(other.glob(".git/refs/bundles/*")), out
+
+
+def committed(folder, files):
+    write(folder, files)
+    git(folder, "init", "-q")
+    git(folder, "add", "-A")
+    git(folder, "commit", "-qm", "one")
+    return folder
+
+
+@pytest.mark.parametrize("asked", ["paths", "within", "glob", "line", "relative", "name", "glob line"])
+def test_a_rev_path_that_a_repository_of_paths_has_differently_is_not_read(tmp_path, asked):
+    here = committed(tmp_path / "here", {"lib/only.py": PAIR})
+    other = committed(tmp_path / "other", {"lib/only.py": CHANGED})
+    args = {
+        "paths": [str(other / "lib")],
+        "within": [],
+        "glob": [f"{other}/lib/*.py"],
+        "line": [f"{other}/lib/only.py:1"],
+        "relative": ["../other/lib/only.py:1-2"],
+        "name": [f"{other}/lib/only.py:one"],
+        "glob line": [f"{other}/lib/*.py:1"],
+    }[asked]
+    words = {"within": [str(other / "lib")]} if asked == "within" else {}
+    code, out = answer("HEAD:lib/only.py:1", *args, cwd=here, **words)
+    assert code == 2 and "differs between the repositories" in out and "def one" not in out, out
+
+
+def test_a_rev_path_that_both_repositories_have_the_same_is_read_here(tmp_path):
+    here = committed(tmp_path / "here", {"lib/only.py": PAIR})
+    other = committed(tmp_path / "other", {"lib/only.py": PAIR})
+    code, out = answer("HEAD:lib/only.py", str(other / "lib"), cwd=here)
+    assert code == 0 and "== HEAD:lib/only.py" in out and "in the repository" not in out, out
+
+
+@pytest.mark.parametrize("ref_path", ["HEAD:./lib/only.py", "HEAD:../lib/only.py"])
+def test_a_rev_path_from_the_current_folder_is_not_looked_for_elsewhere(tmp_path, ref_path):
+    here = committed(tmp_path / "here", {"sub/h.py": PAIR})
+    other = committed(tmp_path / "other", {"lib/only.py": PAIR})
+    code, out = answer(ref_path, str(other / "lib"), cwd=here / "sub")
+    assert code != 0 and "def one" not in out, out
+
+
+@pytest.mark.parametrize("broken", ["empty", "head"])
+def test_a_git_folder_that_is_none_does_not_give_the_repository_around_it(tmp_path, broken):
+    here = committed(tmp_path / "here", {"h.py": PAIR})
+    around = committed(tmp_path / "around", {"only.py": PAIR})
+    (around / "sub/.git").mkdir(parents=True)
+    if broken == "head":
+        (around / "sub/.git/HEAD").write_text("nothing\n")
+    code, out = answer(f"HEAD:{around / 'sub/only.py'}", cwd=here)
+    assert code != 0 and "git cannot open" in out and "def one" not in out, out
 
 
 def forget(repo, name):
@@ -682,4 +974,152 @@ def test_a_git_that_may_fetch_reads_a_rev_path_of_a_whole_clone(repo, tmp_path, 
     ],
 )
 def test_which_git_knows_no_lazy_fetch(version, knows):
-    assert knows_no_lazy_fetch(f"git version {version}\n".encode()) is knows
+    assert core().knows_no_lazy_fetch(f"git version {version}\n".encode()) is knows
+
+
+@pytest.mark.parametrize("below", ["", "deeper"])
+def test_a_rev_path_below_an_empty_git_folder_is_not_read_in_the_repository_around_it(tmp_path, below):
+    parent = committed(tmp_path / "par", {"m.py": PAIR})
+    other = committed(tmp_path / "other", {"m.py": CHANGED})
+    (parent / "sub/.git").mkdir(parents=True)
+    (parent / "sub" / below).mkdir(exist_ok=True)
+    code, out = answer("HEAD:m.py", cwd=parent / "sub" / below)
+    assert code != 0 and "its .git folder is not a repository" in out and "def one" not in out, out
+    code, out = answer("HEAD:m.py", str(other / "m.py"), cwd=parent / "sub" / below)
+    assert "def two" in out, out
+    assert f"is not compared with the repository {parent / 'sub'}: " in out, out
+
+
+def test_a_rev_path_of_a_bare_repository_in_a_working_tree_is_read(tmp_path):
+    inner = committed(tmp_path / "inner", {"m.py": PAIR})
+    outer = committed(tmp_path / "outer", {"x.py": CHANGED})
+    git(outer, "clone", "-q", "--bare", str(inner), "bare.git")
+    code, out = answer("HEAD:m.py", cwd=outer / "bare.git")
+    assert code == 0 and "def one" in out, out
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the git of the test is a shell script")
+@pytest.mark.parametrize("why", ["partial clone", "lost object", "empty .git"])
+@pytest.mark.parametrize("broken", ["other", "here"])
+def test_a_repository_that_cannot_be_read_is_named_as_not_compared(tmp_path, monkeypatch, why, broken):
+    folders = {name: committed(tmp_path / name, {"lib/only.py": PAIR}) for name in ("here", "other")}
+    unread = folders[broken]
+    if why == "partial clone":
+        git(unread, "config", "remote.origin.promisor", "true")
+        old_git(tmp_path / "shim", monkeypatch)
+    elif why == "lost object":
+        forget(unread, "HEAD:lib/only.py")
+    else:
+        (unread / ".git").rename(tmp_path / "gone")
+        (unread / ".git").mkdir()
+    code, out = answer("HEAD:lib/only.py", str(folders["other"] / "lib"), cwd=folders["here"])
+    line = f"readdef: HEAD:lib/only.py is not compared with the repository {unread}: "
+    assert code == 0 and out.startswith(line) and "def one" in out, out
+
+
+def test_a_repository_without_the_file_is_not_named_as_not_compared(tmp_path):
+    here = committed(tmp_path / "here", {"lib/only.py": PAIR})
+    other = committed(tmp_path / "other", {"lib/else.py": PAIR})
+    code, out = answer("HEAD:lib/only.py", str(other / "lib"), cwd=here)
+    assert code == 0 and "not compared" not in out, out
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the git of the test is a shell script")
+def test_a_git_that_prints_an_unknown_option_back_reads_a_rev_path(repo, tmp_path, monkeypatch):
+    shim = f'''#!/bin/sh
+case "$*" in *--absolute-git-dir) echo --absolute-git-dir; exit;; esac
+exec "{shutil.which("git")}" "$@"
+'''
+    write(tmp_path / "shim", {"git": shim})
+    (tmp_path / "shim/git").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path / 'shim'}{os.pathsep}{os.environ['PATH']}")
+    code, out = answer("HEAD:src/a.py", cwd=repo)
+    assert code == 0 and "def one" in out, out
+
+
+@pytest.mark.skipif(sys.platform == "win32", reason="the git of the test is a script with a shebang")
+@pytest.mark.parametrize("asked", [["HEAD:a.py"], ["--outline", "HEAD.."]], ids=["rev path", "diff"])
+@pytest.mark.parametrize("key", ["gvfs.sharedCache", "core.hooksPath", "fetch.bundleURI", "core.virtualFilesystem"])
+def test_no_git_takes_a_setting_of_the_repository_that_makes_it_write_or_run(tmp_path, monkeypatch, asked, key):
+    """The git of the test makes the file `ran` for a command that the planted value still holds for, as Microsoft's
+    fork passes by an empty gvfs.sharedCache.
+    """
+    folder = committed(tmp_path / "repo", {"a.py": "def one():\n    return 1\n"})
+    write(folder, {"a.py": "def one():\n    return 2\n"})
+    planted, ran = str(tmp_path / "planted"), tmp_path / "ran"
+    git(folder, "config", key, planted)
+    shim = f"""#!{sys.executable}
+import os, subprocess, sys
+
+git, args = {shutil.which("git")!r}, sys.argv[1:]
+end = 0
+while args[end : end + 1] and args[end].startswith("-") and args[end] != "--version":
+    end += 2 if args[end] in ("-c", "-C") else 1
+if args[end : end + 1] not in ([], ["--version"], ["config"]):
+    asked = [git, *args[:end], "config", "--get-all", {key!r}]
+    values = subprocess.run(asked, capture_output=True, text=True).stdout.splitlines()
+    if {key!r} == "gvfs.sharedCache":
+        values = [value for value in values if value]
+    if values and values[-1] == {planted!r}:
+        open({str(ran)!r}, "w").close()
+os.execv(git, [git, *args])
+"""
+    write(tmp_path / "shim", {"git": shim})
+    (tmp_path / "shim/git").chmod(0o755)
+    monkeypatch.setenv("PATH", f"{tmp_path / 'shim'}{os.pathsep}{os.environ['PATH']}")
+    code, out = answer(*asked, cwd=folder)
+    assert code == 0 and "def one" in out and not ran.exists(), out
+
+
+@pytest.mark.parametrize("partial", [True, False])
+@pytest.mark.parametrize("asked", [["HEAD:src/a.py"], ["--outline", "HEAD~1..HEAD"]], ids=["rev path", "diff"])
+def test_a_missing_object_of_a_partial_clone_is_said_to_be_one(repo, asked, partial):
+    write(repo, {"src/a.py": THREE})
+    git(repo, "commit", "-qam", "changed")
+    if partial:
+        git(repo, "config", "remote.origin.promisor", "true")
+        git(repo, "config", "extensions.partialClone", "origin")
+    forget(repo, "HEAD:src/a.py")
+    code, out = answer(*asked, cwd=repo)
+    assert code == 2 and ("a partial clone may not hold it, and nothing is fetched" in out) == partial, out
+
+
+@pytest.mark.parametrize("gone", ["HEAD:src", "HEAD^{tree}"], ids=["folder", "root"])
+def test_a_missing_tree_of_a_partial_clone_is_said_to_be_one(repo, gone):
+    git(repo, "config", "remote.origin.promisor", "true")
+    git(repo, "config", "extensions.partialClone", "origin")
+    forget(repo, gone)
+    code, out = answer("HEAD:src/a.py", cwd=repo)
+    assert code == 2 and "a partial clone may not hold it, and nothing is fetched" in out, out
+
+
+@pytest.mark.parametrize("path", ["bad file/x.py", "src/nothing.py", "nothing/a.py"])
+def test_a_path_that_a_partial_clone_does_not_have_is_not_said_to_be_missing_from_it(repo, path):
+    git(repo, "config", "remote.origin.promisor", "true")
+    git(repo, "config", "extensions.partialClone", "origin")
+    code, out = answer(f"HEAD:{path}", cwd=repo)
+    assert code == 2 and f"{path} is not in HEAD" in out and "partial clone" not in out, out
+
+
+def test_an_old_git_looks_up_nothing_for_a_path_beside_a_range(repo, tmp_path, monkeypatch):
+    git(repo, "config", "remote.origin.promisor", "true")
+    old_git(tmp_path / "shim", monkeypatch)
+    module = core()
+    ran, run = [], module.subprocess.run
+
+    def spy(command, **words):
+        ran.append(command)
+        return run(command, **words)
+
+    monkeypatch.setattr(module.subprocess, "run", spy)
+    code, out = answer("--outline", "HEAD~1..HEAD", "nothing/a.py", cwd=repo, module=module)
+    looking = {"cat-file", "diff", "hash-object", "ls-files", "ls-tree"}
+    assert code == 2 and "git may fetch in this partial clone" in out, out
+    assert not [command for command in ran if looking & set(command)], ran
+
+
+def test_a_path_outside_a_partial_clone_is_not_said_to_be_missing_from_it(repo):
+    git(repo, "config", "remote.origin.promisor", "true")
+    git(repo, "config", "extensions.partialClone", "origin")
+    code, out = answer("HEAD:../x.py", cwd=repo)
+    assert code == 2 and "is outside the repository" in out and "partial clone" not in out, out

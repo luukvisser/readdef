@@ -6,7 +6,7 @@ import shutil
 import sys
 
 import pytest
-from helpers import DEFINITION, USAGE, answer, block, dense, function, needs_scripts, readdef, real_rg, stand_in
+from helpers import DEFINITION, USAGE, answer, block, capped, dense, function, needs_scripts, readdef, real_rg, stand_in
 
 
 def lines_of(path, source, *numbers):
@@ -354,14 +354,14 @@ def test_a_hit_beyond_50_in_a_printed_function_is_not_counted(tmp_path):
     (tmp_path / "a.py").write_text(source)
     (tmp_path / "b.py").write_text(function("g", 200, 300))
     expected = block("a.py", source, 1, 80)
-    expected += "readdef: hits left out: 200, in 1 files\nb.py: 200 hits\n"
+    expected += "readdef: hits left out: 200, in 1 files\nb.py (200)\n"
     assert answer("-e", "KEY", cwd=tmp_path) == (0, expected)
 
 
 def test_one_file_with_all_the_hits_lists_the_first_50_and_counts_the_others(tmp_path):
     (tmp_path / "a.py").write_text(function("f", 300, 302) + "KEY\n")
     expected = left_out(1, 1) + "== a.py:1-302 f\n" + "".join("%d:    KEY\n" % n for n in range(2, 52))
-    expected += "readdef: hits left out: 251, in 1 files\na.py: 251 hits\n"
+    expected += "readdef: hits left out: 251, in 1 files\na.py (251)\n"
     assert answer("-e", "KEY", cwd=tmp_path) == (0, expected)
 
 
@@ -378,7 +378,7 @@ def test_the_hits_left_out_are_counted_for_50_files(tmp_path, files):
         (tmp_path / ("b%02d.txt" % n)).write_text("KEY\n" * 5)
     expected = "".join("a.txt:%d:KEY\n" % n for n in range(1, 51))
     expected += "readdef: hits left out: %d, in %d files\n" % (5 * files, files)
-    expected += "".join("b%02d.txt: 5 hits\n" % n for n in range(50))
+    expected += "".join("b%02d.txt (5)\n" % n for n in range(50))
     expected += "readdef: more hits: 5, in 1 files\n" if files == 51 else ""
     assert answer("-e", "KEY", cwd=tmp_path) == (0, expected)
 
@@ -391,9 +391,9 @@ def test_of_many_files_those_with_the_most_hits_left_out_come_first(tmp_path):
     # 50 lines shown: all of f000 to f015 and two of f016, which is in the count with its third.
     listed = [("f%03d.txt" % (n // 3), n % 3 + 1) for n in range(50)]
     expected = "".join("%s:%d:KEY\n" % hit for hit in listed)
-    expected += "readdef: hits left out: 318, in 105 files\nz.txt: 7 hits\nf100.txt: 4 hits\n"
+    expected += "readdef: hits left out: 318, in 105 files\nz.txt (7)\nf100.txt (4)\n"
     others = [n for n in range(17, 120) if n != 100]
-    expected += "".join("f%03d.txt: 3 hits\n" % n for n in others[:48])
+    expected += "".join("f%03d.txt (3)\n" % n for n in others[:48])
     expected += "readdef: more hits: 163, in 55 files\n"
     assert answer("-e", "KEY", cwd=tmp_path) == (0, expected)
 
@@ -630,3 +630,127 @@ def test_a_hit_far_along_a_long_line_is_in_the_piece_that_is_printed(tmp_path):
     ]
     expected = "".join(f"a.txt:{number}:{text}\n" for number, text in enumerate(said, 1))
     assert answer("-e", "KEY|K{50,}", "a.txt", cwd=tmp_path) == (0, expected)
+
+
+def hit_line(path, number, text="x = 'KEY'"):
+    return f"{path}:{number}: f{(number - 1) // 11}:     {text} # {'z' * 80}\n"
+
+
+def functions_with_hits(path, functions):
+    """A file of `functions` functions, named f0 on, with 10 hit lines each, as hit_line() prints them. The long
+    comment on each def line keeps the code longer than the hit lines, which --names then prints.
+    """
+    path.parent.mkdir(exist_ok=True)
+    body = f"    x = 'KEY' # {'z' * 80}\n" * 10
+    path.write_text("".join(f"def f{n}():  # {'p' * 8000}\n{body}" for n in range(functions)))
+    return [11 * n + i for n in range(functions) for i in range(2, 12)]  # the numbers of the hit lines
+
+
+def test_a_broad_hit_list_counts_the_hits_of_docs_and_tests_per_file(tmp_path):
+    source = functions_with_hits(tmp_path / "src" / "a.py", 2)
+    tests = functions_with_hits(tmp_path / "tests" / "test_a.py", 12)
+    (tmp_path / "CHANGELOG.md").write_text("KEY\n" * 7)
+    code, out = answer("-e", "KEY", "--names", cwd=tmp_path)
+    assert (code, out) == (
+        0,
+        "".join(hit_line("src/a.py", n) for n in source) + "readdef: hits left out: 127, in: CHANGELOG.md (7), "
+        "tests/test_a.py (120)\n",
+    )
+    # The next call: a file given by name is never cut.
+    code, out = answer("-e", "KEY", "--names", "tests/test_a.py", cwd=tmp_path)
+    assert (code, out) == (0, "".join(hit_line("tests/test_a.py", n) for n in tests))
+
+
+def test_a_hit_list_that_is_not_broad_prints_every_hit(tmp_path):
+    functions_with_hits(tmp_path / "src" / "a.py", 2)
+    functions_with_hits(tmp_path / "tests" / "test_a.py", 6)
+    code, out = answer("-e", "KEY", "--names", cwd=tmp_path)
+    assert code == 0 and out.count("\n") == 80 and "readdef:" not in out, out
+
+
+def broad_counts(out):
+    """path -> the number of hits that the line of a broad search says it left out."""
+    said = re.search(r"(?m)^readdef: hits left out: (\d+), in: (.*)$", out)
+    assert said, out
+    counts = {path: int(n) for path, n in re.findall(r"(\S+) \((\d+)\)", said[2])}
+    assert sum(counts.values()) == int(said[1])
+    return counts
+
+
+def test_a_broad_hit_list_shows_each_file_and_definition_before_further_hits(tmp_path):
+    big = functions_with_hits(tmp_path / "a.py", 30)
+    small = functions_with_hits(tmp_path / "z.py", 1)
+    code, out = answer("-e", "KEY", "--names", cwd=tmp_path)
+    assert code == 0 and len(out) < 9000, out
+    printed = {path: [int(n) for n in re.findall(rf"(?m)^{path}:(\d+):", out)] for path in ("a.py", "z.py")}
+    assert {(n - 1) // 11 for n in printed["a.py"]} == set(range(30))  # a hit of every function
+    assert printed["z.py"] == small  # the files in turn: the small one is not crowded out
+    assert broad_counts(out) == {"a.py": len(big) - len(printed["a.py"])}
+
+
+@pytest.mark.parametrize("given", [["a.py", "."], ["a.py:1-165", "."]], ids=["file", "range"])
+def test_a_broad_search_prints_every_hit_of_what_is_given_by_name(tmp_path, given):
+    named = functions_with_hits(tmp_path / "a.py", 15)
+    functions_with_hits(tmp_path / "b.py", 30)
+    code, out = answer("-e", "KEY", "--names", *given, cwd=tmp_path)
+    assert code == 0 and [int(n) for n in re.findall(r"(?m)^(?:\./)?a\.py:(\d+):", out)] == named, out
+    assert [path.removeprefix("./") for path in broad_counts(out)] == ["b.py"]
+
+
+def test_a_broad_search_of_a_folder_of_tests_shares_the_room_among_its_hits(tmp_path):
+    functions_with_hits(tmp_path / "tests" / "test_a.py", 15)
+    functions_with_hits(tmp_path / "tests" / "test_b.py", 15)
+    for folder in ([], ["tests"]):
+        code, out = answer("-e", "KEY", "--names", *folder, cwd=tmp_path)
+        counts = broad_counts(out)
+        assert code == 0 and len(out) < 9000 and sorted(counts) == ["tests/test_a.py", "tests/test_b.py"], out
+        assert abs(counts["tests/test_a.py"] - counts["tests/test_b.py"]) <= 1
+
+
+def test_a_broad_hit_list_keeps_the_definition_of_the_searched_name_in_a_test(tmp_path):
+    functions_with_hits(tmp_path / "src" / "a.py", 2)
+    functions_with_hits(tmp_path / "tests" / "test_a.py", 12)
+    (tmp_path / "tests" / "test_b.py").write_text("def KEY():\n    pass\n")
+    code, out = answer("-e", "KEY", "--names", cwd=tmp_path)
+    assert code == 0 and out.startswith("tests/test_b.py:1: KEY: def KEY():\nsrc/a.py:2:"), out
+
+
+def test_a_higher_output_limit_gives_a_broad_hit_list_more_room(tmp_path, monkeypatch):
+    hits = functions_with_hits(tmp_path / "a.py", 30)
+    code, out = capped("-e", "KEY", "--names", cwd=tmp_path, cap=200_000, monkeypatch=monkeypatch)
+    assert code == 0 and out.count("\n") == len(hits) and "readdef:" not in out
+
+
+@pytest.mark.parametrize("cap", [None, 300, 3000, 12_000])
+@pytest.mark.parametrize(("functions", "body"), [(1, 3), (4, 30), (60, 12), (3, 400)])
+def test_names_prints_no_more_than_the_whole_code_unless_the_list_is_short(tmp_path, monkeypatch, functions, body, cap):
+    lines = "    KEY\n" * body
+    (tmp_path / "a_file_with_a_long_name.py").write_text("".join(f"def f{n}():\n{lines}\n\n" for n in range(functions)))
+    _code, names = capped("-e", "KEY", "--names", cwd=tmp_path, cap=cap, monkeypatch=monkeypatch)
+    _code, code = capped("-e", "KEY", cwd=tmp_path, cap=cap, monkeypatch=monkeypatch)
+    if "left out" not in code and "readdef: over" not in code:
+        assert len(names) <= max(len(code), 2000), (names, code)
+    # Nothing is cut in silence: every hit is printed, or its place or number is said.
+    assert names.count("KEY") >= functions * body or "readdef:" in names, names
+
+
+def hit_functions(path, functions, body):
+    path.write_text("".join("def f%d():\n%s\n\n" % (n, "    KEY\n" * body) for n in range(functions)))
+
+
+def test_a_hit_list_is_not_cut_to_the_length_of_code_that_is_cut_itself(tmp_path, monkeypatch):
+    hit_functions(tmp_path / "a.py", 90, 6)
+    code, out = capped("-e", "KEY", "--names", "a.py", cwd=tmp_path, cap=3000, monkeypatch=monkeypatch)
+    assert code == 0 and len(out) > 2500 and len(re.findall(r"(?m)^a\.py:\d+: ", out)) > 40, out
+    # The lines left out are named, so one more call prints them.
+    assert "read next: a.py:" in out, out
+
+
+def test_left_out_counts_name_files_rather_than_the_folder_that_was_searched(tmp_path, monkeypatch):
+    for n in range(80):
+        hit_functions(tmp_path / ("m%d.py" % n), 20, 3)
+    (tmp_path / "sub").mkdir()
+    hit_functions(tmp_path / "sub" / "s.py", 20, 3)
+    code, out = capped("-e", "KEY", "--names", cwd=tmp_path, cap=1500, monkeypatch=monkeypatch)
+    left = out.split("hits left out: ")[1].splitlines()[0]
+    assert code == 0 and re.match(r"\d+, in: m\d+\.py \(\d+\), ", left) and left.endswith(" more files"), out

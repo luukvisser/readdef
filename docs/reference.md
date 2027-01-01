@@ -18,7 +18,9 @@ readdef --version
 and `--near` are experimental.
 
 Set-up is in [agents.md](agents.md) and [mcp.md](mcp.md), the languages in [languages.md](languages.md), what is not
-found in [limits.md](limits.md), and how readdef works inside in [internals.md](internals.md).
+found in [limits.md](limits.md), and how readdef works inside in [internals.md](internals.md). `READDEF_LANGUAGES`
+adds [languages from plug-in files](languages.md#plug-ins); what a call says of one it
+[cannot use](languages.md#when-a-plug-in-cannot-be-used) is there too.
 
 ## Call forms
 
@@ -34,6 +36,7 @@ found in [limits.md](limits.md), and how readdef works inside in [internals.md](
 | `readdef REF:path` | [the file at a git revision](#a-file-at-a-git-revision) |
 | `readdef -e PATTERN` | [the function around each hit](#the-function-around-a-hit) |
 | `readdef --outline FILE` | [the definitions without their bodies](#outline) |
+| `readdef --outline A..B` | [the definitions that a git diff touches](#what-a-diff-touches) |
 | `readdef --callers NAME` | [the function around each call](#callers) |
 | `readdef --call-lines NAME` | [one line per call](#callers) |
 
@@ -58,7 +61,9 @@ When `Class` has no `method` of its own, the one of its nearest parent is printe
 the parents that a Python, JavaScript, TypeScript, Java, Kotlin or C++ class header writes as plain or dotted names,
 five generations up, among the files searched. It does not follow a Go embedded struct, a Rust trait or a parent
 imported under another name. With several parents it prints every nearest one that has the name. A method found only
-outside `Class` is [named](#names-that-are-not-found), and printed too when it is the only one.
+outside `Class` is [named](#names-that-are-not-found). When it is the only one, a call that
+[asks for names alone](#names-that-are-not-found) prints it too, whether or not `Class` exists: its header names the
+container it is in.
 
 ### FILE:NAME
 
@@ -97,7 +102,26 @@ outside `Class` is [named](#names-that-are-not-found), and printed too when it i
   folders): each file it matches is read as if named, in sorted order, and for `--outline` a folder it matches is
   outlined as a folder. Hidden files match and gitignored ones do not. An existing file whose name holds glob
   characters wins over the glob.
-- A `PATH` that is not there gets one line, and the others are searched.
+- A file that is not there, but is the end, in whole components, of exactly one file below the current folder, is that
+  file, and one line says so: `forms/fields.py` reads `django/forms/fields.py`. This holds for `FILE`, `FILE:LINE`,
+  `FILE:A-B` and `FILE:NAME`, not for `FILE:/PATTERN/` or a comma list of files, among the files that a search of the
+  current folder reads: not ignored ones or links. All of this must hold:
+  - the path names a folder: `fields.py` and `./fields.py` are only named, as below;
+  - no component of it, or of the file, starts with a dot, such as `.github` or `.env`;
+  - it is no glob or `REF:path`, has no `..`, no final `/` or `/.`, and does not start with `~` or `$`;
+  - every folder below the current one can be listed, and the current folder is no root and holds no home folder.
+- With `FILE:NAME` the `FILE` takes part only with a known suffix: `bin/tool:2` and `bin/tool:1-9` do, and
+  `bin/tool:main` reads as `REF:path`.
+- With `paths` of the [MCP server](mcp.md), a relative file that none of the above finds, as `core/types.py`, is also
+  looked for beside and above the folders of `paths`: in each and in its parents, up to the root of its git repository,
+  and no further than the folder itself outside a repository or when that root is a filesystem root or holds a home
+  folder. The same files are left out. A file above or beside the folders of `paths` is also left out when it is hidden
+  or below a hidden folder of the repository, also one that `paths` is in. One line says which file is read; of several
+  files, one line names them. When the file lies only above or further beside, the files below the folders of `paths`
+  that end with it count too.
+- A `PATH` that is not there gets one line, which names up to three files of the same name, only those that end with the
+  path when any does, and the others are searched. Below a folder that may not be entered, the line says that the path
+  was not searched.
 - When something is to be searched for and no `PATH` exists, the nearest folder above each that does exist is searched
   instead, and its line says so. This happens only in the current folder or below it: not through a link that points
   out of it, into an ignored folder, for a glob, a `REF:path`, the `FILE` of a `FILE:A-B` or a word that starts with
@@ -118,10 +142,19 @@ outside `Class` is [named](#names-that-are-not-found), and printed too when it i
 
 `FILE:LINE` (also `FILE:LINE:COL`) prints the innermost function, method or class around that line, whole.
 
-- When it is too long for one call and the line stands further down than what would fit, it is printed in part: its
-  first 10 lines, up to 40 lines on each side of the line, and the `FILE:A-B` that prints it whole.
-- A class of more than 150 lines gives its header and a list of its members. So does a name of a class that does not
-  fit the call.
+- Of one with more than 250 lines it prints only lines around the line, and one line says where it runs from and to.
+  The same holds for a top-level statement.
+- A line asked for that no printed block has, because its definition or section has more than 250 lines, did not fit
+  the size limit or is cut before it, is printed with up to 40 lines on each side, after the blocks and before an outline
+  or pattern hits of the same MCP call. The line itself is whole unless the limit requires a cut. Long lines around it,
+  or little room, give fewer, and lines that still do not fit are named to read next. These lines take no room from a block that fits
+  whole without them: beside such blocks they get what is left, see [the size of one call](#size-of-one-call).
+- A definition too long for the call that only a line asks for is not cut before that line: the lines around it are
+  printed instead of its start.
+- With `--code`, a comment line stands for the nearest line of code in its definition.
+- A class of more than 150 lines that has members gives its header and a list of its members. So does a name of a
+  class that does not fit the call. A line of such a class that is in none of its members also gets the lines around
+  it.
 - A line outside every definition gives the top-level statement around it, such as an import or a config table.
 - A line in no statement (a blank line, a file with a syntax error) gets one line that names the definition before and
   after it.
@@ -132,17 +165,27 @@ outside `Class` is [named](#names-that-are-not-found), and printed too when it i
 
 - A function or method that starts in the range and ends after `B` is printed to its end when that makes at most 250
   lines. Where the lines printed still begin or end inside a function, one line names it and its range.
-- `FILE:A-` runs to the end of the file, `FILE:-N` gives the last `N` lines.
+- `FILE:A-` runs to the end of the file, `FILE:-N` gives the last `N` lines. Under the size limit these rank as lines
+  given by number, up to that end.
 - `FILE:A-B,C-D` or `FILE:A,B` gives several ranges and lines of one file. Overlapping lines print once.
 
 ## A file at a git revision
 
 `REF:path`, `REF:path:LINE` and `REF:path:A-B` read the file as it is at a git revision, wherever a file argument works:
 as a `PATH`, in a `FILE:LINE` or range, in `--outline`, and in the [MCP tool](mcp.md). `REF:path` is relative to the
-repository root and `REF:./path` to the current folder, as in `git show`.
+repository root and `REF:./path` to the current folder, as in `git show`. `REF:FILE:NAME` looks `NAME` up in that file
+alone.
+
+- `REF:/absolute/path` is read in the repository that holds the file.
+- A relative path is read in the repository of the current folder, and also looked for in that of the file that is there
+  and in those of the other files and folders of the call (the `paths` of the MCP server). When only another one gives
+  it, one line says which. When two of them give different contents, one line names them and nothing is read. A
+  repository that cannot be read where another gives the file is named as not compared.
+- A `./` or `../` path is read in the repository of the current folder alone.
 
 - An argument that names an existing file or folder keeps that meaning.
-- An unknown revision or path gets one line that says why.
+- An unknown revision gets one line that says why, and the rest of the call is answered. A file or folder that a
+  revision does not give, as one that is not in it, ends the call with such a line for each.
 - The blob is read with `git cat-file`, so no textconv, filters or external programs run. A partial clone does not
   fetch, and replace objects are ignored. With a git that does not honour `GIT_NO_LAZY_FETCH` (before 2.39.4, or 2.40.0,
   2.40.1, 2.41.0, 2.42.0, 2.42.1, 2.43.0 to 2.43.3 or 2.44.0, or a version string of another form), a partial clone is
@@ -150,7 +193,8 @@ repository root and `REF:./path` to the current folder, as in `git show`.
 - In a repository, variables such as `GIT_DIR` and `GIT_OBJECT_DIRECTORY` do not count. Settings passed to git in the
   environment (`GIT_CONFIG_PARAMETERS`, `GIT_CONFIG_COUNT`), as a `safe.directory`, do.
 - The output keeps the `REF:path` form, so a follow-up call can reuse it.
-- Folders at a revision, diffs and `A..B` are not supported.
+- Folders at a revision are not supported, nor is `A..B` as a `REF`; [`--outline A..B`](#what-a-diff-touches) compares
+  two revisions.
 
 ## Without comments
 
@@ -182,8 +226,22 @@ finds: ripgrep's regex, case-sensitive, taken as it is also when it starts with 
 - A hit line longer than 200 characters is cut around its first match.
 
 With `--names`, one line per hit is printed instead: `path:line: name: text`, with the innermost function or method that
-holds the hit, or else the class or statement. When all hits lie in 1 to 3 definitions of at most 40 lines together,
-their code follows.
+holds the hit, or else the class or statement. When the hit lines are longer than 2,000 characters and longer than the
+code, and all of the code fits the size limit, the code is printed instead. So `--names` is at most about 2,000
+characters longer than the same search without it, unless that search was itself cut. Style `"signatures"` of the MCP
+server never prints the code: it prints as many hit lines as take the room of the code, and counts the others.
+
+**Broad searches.** When these hit lines have more than 12,000 characters together, not all of them are printed:
+
+- Never left out: the hit that defines a searched name, and the hits in a file given by name (`FILE`, `FILE:A-B`). The
+  size limit still applies.
+- Hits in documentation and in files that are [put last](#source-files-first) are left out when some hit is in source.
+- When what remains is still over 12,000 characters, about 8,000 of it are printed: a hit of each definition before
+  further ones, the files in turn.
+
+The last line counts the rest per file, `readdef: hits left out: N, in: ...`, or per folder when the files do not fit;
+a search of one of these files or of a `FILE:A-B` shows more.
+A `READDEF_MAX_CHARS` above 24,000 raises both figures in proportion.
 
 **Excerpts.** A function or section is printed in part when that leaves out 25 lines or more. An excerpt holds the
 header of the function, the headers of the functions around each hit, the `if`, loop, `switch`, `match`, `when`, `case`
@@ -279,6 +337,59 @@ body: `first-last header` (signatures) or `first-last name` (names). `FILE:first
   whole section.
 - A folder outline that does not fit the size limit gives names per folder instead of definitions, tests last.
 
+### What a diff touches
+
+`readdef --outline A..B [PATH...]` compares two git revisions, `A..` compares `A` with the working tree. `PATH`s
+narrow it; one that names no file of either side is reported, with the submodule that holds it, if one does. A header
+of the output, `A:path` or `B:path`, is taken as `path`. A value is a range only when it is no file, folder,
+`FILE:A-B` or glob, its second side has no file suffix, and both sides read as revisions. One of more than 1000
+characters is refused. Beside a range, a `PATH` that is not there but that a side of the range has a file of keeps its
+meaning and is not taken for the end of a longer path.
+
+```text
+== HEAD:src/a.py
+4-5 def two(x):
+8-9 def three():  (added)
+12-17 class K:
+16-17   def b(self):
+removed: one
+outside definitions: 1
+deleted: old.py
+```
+
+- Per changed file: the definitions that hold a changed line, or in Markdown the sections, with the line numbers of
+  `B`, and `== B:path` to read them by. With `A..` it is `== path`.
+- `removed:` names what only `A` has. `outside definitions:` lists changed lines that are in none, blank ones aside;
+  `lines removed after:` is where lines went that were in none and got no such line in their place.
+- A definition that moved and got another header is the same one when its name occurs once on each side; in C++
+  (with `.h`), Java and Kotlin, where names are overloaded, it is one removed and one added.
+- Nothing is said to be added or removed in a file of which a side was not searched for definitions; a line says why,
+  where readdef tried.
+- A mode change is named. A file that git reports although its bytes are the same, as for line endings, gets one
+  line; so does a file with another `working-tree-encoding` than UTF-8 in `A..`, which is not compared.
+- With `A..`, a file with a conflict is marked `(unmerged)`, and one line names the files that git does not compare
+  because the index marks them assume-unchanged or skip-worktree.
+- A file with a side of more than 4,000,000 bytes is named and not compared. With `A..`, so is a tracked file that
+  cannot be read or is no regular file, as a FIFO. Where nothing else changed, the line says that no change is in the
+  files that were compared.
+- A repository whose own config sets `core.worktree` to a folder that does not lead back to it is not compared,
+  unless `GIT_DIR` or `GIT_WORK_TREE` names it from outside any repository.
+- The changed files go by path. Over the size limit, those up to one of them are printed, the blocks before the
+  one-line entries, and one line counts the rest, per kind and folder, with the call that goes on: the same one with
+  `from:FILE` among the paths. Following these calls names each changed file once. Inside one block that is too long,
+  what is left out is counted, with what to read for it. Definitions are looked up only until the limit is passed, and
+  for about 20 seconds: after that the line says so, and the same call goes on with the rest.
+- `from:FILE` takes one file, relative to the current folder or absolute, and only beside a range. Where `FILE` is not
+  among the changed files, a line says so and the list goes on from the next one. Where `FILE` is too long for the
+  limit, or is not UTF-8, the line gives `from:#N`, which starts at the Nth changed file; a file of that name is `from:./#N`.
+- A deleted, binary, renamed but unchanged, symlink or submodule file gets one line, and a deleted file that is
+  only gone from the index says so. The untracked files of `A..` share one line.
+- What is not committed inside a submodule is not compared: with `A..` one line names the submodules.
+- Git runs no external diff, textconv, fsmonitor or filter that the repository's config names, no hook of the hooks
+  folder, fetches nothing and does not write the index. Without its filter, a file that one stores differently, as with
+  Git LFS, shows as changed in `A..`.
+- Exit 0 when something changed, 1 when nothing did. `A...B` is not supported.
+
 ## Callers
 
 `readdef --callers NAME... [PATH...]` (experimental) prints the function around each call of `NAME`: every call
@@ -341,14 +452,19 @@ One call prints at most 24,000 characters, so that the harness keeps the result:
 more than 30,000 by its first 2 KB and a file path. So give several big calls as separate tool calls, not chained with
 `;`.
 
-- The block that crosses 24,000 is finished when the output then stays within 29,000. The outline of a folder or a glob
-  stays within 24,000.
+- The block that crosses 24,000 is finished, and lines around lines asked for are added after whole blocks, when the
+  output then stays within 29,000. The outline of a folder or a glob stays within 24,000.
 - `READDEF_MAX_CHARS` sets another limit, a positive integer in characters, not bytes. Anything else is bad use. A
-  limit that you set is not passed from about 1,000 up.
+  limit that you set is passed, from about 1,000 up, only by a line that names lines to read next.
 - Longer output keeps whole blocks while they fit, and the last line names the others as arguments for the next call:
   `readdef: over 24000 characters; not printed, read next: src/a.c:10-90 src/b.c:5-300`.
-- Only when no block fits is the first one cut, at the end of a line, and the last line names the rest as `FILE:A-B`.
-- Messages and hit lines are kept before blocks. The limit changes no exit code.
+- When no block fits, or less than an eighth of the limit would be used, the highest-ranked block that does not fit is
+  cut at the end of a line: its header gives the lines printed, and the last line names the rest as `FILE:A-B`.
+- Messages and hit lines are kept before blocks. Among blocks, lines given by number are kept first, then names in the
+  order asked, then the other blocks; the lines that finish a function begun in a range come after all of these.
+  What a range leaves of the definition around a line asked for is not a line given by number: it is printed after the
+  others, and the line gets the lines around it when that is left out.
+- The limit changes no exit code.
 
 ## Names that are not found
 
@@ -363,24 +479,28 @@ Each gets one line, `readdef: not found: NAME`, with what applies of these:
 
 A file of a type readdef does not parse, named as a `NAME`, is printed whole instead.
 
+A TOML table as its header spells it, `[features]` or `[[bin]]`, is looked up as the name in the brackets: TOML is not
+parsed.
+
 Some definitions are printed after the line, under a header that says why, such as
 `== a.py:1-9 (not found: get_valuez; showing get_value)`:
 
 - A name defined outside the given `PATH`s but in the working folder, when there are at most 3 such definitions within
   8,000 characters.
-- Else, when exactly one place is left to go: one near definition or one outside.
-- A `Class.method` that is defined only once, outside `Class`.
+- Else, when exactly one place is left to go: one near definition or one outside. Such a block is at most 2,000
+  characters, and at most 4,000 characters of such blocks are printed per call.
+- A `Class.method` that is defined only once, outside `Class`, when the call has no pattern, outline, calls, callers or
+  `FILE:LINE` of a file that is there. Only the size limit of the call holds for it.
 
-In the last two cases the block is at most 2,000 characters, and at most 4,000 characters of such blocks are printed
-per call. The exit code is that of the line alone.
+A block comes after what was asked for and takes no room from it, and the exit code of the last two cases is that of
+the line alone. The block of a `Class.method`, and beside a pattern, outline or lines every such block, is the last of
+the call, and only the line names it when the block does not fit whole in the room left, or shares lines with what is
+printed.
 
 `--near` (experimental) also prints the first of the `near:` names. It is a guess: nothing checks that it is the name
 meant. It does not go with `-e`.
 
-## Tips and other spellings
-
-After the answer, at most one line `tip: COMMAND` names a clearly better command for the call, such as the right
-spelling of a misspelled name or `--outline` for a large file printed whole. `READDEF_HINTS=0` turns the tips off.
+## Other spellings
 
 Some spellings work but are not in the usage text: `--grep`, `--around` and `--containing` mean `-e`, `--list` means
 `--outline`, `--signatures` alone means `--outline --signatures`, `--calls` means `--callers`, and `--head N`,
@@ -401,8 +521,8 @@ Some spellings work but are not in the usage text: `--grep`, `--around` and `--c
 - `READDEF_RANGES=0` (experimental, for tests) refuses a range: one line gives the command to use instead, and the exit
   code is 2.
 
-A call that printed something useful (a line that is no `readdef:` message and no tip) exits 0, also when some name or
-file was not found, which its line says.
+A call that printed something useful (a line that is no `readdef:` message) exits 0, also when some name or file was
+not found, which its line says.
 
 | Exit | Meaning |
 |---|---|
