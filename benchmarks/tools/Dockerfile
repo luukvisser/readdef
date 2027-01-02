@@ -73,5 +73,12 @@ RUN curl -fsSL -o /tmp/pitlane.tar.gz "https://github.com/eresende/pitlane-mcp/r
  && echo "$CONA_SHA256  /tmp/cona.tar.gz" | sha256sum -c - \
  && tar -xzf /tmp/cona.tar.gz -C /usr/local/bin --no-same-owner ./cona ./cona-resolve-helper \
  && rm /tmp/pitlane.tar.gz /tmp/cona.tar.gz
+# sem counts its commands and looks for updates unless told not to.
+ENV SEM_NO_TELEMETRY=1 DO_NOT_TRACK=1
+ARG SEM SEM_SHA256
+RUN curl -fsSL -o /tmp/sem.tar.gz "https://github.com/Ataraxy-Labs/sem/releases/download/v$SEM/sem-linux-x86_64.tar.gz" \
+ && echo "$SEM_SHA256  /tmp/sem.tar.gz" | sha256sum -c - \
+ && tar -xzf /tmp/sem.tar.gz -C /usr/local/bin --no-same-owner sem \
+ && rm /tmp/sem.tar.gz
 RUN useradd -m u
 USER u

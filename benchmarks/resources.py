@@ -7,7 +7,7 @@ is the cgroup's `memory.peak`: all processes the tool starts together, their ker
 the first to touch (files the host already has cached are not charged). The harness in the container is measured alone
 as "baseline". /tmp is one folder per tool, kept between containers, so that a lookup meets the index built before.
 
-    build   the index of cona, pitlane and serena: peak memory, the size /tmp grows by, seconds
+    build   the index of cona, pitlane, sem and serena: peak memory, the size /tmp grows by, seconds
     call    one lookup for a function, in a named file and in the whole project: peak memory
     idle    the servers, 5 s after one lookup: memory held (`memory.current`) and its anonymous part
     edit    the first lookup after a comment line was added to the file, on a writable copy (only with --time)
@@ -34,10 +34,10 @@ import speed
 from tools import adapters
 
 BENCH = pathlib.Path(__file__).resolve().parent
-TOOLS = ("readdef", "ast-outline", "probe", "tilth", "serena", "octocode", "pitlane", "cona")
-INDEXED = ("serena", "pitlane", "cona")
+TOOLS = ("readdef", "ast-outline", "probe", "tilth", "serena", "octocode", "pitlane", "cona", "sem")
+INDEXED = ("serena", "pitlane", "cona", "sem")
 MCP_READDEF = ("readdef-mcp", "readdef-mcp-stay")  # a subprocess per call, or workers that stay
-SERVERS = (*MCP_READDEF, "tilth", "serena", "octocode", "pitlane", "cona")
+SERVERS = (*MCP_READDEF, "tilth", "serena", "octocode", "pitlane", "cona", "sem")
 CGROUP = pathlib.Path("/sys/fs/cgroup")
 IDLE_SECONDS = 5
 TIMEOUT = 1800  # per container

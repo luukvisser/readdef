@@ -4,8 +4,8 @@ same for every tool. headline_report.py turns the output into the tables.
 A request asks for one sampled function of size.py by name, in its file ("file"), in the folder of the unit it is in
 ("area", AREA_RULES) and in its project ("folder"). No tool is told anything else about the answer. The rules:
 
-    interface   each tool as its authors set an agent up: tilth, serena, octocode and pitlane as MCP servers (octocode's
-                calls through its command line); readdef, ast-outline, probe and cona as commands.
+    interface   each tool as its authors set an agent up: tilth, serena, octocode, pitlane and sem as MCP servers
+                (octocode's calls through its command line); readdef, ast-outline, probe and cona as commands.
     cut         an agent gets what Claude Code passes on. Command output over 30,000 characters (10,000 when the
                 command fails) and MCP results over 50,000 characters or 25,000 tokens are cut or replaced by a path:
                 https://code.claude.com/docs/en/tools-reference and https://code.claude.com/docs/en/mcp (2026-12-29).
@@ -39,8 +39,8 @@ import size
 import speed
 from tools import adapters, serena_mcp
 
-TOOLS = ("readdef", "ast-outline", "probe", "tilth", "serena", "octocode", "pitlane", "cona")
-MCP = ("tilth", "serena", "octocode", "pitlane")
+TOOLS = ("readdef", "ast-outline", "probe", "tilth", "serena", "octocode", "pitlane", "cona", "sem")
+MCP = ("tilth", "serena", "octocode", "pitlane", "sem")
 PLACES = ("file", "area", "folder")  # BENCH_PLACES names the ones to measure, comma separated
 # "area": the name with the folder of the unit a caller would name, one rule per repository, over the path inside the
 # project. A rule that gives no folder means the whole project.
@@ -280,7 +280,7 @@ def holds(tool, seen, lines, spans, texts):
     printed = b"\n\0\n".join(without(code_texts(data), texts) for data in seen)
     if tool == "cona":  # its lines are " 12 code": without the padded number, they are the file's
         printed = re.sub(rb"(?m)^ *\d+(?: |$)", b"", printed)
-    forms = [lines, size.unterminated(lines, spans)] if tool in ("serena", "pitlane") else [lines]
+    forms = [lines, size.unterminated(lines, spans)] if tool in ("serena", "pitlane", "sem") else [lines]
     return any(size.whole(printed, form, spans, blank=False, cut=tool == "pitlane") for form in forms)
 
 

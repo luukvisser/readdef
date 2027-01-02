@@ -47,19 +47,20 @@ median. The sixth task is picked by hand for a large saving and is not typical.
 
 `python3 benchmarks/charts.py` draws the front page's other four pictures from the newest `size.json` with
 `above.json`, `speed.json` with `read.json`, `edit.json` and `headline.json`. All were measured on development builds of
-readdef 0.1.0, older than the code here.
+readdef 0.1.0, older than the code here. sem is in completeness and cost; its times
+are not measured yet, and the two pictures of time say so.
 
 | Picture | Measured | Results |
 |---|---|---|
-| Whole function by name | 2026-12-27: ast-outline, probe, tilth, Serena; 2026-12-29: readdef, cona, pitlane, octocode | `results/2026-12-29-0.1.0-compare/size.json` |
+| Whole function by name | 2026-12-27: ast-outline, probe, tilth, Serena; 2026-12-29: readdef, cona, pitlane, octocode; 2027-01-01: sem | `results/2027-01-01-0.1.0-charts/size.json` |
 | Time of one lookup | 2026-12-27: readdef, rg, ast-outline, probe, tilth, Serena; 2026-12-29: cona, pitlane, octocode | `results/2026-12-29-0.1.0-compare/speed.json` |
 | The read of "rg, then a read" | 2026-12-31 | `results/2026-12-31-0.1.0-read/read.json` |
 | Comment lines that agents read | 2026-12-30, the sessions without readdef | `results/2026-12-30-0.1.0-bench3/above.json` |
 | All lookups, with edits | 2026-12-30; `rg`, then a read: worked out from the times of the two rows on one lookup | `results/2026-12-30-0.1.0-edit/edit.json`, `speed.json` and `read.json` as above |
-| Cost of 1,000 lookups | 2026-12-29 | `results/2026-12-29-0.1.0-headline/headline.json` |
+| Cost of 1,000 lookups | 2026-12-29; 2027-01-01: sem | `results/2027-01-01-0.1.0-charts/headline.json` |
 
-Versions: ast-outline 1.9.0, probe 0.6.0-rc356, tilth 0.17.0, Serena 2.1.0, octocode 20.4.0, pitlane 0.18.0, cona 0.1.19
-and ast-grep 0.51.4. The run with edits recorded none; its container image was built from the pins in
+Versions: ast-outline 1.9.0, probe 0.6.0-rc356, tilth 0.17.0, Serena 2.1.0, octocode 20.4.0, pitlane 0.18.0, cona 0.1.19,
+sem 0.30.1 and ast-grep 0.51.4. The run with edits recorded none; its container image was built from the pins in
 [versions.toml](versions.toml). How function completeness and the time of one lookup are measured is under
 [Text and time per lookup](#text-and-time-per-lookup), the cost under
 [Comparison table and memory](#comparison-table-and-memory).
@@ -118,7 +119,7 @@ A script writes JSON to a folder of its own under `results/`, with the versions 
 - Speed: 8 functions per language, 3 runs each after one warm-up run, the tools in turns, one CPU. readdef is also timed
   through its MCP server, up and warm, with a process per call (`READDEF_STAY_ALIVE=0`) and staying alive. What starting
   a server costs is not counted.
-- The other tools are ast-outline, probe, tilth, Serena, octocode, pitlane and cona, with their versions in
+- The other tools are ast-outline, probe, tilth, Serena, octocode, pitlane, cona and sem, with their versions in
   [versions.toml](versions.toml) and their calls in [tools/adapters.py](tools/adapters.py).
 
 Not every tool can be measured everywhere. A language that a tool cannot be measured on is left out of its figures, not
@@ -132,6 +133,10 @@ counted as a miss:
   sample project did not finish.
 - cona skips files over 512 KB, and names a C++ method defined outside its class `Class::name`, which a lookup of the
   bare name does not match.
+- sem is asked through its MCP server with mode `context`, which prints the code with callers and dependencies, at
+  the default budget; it has no mode for the code alone. It does not find some C++ methods defined outside their
+  class and some Go methods by bare name, and leaves out a macro on the line above a C function. Its installer of a
+  skill (`npx @ataraxy-labs/sem-skill`) is optional and not counted in the cost of a session.
 
 ### Comparison table and memory
 

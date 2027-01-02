@@ -23,6 +23,8 @@ pitlane_sha256 = "3a543e94d7cbd9a29128584b161bd011b93c818e9060cae536c419605e0bd4
 pitlane_guide_sha256 = "b3819ee419f321d7a6261e6dee85dfefc412b4e4b9c8eea98de1465deb5e1b5a"
 cona = "0.1.19"
 cona_sha256 = "d156677ba6abec2e1f1c4358712ba79e247072b88cfc305469f637b4ab171bed"
+sem = "0.30.1"
+sem_sha256 = "a673a8448d24294ea63c2a366dbc425beeb63b7653322094f6b4d4345406ffb9"
 
 [queries]
 model = "haiku"  # --model; the result records the model it stands for

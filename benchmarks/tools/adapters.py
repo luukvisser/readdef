@@ -1,4 +1,4 @@
-"""octocode, pitlane and cona for size.py, speed.py and multi.py: how each is asked for functions by name.
+"""octocode, pitlane, cona and sem for size.py, speed.py and multi.py: how each is asked for functions by name.
 
 Each is pinned in versions.toml and called as its own documentation says:
 
@@ -11,6 +11,13 @@ Each is pinned in versions.toml and called as its own documentation says:
     cona      its CLI: `cona index` once per project, then `cona show`. README.md: "`show <Sym> --all` prints every
               definition of an ambiguous name", "A symbol can be written as `Name`, `Parent.Name` or `file.rs:Name`",
               and "`--path <dir>` scopes [...] `show` to a subtree".
+    sem       its MCP server, as README.md sets an agent up (`claude mcp add sem -- sem mcp`): `sem_find` with mode
+              "context", `in` the file or folder. skills/sem/SKILL.md: 'one `sem_find` call with mode `context`
+              replaces a grep followed by a file read [...] Ambiguous names return a short candidate list; pass `in`
+              only then'; without that mode it prints only `path:line`. A name with several definitions in one
+              file gets their ids instead of code; a second call asks for those ids. Budget and hops are the
+              defaults. It is called as `sem_context` with `fresh`, which `sem_find` hands the request to: a server
+              answers a second request for the same body with one line, and every request here stands for a new agent.
 
 A request is [(file or folder, [names])], all of one project; only the first page of an answer is read.
 """
@@ -23,7 +30,7 @@ import shlex
 import subprocess
 import time
 
-TOOLS = ("octocode", "pitlane", "cona")
+TOOLS = ("octocode", "pitlane", "cona", "sem")
 # The languages a tool cannot be measured on. Octocode's outline, its lookup by name, has no grammar for them in the
 # published build. pitlane matches the lines of a repository's .gitignore against absolute paths, so the "fzf" line of
 # fzf, the Go sample, leaves its index empty; its index of home-assistant-core, the Python sample, was not done after
@@ -40,11 +47,14 @@ ENV = {
 QUERIES = 5  # the most queries of one octocode call
 PITLANE_LIMITS = (3, 8)  # the default and the largest `limit` of locate_code
 
+AMBIGUOUS_IN_FILE = r"(?m)is ambiguous in '[^']+'; use a qualified name or exact ID: (.+)$"
+LISTED_ID = r"(?:^|, )(.+?) \(line \d+\)"
+
 
 class Client:
     """An MCP server over stdio."""
 
-    def __init__(self, command, env=None):
+    def __init__(self, command, env=None, cwd=None):
         self.name = pathlib.Path(command[0]).name
         self.process = subprocess.Popen(
             command,
@@ -54,6 +64,7 @@ class Client:
             text=True,
             encoding="utf-8",
             env=env,
+            cwd=cwd,
         )
         assert self.process.stdin and self.process.stdout
         self.stdin, self.stdout = self.process.stdin, self.process.stdout
@@ -278,6 +289,52 @@ class Cona(Tool):
         return answer
 
 
+class Sem(Tool):
+    def __init__(self, language):
+        super().__init__(language)
+        self.servers = {}  # project: its server
+
+    def build(self, project):
+        """The server of `project`, and the graph it builds at the first request: that of a name nothing has."""
+        start = time.perf_counter()
+        server = self.servers[project] = Client(["sem", "mcp"], cwd=project)
+        text, _ = server.call("sem_context", {"entity_name": "no_such_name_in_any_sample"})
+        if "not found in this repo" not in text:  # anything else would count every lookup as a miss
+            raise RuntimeError(f"sem built no graph of {project}: {text[:600]}")
+        return time.perf_counter() - start
+
+    def find(self, wanted, definitions=1):
+        answer = Answer()
+        self.index(wanted[0][0])
+        server = self.servers[self.split(wanted[0][0])[0]]
+        for where, names in wanted:
+            inside = self.split(where)[1]
+            one = len(names) == 1
+            arguments = {"entity_name": names[0]} if one else {"entities": list(names)}
+            written = {"query": names[0], "mode": "context"} if one else {"queries": list(names), "mode": "context"}
+            if inside:
+                arguments["file_path"] = written["in"] = inside
+            text = self.call(server, answer, arguments, written)
+            if ids := [i for listed in re.findall(AMBIGUOUS_IN_FILE, text) for i in re.findall(LISTED_ID, listed)]:
+                self.call(server, answer, {"entities": ids}, {"queries": ids, "mode": "context"})
+        return answer
+
+    def call(self, server, answer, arguments, written):
+        """One call to sem, added to `answer`; `written` is it as the agent writes it to `sem_find`."""
+        start = time.perf_counter()
+        text, _ = server.call("sem_context", {**arguments, "fresh": True})
+        answer.seconds += time.perf_counter() - start
+        answer.returned += len(text.encode())
+        answer.outputs.append(text.encode())
+        answer.parts.append(text.encode())
+        answer.calls.append(("mcp__sem__sem_find", written))
+        return text
+
+    def close(self):
+        for server in self.servers.values():
+            server.close()
+
+
 def selected(name):
     """Whether this run measures the tool of `name`: all of them, unless run.py --tool named some."""
     wanted = os.environ.get("BENCH_TOOLS")
@@ -288,7 +345,7 @@ def selected(name):
 def load(language):
     """{tool: Tool} of the tools that support `language` and that this run measures."""
     os.environ.update(ENV)
-    classes = {"octocode": Octocode, "pitlane": Pitlane, "cona": Cona}
+    classes = {"octocode": Octocode, "pitlane": Pitlane, "cona": Cona, "sem": Sem}
     return {
         tool: classes[tool](language) for tool in TOOLS if selected(tool) and language not in UNSUPPORTED.get(tool, ())
     }

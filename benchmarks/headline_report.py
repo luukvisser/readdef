@@ -26,6 +26,9 @@ SESSION_CALLS = 20  # calls in the session total
 SETTINGS = ((20_000, 5), (100_000, 20), (200_000, 20))  # (context tokens, later turns)
 PLACES = {"file": "in a named file", "area": "in a named folder", "folder": "in the whole project"}
 TIMED = ("file", "folder")  # speed.py and resources.py ask these two
+# Compared tools that have no times yet: a table or picture of times names them while no run has timed them.
+UNTIMED = ("sem",)
+NOT_TIMED = "not measured yet"
 VARIANTS = {"code": "code only", "full": "with the comments above and inside"}
 INTERFACE = {
     "readdef": "command",
@@ -36,6 +39,7 @@ INTERFACE = {
     "octocode": "MCP",
     "pitlane": "MCP",
     "cona": "command",
+    "sem": "MCP",
     "no tool: Grep, Read a window": "built in",
     "no tool: Grep, Read the file": "built in",
 }
@@ -195,10 +199,14 @@ def memory_tables(folder):
         print(table(["running server, idle", "held", "anonymous part"], rows))
 
 
-def speed_tables(folder):
-    """Time per call from speed.json, with the session total; the time after an edit from <language>.resources.json."""
+def speed_tables(folder, tools):
+    """Time per call from speed.json, with the session total; the time after an edit from <language>.resources.json. An
+    UNTIMED tool of `tools` gets a row without figures.
+    """
     stored = folder / "speed.json"
     speeds = json.loads(stored.read_text()) if stored.is_file() else {}
+    timed = {tool for found in speeds.values() for tool in found.get("file", {})}
+    awaited = [tool for tool in UNTIMED if tool in tools and tool not in timed]
     for language, found in speeds.items():
         measured = folder / f"{language}.resources.json"
         edited = json.loads(measured.read_text())["edit"] if measured.is_file() else {}
@@ -221,6 +229,7 @@ def speed_tables(folder):
                     *total,
                 ]
             )
+        rows += [[tool, *[NOT_TIMED] * 8] for tool in awaited]
         head = ["tool", *(f"{place}, {kind}" for place in TIMED for kind in ("median", "worst"))]
         head += ["once, before the first answer", "first call after an edit"]
         print(table([*head, *(f"session of {SESSION_CALLS}, {place}" for place in TIMED)], rows))
@@ -274,7 +283,7 @@ def main():
         prices = [f"{session_cost(tokens, turns):.4f}" for turns in (5, 20, 60)]
         rows.append([tool, INTERFACE[tool], round(tokens), *prices])
     print(table(["tool", "interface", "tokens", "$, 5 turns", "$, 20 turns", "$, 60 turns"], rows))
-    speed_tables(folder)
+    speed_tables(folder, tools)
     memory_tables(folder)
     print("## Appendix: uncut bytes\n")
     rows = [

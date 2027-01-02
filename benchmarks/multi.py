@@ -14,6 +14,7 @@ Each tool is asked in the best form its command line has:
     octocode     one `structureSearch` for all names and files, one `localFetch` for their lines; 5 files per call
     pitlane      `locate_code` and `read_code_unit` take one name: two calls per name
     cona         one call: `cona show --all FILE:NAME...`
+    sem          one `sem_find` with all names of a file; a second for the ids of names it finds several of there
     rg           one `rg -A 20` with a pattern per name, then reads on as in size.py
 
 A name whose definitions a tool did not print whole is then fetched like the rg row, in one search for all of them.
@@ -198,7 +199,7 @@ def search_and_read(sample, group):
 
 
 def answered(rival, sample, group):
-    """The answer of octocode, pitlane or cona to `group`."""
+    """The answer of octocode, pitlane, cona or sem to `group`."""
     return rival.find(list(by_file(group).items()), max(len(sample.spans[key]) for key in group))
 
 

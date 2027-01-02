@@ -4,7 +4,8 @@ Run by run.py inside the tools container, from the folder that holds the sampled
 and looks each one up with every tool, by name and file. A tool that misses costs its own output plus `rg -A 20`
 and reading on until the end of the function is in sight. Each function is scored twice: for the function alone, and
 with the comments, decorators and annotations that touch it. Serena is a server, asked for the same name and file
-(tools/serena_mcp.py); how octocode, pitlane and cona are asked is in tools/adapters.py. A tool that does not support
+(tools/serena_mcp.py); how octocode, pitlane, cona and sem are asked is in
+tools/adapters.py. A tool that does not support
 a language has no figures for it. Other ways an agent reads code are simulated on the same functions: `sed -n` blocks
 and the whole file.
 
@@ -159,10 +160,10 @@ def unterminated(lines, spans):
 def complete(tool, printed, lines, spans, comment=None):
     """Whether what `tool` printed holds every definition whole; with `comment`, tilth may leave out comment lines.
 
-    Serena's and pitlane's texts end where the definition does, and pitlane's starts there too. Octocode leaves out
-    blank lines.
+    Serena's, pitlane's and sem's texts end where the definition does, and pitlane's starts there too. Octocode leaves
+    out blank lines.
     """
-    texts = [lines, unterminated(lines, spans)] if tool in ("serena", "pitlane") else [lines]
+    texts = [lines, unterminated(lines, spans)] if tool in ("serena", "pitlane", "sem") else [lines]
     if any(whole(printed, text, spans, blank=tool != "octocode", cut=tool == "pitlane") for text in texts):
         return True
     return bool(comment) and tool.startswith("tilth") and all_code(printed, lines, spans, comment)

@@ -91,6 +91,7 @@ def main():
             "blocks": {"docs/agent-guidance.md, suggested": len(guide[1].encode())},
         },
         "cona": lambda: {"mcp": served(adapters.Client(["cona", "mcp"])), "blocks": cona_blocks()},
+        "sem": lambda: {"mcp": served(adapters.Client(["sem", "mcp"]))},
     }
     tools = {name: entry() for name, entry in entries.items() if adapters.selected(name)}
     result = {"project": pathlib.Path.cwd().name, "tools": tools}

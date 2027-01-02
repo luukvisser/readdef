@@ -18,6 +18,7 @@ What is read from each tool's output:
                  of a paged listing
     pitlane      a result of `locate_code` in the wanted file, asked again within that file with the largest limit
     cona         "path:a-b  (name)" headings and the "also matched:" line, asked as `cona show --all path:name`
+    sem          the files of "is ambiguous (N matches)", asked with the file as `in`
 """
 
 import collections
@@ -72,6 +73,9 @@ def _entries(tool, text, name):
         for line in re.findall(r"(?m)^also matched: (.*)$", text):
             for path in re.findall(rf"(?:^|, )[^,]*?\b{re.escape(name)} (\S+?):\d+", line):
                 found[path] += 1
+    elif tool == "sem":
+        for paths in re.findall(r"is ambiguous \(\d+ matches\)\. Pass file_path to pick one: (.+)", text):
+            found.update(paths.strip().split(", "))
     return found
 
 

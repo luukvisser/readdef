@@ -50,6 +50,7 @@ NAMES = {
     "octocode": "octocode",
     "pitlane": "pitlane",
     "cona": "cona",
+    "sem": "sem",
     "no tool: Grep, Read a window": "rg, then a read *",
 }
 LANGUAGES = {"bash": "bash", "c": "C", "cpp": "C++", "go": "Go", "java": "Java", "javascript": "JavaScript"}
@@ -63,6 +64,7 @@ LINES = (
     ("serena", "Serena", "#4a3aa7", None, "serena"),
     ("pitlane", "pitlane", "#1b8a6a", None, "pitlane"),
     ("cona-show", "cona show", "#8e1b4e", None, "cona"),
+    ("sem", "sem", "#5b6472", None, "sem"),
     ("rg-read", "rg, then a read", BASE, "2 4", "rg-read"),
 )
 AFTER_EDIT = 0.05  # assumed share of lookups that follow a code edit
@@ -867,6 +869,8 @@ def speed_picture(speed, read):
             times = [1000 * statistics.geometric_mean(found) for found in places]
             rows.append((tool, named(tool, len(places[1]), len(speed)), *times))
     rows.sort(key=lambda row: row[3])
+    timed = {row[0] for row in rows}
+    awaited = [tool for tool in headline_report.UNTIMED if tool not in timed]  # no bar, below the ranking
     title = "Time of one lookup, in milliseconds (lower is better)"
     parts = [words(34, 36, title, size=18, colour=DARK, weight=700)]
     said = (
@@ -886,13 +890,20 @@ def speed_picture(speed, read):
             parts.append(panel(left, y, max(unit * time, 1), 18, fill=colour_of(tool), thick=0, radius=2))
             parts.append(words(left + unit * time + 7, y + 14, f"{time:.0f} ms", size=12, colour=DARK))
         described.append(f"{name}: {file:.0f} ms in a file, {folder:.0f} ms in a project.")
-    y = 102 + 26 * len(rows)
+    for number, tool in enumerate(awaited, len(rows)):
+        y = 102 + 26 * number
+        parts.append(words(34, y + 14, NAMES[tool], colour=DARK))
+        parts += [words(left, y + 14, headline_report.NOT_TIMED, size=12) for left in (250, 560)]
+        described.append(f"{NAMES[tool]}: {headline_report.NOT_TIMED}.")
+    y = 102 + 26 * (len(rows) + len(awaited))
     notes = []
     builds = []
     for tool, name in NAMES.items():
         found = [data["index"][tool] for data in speed.values() if tool in data.get("index", {})]
         if found:
             builds.append(f"{name} {statistics.geometric_mean(found):.1f} s")
+        elif tool in awaited:
+            builds.append(f"{name} {headline_report.NOT_TIMED}")
     if builds:
         notes.append(f"readdef and rg need no index. Not in the bars, once per project: an index, {', '.join(builds)}.")
     if any(row[0] == "rg-read" for row in rows):
@@ -984,6 +995,12 @@ def total_picture(edit, speed, read):
         detail = f"{duration(values[tool][-1])} at 1,000 · {len(languages[tool])} languages"
         parts.append(words(right + 20, last + 15, detail, size=12))
         described.append(f"{name}: {detail}.")
+    for key, name, *_ in LINES:  # named below the lines' names, without a line
+        if key in headline_report.UNTIMED and key not in lines:
+            last += 36
+            parts.append(words(right + 20, last, name, size=14, weight=700))
+            parts.append(words(right + 20, last + 15, headline_report.NOT_TIMED, size=12))
+            described.append(f"{name}: {headline_report.NOT_TIMED}.")
     others = [tool for tool in lines if not tool.startswith("readdef") and tool not in BUILT_IN]
     ours = "readdef-mcp-stay"
     crossed = {tool: ahead(tool, languages[ours]) for tool in others} if ours in lines else {}

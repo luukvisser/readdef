@@ -3,8 +3,8 @@
 Run by run.py inside the tools container, after size.py. For 8 of its functions every tool runs 3 times, in turns
 in a random order; a first round warms the file cache and is not counted. A function's time is its fastest run.
 
-octocode, pitlane and cona (tools/adapters.py) take the same turns. The indexes of pitlane and cona are built
-before, with the files in the cache, and the seconds that takes are reported on their own.
+octocode, pitlane, cona and sem (tools/adapters.py) take the same turns. The indexes of pitlane, cona and sem are
+built before, with the files in the cache, and the seconds that takes are reported on their own.
 
 Serena is a server: it is timed after the others, so that its indexing does not slow them, in the same way. What it
 costs once, its start up to the first answer and its first lookup in a whole project, is reported on its own.

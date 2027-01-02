@@ -8,7 +8,7 @@ functions and the files' text. A sample that differs is refused.
 import json
 import pathlib
 
-TOOLS = ("readdef", "ast-outline", "probe", "tilth", "serena", "octocode", "pitlane", "cona")
+TOOLS = ("readdef", "ast-outline", "probe", "tilth", "serena", "octocode", "pitlane", "cona", "sem")
 BASELINES = ("rg", "sed45", "sed160", "file")  # no third-party tool: measured in every run
 
 
