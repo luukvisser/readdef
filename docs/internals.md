@@ -69,12 +69,12 @@ ast-grep walks itself is not split: the line names it, and readdef exits with 2.
 
 ## The MCP server
 
-A worker forked from the server keeps readdef_core imported, its patterns compiled and its imports loaded. It runs the
-same code with the same limit, environment and cleanup as the command.
+A worker forked from the server keeps readdef's modules imported, their patterns compiled and their imports loaded. It
+runs the same code with the same limit, environment and cleanup as the command.
 
 Where the server does not fork, it starts a Python for each call, which runs the request that the server read: with
-`READDEF_STAY_ALIVE=0`, without `os.fork` (Windows), and when readdef_core cannot be imported, with a warning on stderr.
-Once readdef_core.py is replaced on disk, as by an upgrade, every call is answered with the request to restart the
+`READDEF_STAY_ALIVE=0`, without `os.fork` (Windows), and when the modules cannot be imported, with a warning on stderr.
+Once one of their files is replaced on disk, as by an upgrade, every call is answered with the request to restart the
 server, whose own code is still that from before.
 
 A client that does not read its replies stalls no call. A call is ended with `SIGTERM`, on which readdef removes its

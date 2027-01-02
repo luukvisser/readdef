@@ -50,8 +50,9 @@ def test_several_names_start_each_search_program_once(tmp_path):
     (tmp_path / "b.py").write_text("def three():\n    pass\n")
     done = readdef("one,two,three", cwd=tmp_path, path=tmp_path / "bin")
     assert (done.returncode, done.stderr) == (0, "")
-    # The first rg run finds the repositories below a folder that is in none.
-    assert log.read_text() == "rg\nrg\nast-grep\n"
+    # The first rg run finds the repositories below a folder that is in none; the second lists the files of the
+    # folder, for those with a very long line, and the third searches.
+    assert log.read_text() == "rg\nrg\nrg\nast-grep\n"
 
 
 @pytest.mark.skipif(sys.platform == "win32", reason="runs the Windows batch size where no real limit applies")

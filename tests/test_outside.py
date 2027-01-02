@@ -116,20 +116,16 @@ def locked(tmp_path, *names):
 FOUND = "readdef: not found: wanted; defined at other/b.py:1 (outside the given paths)\n"
 
 
-@pytest.mark.parametrize(
-    ("shut", "why"),
-    [
-        (["other/c.py"], "1 file could not be read"),
-        (["other/c.py", "other/d.py"], "2 files could not be read"),
-        (["more"], "1 file could not be read"),
-    ],
-)
-def test_what_cannot_be_read_is_counted_and_the_rest_searched(tmp_path, shut, why):
+UNREAD = "some files could not be read"
+
+
+@pytest.mark.parametrize("shut", [["other/c.py"], ["other/c.py", "other/d.py"], ["more"]])
+def test_what_cannot_be_read_is_said_and_the_rest_searched(tmp_path, shut):
     files = {"sub/a.py": "", "other/c.py": WANTED, "other/d.py": WANTED, "more/e.py": WANTED}
     repository_of(tmp_path, files)
     locked(tmp_path, *shut)
     try:
-        assert answer("nosuch", "sub", cwd=tmp_path) == (1, f"readdef: not found: nosuch\n{LINE % why}")
+        assert answer("nosuch", "sub", cwd=tmp_path) == (1, f"readdef: not found: nosuch\n{LINE % UNREAD}")
     finally:
         (tmp_path / "more").chmod(0o755)
 
@@ -143,14 +139,14 @@ def test_a_place_in_a_readable_file_leaves_no_line(tmp_path, nested):
     repository_of(tmp_path, {"sub/a.py": "", "other/b.py": WANTED, "other/c.py": WANTED})
     locked(tmp_path, "other/c.py")
     assert answer("wanted", "sub", cwd=tmp_path) == (1, FOUND)
-    line = LINE % "1 file could not be read"
+    line = LINE % UNREAD
     assert answer("nosuch", "sub", cwd=tmp_path) == (1, "readdef: not found: nosuch\n" + line)
 
 
 def test_a_size_limit_and_an_unreadable_file_are_both_said(tmp_path):
     repository_of(tmp_path, {"sub/a.py": "", "other/b.py": TOO_LARGE, "other/c.py": WANTED})
     locked(tmp_path, "other/c.py")
-    why = "a file holding it is too large; 1 file could not be read"
+    why = f"a file holding it is too large; {UNREAD}"
     assert answer("wanted", "sub", cwd=tmp_path) == (1, MISS + LINE % why)
 
 
@@ -162,7 +158,16 @@ def test_callers_search_the_readable_files_outside(tmp_path):
     _, out = answer("--callers", "wanted", "sub", cwd=tmp_path)
     assert said in out and "could not be read" not in out, out
     _, out = answer("--callers", "other", "sub", cwd=tmp_path)
-    assert "readdef: calls outside the paths not searched: 1 file could not be read\n" in out, out
+    assert "readdef: calls outside the paths not searched: some files could not be read\n" in out, out
+
+
+@pytest.mark.parametrize("given", [["sub"], ["sub/a.py", "sub"]])
+def test_an_unreadable_file_outside_is_said_beside_more_inside(tmp_path, given):
+    files = {"sub/a.py": "", "sub/b.py": "", "sub/c.py": "", "other/d.py": WANTED, ".gitignore": "sub/\n"}
+    repository_of(tmp_path, files)
+    locked(tmp_path, "sub/b.py", "sub/c.py", "other/d.py")
+    _, out = answer("nosuch", *given, cwd=tmp_path)
+    assert LINE % UNREAD in out, out
 
 
 @needs_scripts

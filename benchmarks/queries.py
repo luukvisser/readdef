@@ -670,13 +670,15 @@ def server_config():
     return json.dumps({"mcpServers": {"readdef": {"type": "stdio", "command": "/opt/mcp/readdef-mcp", "env": env}}})
 
 
+def command_files(folder):
+    """The start file `readdef` in `folder` and the modules that it imports."""
+    served = ("readdef_mcp.py", "readdef_start.py")
+    return [folder / "readdef", *sorted(path for path in folder.glob("readdef_*.py") if path.name not in served)]
+
+
 def tool_mounts(setup, at="/opt/tools"):
     """readdef and the ast-grep it starts, for the sides that have them."""
-    sources = {
-        "readdef": setup["readdef"] / "readdef",
-        "readdef_core.py": setup["readdef"] / "readdef_core.py",
-        "ast-grep": setup["ast_grep"],
-    }
+    sources = {path.name: path for path in command_files(setup["readdef"])} | {"ast-grep": setup["ast_grep"]}
     return [part for name, path in sources.items() for part in ("--ro-bind", str(path), f"{at}/{name}")]
 
 
@@ -974,7 +976,7 @@ def base_setup(options):
         "model": options.model,
         "claude": output(claude, "--version").split()[0],
         "readdef": version,
-        "readdef_sha256": digest(*((readdef / name).read_bytes() for name in ("readdef", "readdef_core.py"))),
+        "readdef_sha256": digest(*(path.read_bytes() for path in command_files(readdef))),
         "ast-grep": output(ast_grep, "--version").split()[-1],
     }
     pinned = tomllib.loads((BENCH / "versions.toml").read_text())["queries"]["claude"]
@@ -996,9 +998,7 @@ def prepared(options):
     setup["versions"]["questions_sha256"] = digest(json.dumps(asked, sort_keys=True).encode())
     setup["versions"]["call_sites_sha256"] = digest(json.dumps(sites, sort_keys=True).encode())
     if "callers" in (options.arm or []):
-        setup["versions"]["callers_readdef_sha256"] = digest(
-            *((other / name).read_bytes() for name in ("readdef", "readdef_core.py"))
-        )
+        setup["versions"]["callers_readdef_sha256"] = digest(*(path.read_bytes() for path in command_files(other)))
     return setup, asked, sites
 
 
@@ -1096,7 +1096,7 @@ def main():
     pins = tomllib.loads((BENCH / "versions.toml").read_text())["queries"]
     parser.add_argument("--model", default=pins["model"])
     parser.add_argument("--claude", default="claude", help="the claude program")
-    parser.add_argument("--readdef", default=ROOT / "src", help="the folder with readdef and readdef_core.py")
+    parser.add_argument("--readdef", default=ROOT / "src", help="the folder with readdef and readdef_*.py")
     parser.add_argument("--callers-readdef", help="another such folder for the side callers; default: --readdef")
     parser.add_argument("--ast-grep", default="ast-grep", help="the ast-grep program readdef gets")
     parser.add_argument("--rounds", type=int, default=ROUNDS)

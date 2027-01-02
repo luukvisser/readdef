@@ -334,7 +334,7 @@ def main():
     pins = tomllib.loads((queries.BENCH / "versions.toml").read_text())["queries"]
     parser.add_argument("--model", default=pins["model"])
     parser.add_argument("--claude", default="claude", help="the claude program")
-    parser.add_argument("--readdef", default=queries.ROOT / "src", help="the folder with readdef and readdef_core.py")
+    parser.add_argument("--readdef", default=queries.ROOT / "src", help="the folder with readdef and readdef_*.py")
     parser.add_argument("--ast-grep", default="ast-grep", help="the ast-grep program readdef gets")
     parser.add_argument("--rounds", type=int, default=ROUNDS)
     parser.add_argument("--raw", default=queries.BENCH / "work" / "traces", help="keeps every run and its transcript")

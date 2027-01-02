@@ -34,6 +34,7 @@
   fsmonitor, the hooks folder, lazy fetching, every transport, `fetch.bundleURI`, `core.useGvfsHelper`,
   `gvfs.sharedCache` and `core.virtualFilesystem` switched off, and without writing its index. A partial clone is
   refused as for `REF:path`.
+- What starts `git`, and with which settings, is in [`src/readdef_git.py`](src/readdef_git.py).
 - It gives every `ast-grep` run a configuration of its own, so a project's `sgconfig.yml` is not used and no custom
   language library that it names is loaded.
 - `READDEF_LANGUAGES` names [plug-in files](docs/languages.md#plug-ins). A grammar library that one names is native code

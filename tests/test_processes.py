@@ -489,7 +489,8 @@ def test_a_c_file_and_a_link_to_it_are_read_again_once(tmp_path):
 
 @pytest.mark.skipif(sys.platform == "win32", reason="ast-grep gets a memory limit on Linux only")
 def test_the_child_ends_when_its_parent_is_gone_before_the_limit_is_set(tmp_path):
-    code = "import runpy, sys; runpy.run_path(sys.argv[1])['confine'](None, -1); print('runs on')"
+    code = "import runpy, sys; sys.path.insert(0, %r); " % str(CORE.parent)
+    code += "runpy.run_path(sys.argv[1])['confine'](None, -1); print('runs on')"
     done = subprocess.run(
         [sys.executable, "-I", "-c", code, str(CORE)], capture_output=True, text=True, check=False, timeout=60
     )

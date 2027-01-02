@@ -82,6 +82,8 @@ def test_a_named_file_that_is_not_searched_says_why_and_exits_2_when_no_line_is_
     done = readdef("plain", "./" + file, cwd=tmp_path)
     hint = "" if file == "locked.py" else "; the word is at ./%s:1" % file
     said = "readdef: not searched: ./%s (%s)\nreaddef: not found: plain%s\n" % (file, why, hint)
+    if file == "locked.py":  # which the search outside the given file meets too
+        said += "readdef: not searched outside the paths: some files could not be read\n"
     if file.endswith((".py", ".lua")) and file != "locked.py":  # code that is not searched
         said += "./%s:1:%s\n" % (file, UNSEARCHABLE[file][0].decode(errors="replace").split("\n", maxsplit=1)[0])
     assert (done.returncode, done.stdout, done.stderr) == (0 if "\n./" in said else 2, said, "")

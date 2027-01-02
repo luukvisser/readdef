@@ -3,7 +3,9 @@
 import os
 import re
 import shutil
+import subprocess
 import sys
+import time
 
 import pytest
 from helpers import DEFINITION, USAGE, answer, block, capped, dense, function, needs_scripts, readdef, real_rg, stand_in
@@ -423,6 +425,12 @@ def test_no_hit_suggests_for_each_plain_name_the_pattern_holds(tmp_path):
     )
 
 
+@pytest.mark.parametrize("pattern", ["run sevrer", "def run_sevrer\\(", "run_sevrer.*", "run_sevrer|a b"])
+def test_no_hit_for_other_than_names_gets_no_line_per_word(tmp_path, pattern):
+    (tmp_path / "a.py").write_text("def run_server():\n    pass\n")
+    assert answer("-e", pattern, "a.py", cwd=tmp_path) == (1, f"readdef: no hit: {pattern}\n")
+
+
 def test_no_hit_says_where_the_word_is_when_the_name_is_not_defined(tmp_path):
     (tmp_path / "a.py").write_text("from os import getcwd\n\nx = getcwd\n")
     assert answer("-e", r"getcwd\(", "a.py", cwd=tmp_path) == (
@@ -559,8 +567,58 @@ def test_a_hit_on_the_line_of_a_dotted_namespace_stays_the_line(tmp_path):
     assert answer("a.ts:3", cwd=tmp_path) == (0, block("a.ts", source, 2, 3))
 
 
+def without_pcre2(folder, monkeypatch):
+    """Put an rg first on PATH that refuses -P, as one built without PCRE2 does."""
+    if os.name != "posix":
+        pytest.skip("the stand-in for rg is a script")
+    real = shutil.which("rg")
+    folder.mkdir()
+    (folder / "rg").write_text(
+        "#!%s\nimport os, sys\nif '-P' in sys.argv:\n"
+        "    sys.stderr.write('rg: PCRE2 is not available in this build of ripgrep\\n')\n    sys.exit(2)\n"
+        "os.execv(%r, [%r, *sys.argv[1:]])\n" % (sys.executable, real, real)
+    )
+    (folder / "rg").chmod(0o755)
+    monkeypatch.setenv("PATH", "%s%s%s" % (folder, os.pathsep, os.environ["PATH"]))
+
+
+PCRE2 = pytest.mark.skipif(
+    not shutil.which("rg")
+    or subprocess.run(["rg", "--pcre2-version"], capture_output=True, check=False).returncode != 0,
+    reason="this rg has no PCRE2",
+)
+
+
+@PCRE2
+@pytest.mark.parametrize(
+    "pattern",
+    [r"^(?!.*(stdout|stderr)\.write).*\.(write|writelines)\(", r"(?<=out)\.write\(", r"(out)put\.write\(\1\)$"],
+    ids=["look-ahead", "look-behind", "backreference"],
+)
+def test_a_pattern_that_needs_pcre2_is_searched_with_it(tmp_path, pattern):
+    source = "def save(output, stdout):\n    stdout.write(1)\n    output.write(out)\n"
+    (tmp_path / "a.py").write_bytes(source.replace("\n", "\r\n").encode())
+    code, out = answer("-e", pattern, cwd=tmp_path)
+    assert code == 0 and "3:    output.write(out)" in out, out
+
+
+@PCRE2
+def test_a_pattern_that_pcre2_refuses_says_why(tmp_path):
+    (tmp_path / "a.txt").write_text("ab\n")
+    code, out = answer("-e", "(?<=a+)b", cwd=tmp_path)
+    assert code == 2 and out.startswith("readdef: bad pattern: ") and "lookbehind" in out, out
+
+
+@PCRE2
+def test_a_pattern_over_the_match_limit_of_pcre2_names_the_file_not_searched(tmp_path):
+    (tmp_path / "a.txt").write_text("a" * 5000 + "!\n")
+    code, out = answer("-e", r"(?=)(a+)+$", cwd=tmp_path)
+    assert "not searched" in out and "match limit" in out, (code, out)
+
+
 @pytest.mark.parametrize("pattern", ["^(?=.*a)(?=.*b)", "^(?!.*test)", r"^\s*(?!#)", "(?<=x)"])
-def test_look_around_advice_names_no_pattern_that_matches_everything(tmp_path, pattern):
+def test_look_around_advice_names_no_pattern_that_matches_everything(tmp_path, pattern, monkeypatch):
+    without_pcre2(tmp_path / "bin", monkeypatch)
     (tmp_path / "a.txt").write_text("ab\n")
     code, out = answer("-e", pattern, cwd=tmp_path)
     assert code == 2
@@ -568,7 +626,8 @@ def test_look_around_advice_names_no_pattern_that_matches_everything(tmp_path, p
     assert "search for the text itself" in out
 
 
-def test_look_around_advice_names_the_pattern_without_it(tmp_path):
+def test_look_around_advice_names_the_pattern_without_it(tmp_path, monkeypatch):
+    without_pcre2(tmp_path / "bin", monkeypatch)
     (tmp_path / "a.txt").write_text("foobar\n")
     code, out = answer("-e", "foo(?=bar)", cwd=tmp_path)
     assert code == 2
@@ -754,3 +813,262 @@ def test_left_out_counts_name_files_rather_than_the_folder_that_was_searched(tmp
     code, out = capped("-e", "KEY", "--names", cwd=tmp_path, cap=1500, monkeypatch=monkeypatch)
     left = out.split("hits left out: ")[1].splitlines()[0]
     assert code == 0 and re.match(r"\d+, in: m\d+\.py \(\d+\), ", left) and left.endswith(" more files"), out
+
+
+def hits(out):
+    """The path and line number of each hit that --names prints."""
+    return [line.rsplit(": ", 1)[0] for line in out.splitlines() if not line.startswith("readdef")]
+
+
+@PCRE2
+@pytest.mark.parametrize(
+    ("pattern", "lf", "crlf"),
+    [
+        (r"return(?!\s)", [1], [1]),
+        (r"return(?=\W)", [2], [2]),
+        (r"foo\s(?!z)", [4], [4]),
+        (r"foo$(?!z)", [3], [3]),
+        (r"foo(?!.)", [3], [3]),
+    ],
+)
+def test_pcre2_reads_the_end_of_a_line_alike_for_lf_and_crlf(tmp_path, pattern, lf, crlf):
+    source = "return\nreturn x\nfoo\nfoo bar\n"
+    (tmp_path / "lf.txt").write_bytes(source.encode())
+    (tmp_path / "crlf.txt").write_bytes(source.replace("\n", "\r\n").encode())
+    (tmp_path / "mixed.txt").write_bytes(b"x\r\n" + source.encode())
+    _, out = answer("-e", pattern, "--names", cwd=tmp_path)
+    found = {}
+    for hit in hits(out):
+        path, number = hit.split(":")[:2]
+        found.setdefault(path, []).append(int(number))
+    assert found == {"lf.txt": lf, "crlf.txt": crlf, "mixed.txt": [n + 1 for n in lf]}, out
+
+
+@PCRE2
+def test_a_pcre2_search_that_runs_too_long_ends_with_one_line_and_keeps_the_rest(tmp_path, monkeypatch):
+    monkeypatch.setenv("READDEF_TIMEOUT_S", "8")  # the search gets a quarter of it
+    (tmp_path / "slow.txt").write_text(("a" * 22 + "!\n") * 400)
+    for n in range(5):
+        (tmp_path / f"over{n}.txt").write_text("a" * 5000 + "!\n")
+    (tmp_path / "b.py").write_text("def keep():\n    return 1\n")
+    started = time.monotonic()
+    _code, out = answer("keep", cwd=tmp_path, pattern=["-e", r"(?=)(a+)+$"])
+    assert time.monotonic() - started < 8
+    said = [line for line in out.splitlines() if "not searched" in line]
+    # A line of rg for each file PCRE2 gave up on, and one for all that the time ran out for.
+    assert "1:def keep():" in out and len(said) == 6, out
+    assert all("match limit" in line for line in said[:5]), said
+    assert said[5].startswith("readdef: not searched: ") and "the 2 s for the PCRE2 searches" in said[5], said
+
+
+@PCRE2
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        r"foo\nnext(?!x)",
+        "foo\nnext(?!x)",
+        r"(?=x)\ny",
+        r"\<foo\>(?!_)",
+        r"\b{start}foo(?!_)",
+        r"[\w&&[^f]]oo(?!x)",
+        r"[a-z--f]oo(?!x)",
+    ],
+)
+def test_a_pattern_that_pcre2_reads_another_way_is_refused(tmp_path, pattern):
+    (tmp_path / "a.txt").write_text("foo\nnext x\ny\n")
+    code, out = answer("-e", pattern, cwd=tmp_path)
+    assert code == 2 and out.startswith("readdef: bad pattern: ") and "PCRE2" in out, (code, out)
+
+
+@PCRE2
+@pytest.mark.parametrize("pattern", [r"(?<=f)[[:alpha:]](?!\n)[^\n]", r"(?<!\n)foo", r"(?<=f)[\[&]?oo"])
+def test_a_pattern_that_both_read_alike_is_searched(tmp_path, pattern):
+    (tmp_path / "a.txt").write_text("foo\n")
+    assert answer("-e", pattern, "--names", cwd=tmp_path)[1].startswith("a.txt:1:")
+
+
+@PCRE2
+@pytest.mark.parametrize(
+    "pattern",
+    [r"(?P<q>o)(?P=q)", r"(?P<q>o)\k<q>", r"(?P<q>o)\k{q}", r"(o)\g1", r"(o)\g{-1}", r"(?<=f)(?P<q>o)(?P=q)"],
+)
+def test_a_backreference_of_any_spelling_is_searched_with_pcre2(tmp_path, pattern):
+    (tmp_path / "a.txt").write_text("fo\nfoo\n")
+    code, out = answer("-e", pattern, "--names", cwd=tmp_path)
+    assert code == 0 and out.startswith("a.txt:2:"), (code, out)
+
+
+@PCRE2
+def test_a_slow_file_does_not_take_the_hits_of_the_others(tmp_path, monkeypatch):
+    monkeypatch.setenv("READDEF_TIMEOUT_S", "12")  # the search gets a quarter of it
+    (tmp_path / "slow.txt").write_text(("a" * 22 + "!\n") * 400)
+    (tmp_path / "good.py").write_text("x = aaa\n")
+    _, out = answer("-e", r"(?=)(a+)+$", "--names", cwd=tmp_path)
+    assert "good.py:1:" in out and "not searched: slow.txt" in out and "no hit" not in out, out
+
+
+@PCRE2
+def test_a_slow_file_keeps_the_hits_before_where_it_stopped(tmp_path, monkeypatch):
+    monkeypatch.setenv("READDEF_TIMEOUT_S", "8")  # the search gets a quarter of it
+    (tmp_path / "slow.txt").write_text("aaa\n" + ("a" * 22 + "!\n") * 400)
+    _, out = answer("-e", r"(?=)(a+)+$", "--names", cwd=tmp_path)
+    assert "slow.txt:1:aaa" in out and "not searched: slow.txt" in out, out
+
+
+@PCRE2
+def test_no_hit_says_when_not_every_file_was_searched(tmp_path):
+    (tmp_path / "a.txt").write_text("a" * 5000 + "!\n")
+    (tmp_path / "b.txt").write_text("b\n")
+    code, out = answer("-e", r"(?=)(a+)+$", cwd=tmp_path)
+    assert code == 2 and "readdef: no hit in the files searched: " in out, (code, out)
+
+
+@PCRE2
+@pytest.mark.parametrize(
+    "line_break",
+    [
+        r"\x0A",
+        r"\x0a",
+        r"\xA",
+        r"\x{a}",
+        r"\x{000A}",
+        r"\012",
+        r"\o{12}",
+        r"\cJ",
+        r"\R",
+        r"[\n]",
+        r"[\x0a]",
+        "[\n]",
+        r"\12",
+        r"[\12]",
+        r"\x{ A }",
+        r"\o{ 12 }",
+        r"\v",
+        "\\\n",
+    ],
+)
+def test_every_spelling_of_a_line_break_is_refused_with_look_around(tmp_path, line_break):
+    (tmp_path / "a.txt").write_text("foo\nnext\n")
+    code, out = answer("-e", f"(?=f)foo{line_break}next", cwd=tmp_path)
+    assert code == 2 and "a line break matches nothing" in out, (code, out)
+
+
+@PCRE2
+@pytest.mark.parametrize(
+    "pattern",
+    [r"o\s(?!z)", r"o[\n ](?!z)", r"o[^x](?!z)", r"o[\t\n](?!z)", r"(?!(?:a\n))o", r"(?<!a)o(?!\n)[[:space:]]"],
+)
+def test_what_matches_more_than_a_line_break_or_stands_in_a_negative_look_around_is_searched(tmp_path, pattern):
+    (tmp_path / "a.txt").write_text("fo o\to\n")
+    code, out = answer("-e", pattern, "--names", cwd=tmp_path)
+    assert code == 0 and out.startswith("a.txt:1:"), (code, out)
+
+
+@PCRE2
+def test_a_line_break_after_a_negative_look_around_is_refused(tmp_path):
+    (tmp_path / "a.txt").write_text("b\nc\n")
+    code, out = answer("-e", r"(?<!a)b\nc", cwd=tmp_path)
+    assert code == 2 and "a line break matches nothing" in out, (code, out)
+
+
+@PCRE2
+@pytest.mark.parametrize("pattern", [r"\h(?=b)", r"(?>a )(?=b)", r"\h(o)\1", r"(?=b)\h*b"])
+def test_look_around_or_a_backreference_is_searched_wherever_it_stands(tmp_path, pattern):
+    (tmp_path / "a.txt").write_text("a b oo\n")
+    code, out = answer("-e", pattern, "--names", cwd=tmp_path)
+    assert code == 0 and out.startswith("a.txt:1:"), (code, out)
+
+
+@PCRE2
+def test_pcre2_leaves_out_the_files_with_a_nul_byte_that_the_normal_search_leaves_out(tmp_path):
+    filler = "x\n" * 100_000
+    (tmp_path / "early.txt").write_text("hit early\n" + filler + "\0\nhit late\n")
+    (tmp_path / "late.txt").write_text(filler + "\0\nhit late\n")
+    (tmp_path / "small.txt").write_text("hit\n\0\n")
+    _, normal = answer("-e", "hit", "--names", cwd=tmp_path)
+    _, pcre2 = answer("-e", "hit(?!z)", "--names", cwd=tmp_path)
+    assert "late.txt" not in normal and "early.txt" in normal, normal
+    assert pcre2 == normal
+    assert answer("-e", "hit(?!z)", "late.txt", "--names", cwd=tmp_path)[1].endswith(":100002:hit late\n")
+
+
+@PCRE2
+def test_an_open_class_in_a_long_pattern_is_read_in_one_pass(tmp_path):
+    (tmp_path / "a.txt").write_text("x\n")
+    started = time.monotonic()
+    code, out = answer("-e", "(?=x)" + "[*" * 8000, cwd=tmp_path)
+    assert code == 2 and out.startswith("readdef: bad pattern: ") and time.monotonic() - started < 3, out[:200]
+
+
+@PCRE2
+def test_a_name_in_a_look_around_alone_gets_no_near_name(tmp_path):
+    (tmp_path / "a.py").write_text("def helper():\n    pass\n")
+    assert answer("-e", r"(?<=helpr)\(zzqq", "a.py", cwd=tmp_path)[1].count("helpr") == 1
+
+
+@PCRE2
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        r"[^\t\x20-\x7e](?!z)",
+        r"[^\t -~](?!z)",
+        r"(?<!q)[^\x09\x20-\x7E]",
+        r"[^[:print:]\t](?!z)",
+        r"[\x0a-\x1f](?!z)",
+        r"[\x01-\x08\x0a-\x1f](?!z)",
+        r"[\x{3000}\n](?!z)",
+        r"foo[\r\n]bar(?!z)",
+        r"form[\f\n]feed(?!z)",
+        r"foo[\r\n]+bar(?!z)",
+        r"foo(?=[\r\n]|$)",
+        r"foo[^\S\t ]?(?!z)",
+    ],
+)
+def test_a_class_that_can_match_more_than_a_line_break_is_searched_as_rg_does(tmp_path, pattern):
+    data = "foo\rbar\nform\x0cfeed\nfoo\n\x01\x1f \u3000\u00e9\n"
+    (tmp_path / "a.txt").write_bytes(data.encode())
+    expected = subprocess.run(
+        ["rg", "-P", "-n", "-e", pattern, "a.txt"], cwd=tmp_path, capture_output=True, check=False
+    )
+    want = [line.split(b":")[0].decode() for line in expected.stdout.split(b"\n") if line]
+    code, out = answer("-e", pattern, "--names", cwd=tmp_path)
+    got = [line.split(":")[1] for line in out.split("\n") if line.startswith("a.txt:")]
+    assert want and code == 0 and got == want, (code, out, want)
+
+
+@PCRE2
+@pytest.mark.parametrize(
+    "pattern",
+    [
+        r"foo[\r\n]+(?!z)",
+        r"[\r\n]+(?!z)",
+        r"foo(?=[\r\n])",
+        r"foo\r(?!z)",
+        r"foo\x0d(?!z)",
+        "foo\r(?!z)",
+        r"foo[\x0d]$(?!z)|bar$(?!z)",
+    ],
+)
+@pytest.mark.parametrize("data", [b"foo\r\nbar\r\nx\r\nfoo\r\n", b"foo\r\nfoo\nbar\nfoo\rx\nbar\r\n"])
+def test_a_part_of_cr_and_lf_alone_finds_what_rg_finds_at_crlf_line_ends(tmp_path, pattern, data):
+    (tmp_path / "a.txt").write_bytes(data)
+    found = []
+    for flags in [], ["--crlf"]:
+        command = ["rg", "-P", "-n", *flags, "-e", pattern, "a.txt"]
+        expected = subprocess.run(command, cwd=tmp_path, capture_output=True, check=False)
+        found.append([int(line.split(b":")[0]) for line in expected.stdout.split(b"\n") if line])
+    # Of rg --crlf, which `$` needs, the CRLF lines count too.
+    want = found[0] + [n for n in found[1] if data.split(b"\n")[n - 1].endswith(b"\r")]
+    code, out = answer("-e", pattern, "--names", cwd=tmp_path)
+    got = [int(line.split(":")[1]) for line in out.split("\n") if line.startswith("a.txt:")]
+    assert want and code == 0 and got == sorted(set(want)), (code, out, want)
+
+
+@PCRE2
+@pytest.mark.parametrize("name", ["lf.txt", "crlf.txt"])
+def test_a_file_that_runs_out_of_time_keeps_its_earlier_hit_with_either_line_end(tmp_path, monkeypatch, name):
+    monkeypatch.setenv("READDEF_TIMEOUT_S", "12")  # the search gets a quarter of it
+    body = "aaa\n" + ("a" * 22 + "!\n") * 400
+    (tmp_path / name).write_bytes(body.replace("\n", "\r\n" if name == "crlf.txt" else "\n").encode())
+    _, out = answer("-e", r"(?=)(a+)+$", name, "--names", cwd=tmp_path)
+    assert f"{name}:1:aaa" in out and f"not searched: {name}" in out, out

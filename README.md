@@ -61,8 +61,8 @@ than 12 does not read `.gitignore` files outside a git repository. With [uv](htt
 uv tool install git+https://github.com/luukvisser/readdef
 ```
 
-Without an installer, have `ast-grep` installed and copy two files to a folder on your `PATH` (`env` must know `-S`):
-`cp src/readdef src/readdef_core.py ~/.local/bin/ && python3 -I -m compileall -q ~/.local/bin/readdef_core.py`.
+Without an installer, have `ast-grep` installed and copy these files to a folder on your `PATH` (`env` must know `-S`):
+`cp src/readdef src/readdef_*.py ~/.local/bin/ && python3 -I -m compileall -q ~/.local/bin/readdef_*.py`.
 
 ## Set up your agent
 

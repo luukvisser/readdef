@@ -102,12 +102,8 @@ def test_bad_use(tmp_path):
     # A qualified name is taken as its last name: the match is by last name only.
     assert answer("--callers", "Thing.method", "a.py", cwd=tmp_path) == (0, CALLER)
     assert answer("--callers", "-e", "target", "a.py", cwd=tmp_path) == (2, USAGE)
-    # Right after -e, --callers is the pattern, as any other word; the plain name it holds gets a suggestion.
-    assert answer("-e", "--callers", "a.py", cwd=tmp_path) == (
-        1,
-        "readdef: no hit: --callers\nreaddef: not found: callers; near: caller a.py:13\n"
-        + block("a.py", PYTHON, 13, 22).replace("\n", " (not found: callers; showing caller)\n", 1),
-    )
+    # Right after -e, --callers is the pattern, as any other word.
+    assert answer("-e", "--callers", "a.py", cwd=tmp_path) == (1, "readdef: no hit: --callers\n")
 
 
 LONG = """\

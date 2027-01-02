@@ -1,4 +1,4 @@
-"""The patterns of the module, which are compiled only when they are used: a broken one would not stop the start."""
+"""The patterns of the modules, which are compiled only when they are used: a broken one would not stop the start."""
 
 import re
 
@@ -8,7 +8,7 @@ SAMPLE = 'class A { b() { return /x/ } }  # c\n"""d"""\nsg: e::f <g> ${h} `i`\n'
 
 
 def test_each_pattern_compiles_and_the_functions_of_re_take_it():
-    todo, patterns = list(vars(core()).values()), []
+    todo, patterns = [value for module in core().modules.values() for value in vars(module).values()], []
     while todo:
         value = todo.pop()
         if isinstance(value, re.Pattern):

@@ -324,7 +324,7 @@ def test_windows_finds_a_program_whose_name_has_a_dot(tmp_path, monkeypatch):
 
 
 # The core up to a statement in its middle, as a file that is cut off there.
-CUT_CORE = (ROOT / "src" / "readdef_core.py").read_text(encoding="utf-8").split("\nRELEASE = ")[0]
+CUT_CORE = (ROOT / "src" / "readdef_core.py").read_text(encoding="utf-8").split("\ndef held(")[0]
 
 
 @needs_scripts
@@ -337,8 +337,8 @@ CUT_CORE = (ROOT / "src" / "readdef_core.py").read_text(encoding="utf-8").split(
 def test_the_server_outlives_a_core_that_cannot_be_imported(tmp_path, broken, env):
     source = tmp_path / "src"
     source.mkdir()
-    for file in ("readdef", "readdef_mcp.py", "readdef_start.py"):
-        shutil.copy(ROOT / "src" / file, source)
+    for file in (ROOT / "src").glob("readdef*"):
+        shutil.copy(file, source)
     (source / "readdef_core.py").write_text(broken)
     command = install(tmp_path / "bin", source) / "readdef-mcp"
     client = Client(command, tmp_path, env)

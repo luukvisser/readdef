@@ -59,7 +59,8 @@ THREE = of_lines("one", 10) + of_lines("two", 40) + of_lines("three", 5)
 )
 def test_a_block_that_does_not_fit_is_named_and_a_smaller_one_after_it_is_printed(tmp_path, args, monkeypatch):
     (tmp_path / "a.py").write_text(THREE)
-    note = "readdef: over 1000 characters; not printed, read next: a.py:11-50\n"
+    names = "not printed: two; " if args[0] == "one,two,three" else "not printed, "
+    note = f"readdef: over 1000 characters; {names}read next: a.py:11-50\n"
     code, out = capped(*args, cwd=tmp_path, cap=1000, monkeypatch=monkeypatch)
     assert (code, out) == (0, block("a.py", THREE, 1, 10) + block("a.py", THREE, 51, 55) + note)
 
@@ -912,3 +913,353 @@ def test_a_block_that_does_not_fit_is_printed_in_part_when_the_output_is_nearly_
     (tmp_path / "b.py").write_text(of_lines("two", 3))
     code, out = capped("a.py:1-700", "b.py:1-3", cwd=tmp_path, monkeypatch=monkeypatch)
     assert code == 0 and len(out) > 20_000 and "read next: a.py:" in out, out[-300:]
+
+
+def test_a_small_block_keeps_its_room_before_a_large_one_asked_before_it(tmp_path, monkeypatch):
+    source = of_lines("first", 10) + of_lines("big", 170) + of_lines("small", 10)
+    (tmp_path / "a.py").write_text(source)
+    _, out = capped("first,big,small", "a.py", cwd=tmp_path, cap=10_000, monkeypatch=monkeypatch)
+    # The large one takes what is left, so it is the one that is cut.
+    assert out.startswith(block("a.py", source, 1, 10)) and block("a.py", source, 181, 190) in out, out[:600]
+    assert out.endswith("; cut after line 172; not printed, read next: a.py:173-180\n"), out[-200:]
+
+
+def test_the_block_asked_first_keeps_its_place_before_a_small_one(tmp_path, monkeypatch):
+    source = of_lines("big", 175) + of_lines("small", 10)
+    (tmp_path / "a.py").write_text(source)
+    _, out = capped("big,small", "a.py", cwd=tmp_path, cap=10_000, monkeypatch=monkeypatch)
+    assert out.startswith(block("a.py", source, 1, 175)), out[:200]
+    assert out.endswith("; not printed: small; read next: a.py:176-185\n"), out[-200:]
+
+
+def written(folder, files):
+    """Write `files`, each a path with the names and lengths of its functions; the source of each."""
+    sources = {}
+    for path, functions in files.items():
+        (folder / path).parent.mkdir(exist_ok=True)
+        sources[path] = "".join(of_lines(name, lines) for name, lines in functions)
+        (folder / path).write_text(sources[path])
+    return sources
+
+
+def headers(out):
+    return [line.removeprefix("== ") for line in out.splitlines() if line.startswith("== ")]
+
+
+def test_a_block_asked_by_name_keeps_its_room_before_a_small_hit(tmp_path, monkeypatch):
+    written(tmp_path, {"a.py": [("first", 5), ("big", 170)]})
+    (tmp_path / "b.py").write_text("def hit():\n    send()\n" + f"    b = '{'x' * 40}'\n" * 14)
+    monkeypatch.setenv("READDEF_MAX_CHARS", "10000")
+    _, out = answer("first", "big", "a.py", cwd=tmp_path, pattern=["-e", "send", "b.py"])
+    assert "a.py:6-175" in headers(out), out[-300:]
+    assert "not printed, read next: " in out, out[-300:]  # the hit has no name to give
+
+
+def test_small_source_and_large_source_come_before_small_tests(tmp_path, monkeypatch):
+    written(tmp_path, {"src/a.py": [("load", 5)], "src/b.py": [("load", 170)], "tests/test_a.py": [("load", 15)]})
+    _, out = capped("load", "src/*.py", "tests/*.py", cwd=tmp_path, cap=10_000, monkeypatch=monkeypatch)
+    assert headers(out) == ["src/a.py:1-5", "src/b.py:1-170"], out[-300:]
+
+
+def test_each_name_gets_a_definition_before_one_gets_its_others(tmp_path, monkeypatch):
+    written(tmp_path, {"a.py": [("load", 5)], "b.py": [("load", 40)], "c.py": [("save", 170)]})
+    _, out = capped("load", "save", "a.py", "b.py", "c.py", cwd=tmp_path, cap=10_000, monkeypatch=monkeypatch)
+    assert headers(out)[:2] == ["a.py:1-5", "c.py:1-170"], out[-300:]
+
+
+@pytest.mark.parametrize(("lines", "passes"), [(17, True), (22, False)])
+def test_a_block_of_a_tenth_of_the_limit_is_small(tmp_path, monkeypatch, lines, passes):
+    written(tmp_path, {"a.py": [("first", 5), ("big", 172), ("last", lines)]})
+    _, out = capped("first,big,last", "a.py", cwd=tmp_path, cap=10_000, monkeypatch=monkeypatch)
+    assert (f"a.py:178-{177 + lines}" in headers(out)) is passes, out[-300:]
+
+
+def test_a_range_that_runs_on_is_as_small_as_the_lines_asked(tmp_path, monkeypatch):
+    written(tmp_path, {"a.py": [("first", 5)], "b.py": [("big", 170)], "c.py": [("long", 200)]})
+    _, out = capped("a.py:1-5", "b.py:1-170", "c.py:1-15", cwd=tmp_path, cap=10_000, monkeypatch=monkeypatch)
+    assert "c.py:1-15" in headers(out), out[-300:]
+
+
+def test_a_name_with_a_printed_definition_is_not_said_to_be_missed(tmp_path, monkeypatch):
+    written(tmp_path, {"a.py": [("load", 5)], "b.py": [("load", 300)], "c.py": [("fill", 100)]})
+    _, out = capped("load", "fill", "a.py", "b.py", "c.py", cwd=tmp_path, cap=10_000, monkeypatch=monkeypatch)
+    assert "read next: b.py:" in out and "not printed: load" not in out, out[-300:]
+
+
+def test_a_name_whose_lines_another_block_holds_is_not_said_to_be_missed(tmp_path, monkeypatch):
+    body = "".join(f"        v{n} = '{'x' * 40}'\n" for n in range(101))
+    save = "    def save(self):\n" + "".join(f"        s{n} = '{'x' * 40}'\n" for n in range(22))
+    (tmp_path / "a.py").write_text("class C:\n    def load(self):\n" + body + save + of_lines("tail", 201))
+    _, out = capped("C", "load", "tail", "a.py", cwd=tmp_path, cap=8000, monkeypatch=monkeypatch)
+    assert "not printed: tail;" in out, out[-300:]
+
+
+def test_blocks_that_no_name_asked_for_add_no_name_to_the_missed(tmp_path, monkeypatch):
+    written(tmp_path, {"a.py": [("one", 5)], "b.py": [("two", 300)], "c.py": [("three", 300)]})
+    _, out = capped("a.py:1-5", "c.py:1-300", "two", "b.py", cwd=tmp_path, cap=8000, monkeypatch=monkeypatch)
+    assert "not printed: two;" in out, out[-300:]
+
+
+def hits_in(folder, count, lines=5):
+    """`count` files in `folder`/lib, each a function of `lines` lines that calls send()."""
+    (folder / "lib").mkdir()
+    for n in range(count):
+        (folder / f"lib/f{n:02}.py").write_text(
+            f"def hit{n}():\n    send()\n" + f"    b = '{'x' * 40}'\n" * (lines - 2)
+        )
+
+
+def test_many_unasked_hits_take_no_room_from_the_names_asked(tmp_path):
+    source = written(tmp_path, {"a.py": [("n0", 200), ("n1", 300)]})["a.py"]
+    hits_in(tmp_path, 40)
+    _, out = answer("n0", "n1", "a.py", cwd=tmp_path, pattern=["-e", "send", "lib"])
+    assert block("a.py", source, 1, 200) in out and block("a.py", source, 201, 500) in out, out[-900:]
+    assert "not printed: n" not in out and "lib/f00.py:1-5" in out and len(out) <= 29_000, (len(out), out[-900:])
+
+
+def test_a_name_that_does_not_fit_is_cut_into_the_room_before_unasked_hits_fill_it(tmp_path):
+    written(tmp_path, {"a.py": [("huge", 600)]})
+    hits_in(tmp_path, 24, 10)
+    _, out = answer("huge", "a.py", cwd=tmp_path, pattern=["-e", "send", "lib"])
+    assert headers(out)[0].startswith("a.py:1-") and len(headers(out)) == 1, headers(out)
+    assert "read next: a.py:" in out and 20_000 < len(out) <= 29_000, (len(out), out[-600:])
+
+
+def test_a_name_is_cut_into_what_a_printed_one_leaves_not_filled_with_hits(tmp_path, monkeypatch):
+    written(tmp_path, {"a.py": [("first", 80), ("huge", 600)]})
+    hits_in(tmp_path, 24, 10)
+    monkeypatch.setenv("READDEF_MAX_CHARS", "10000")
+    _, out = answer("first", "huge", "a.py", cwd=tmp_path, pattern=["-e", "send", "lib"])
+    assert [h.startswith("a.py:") for h in headers(out)] == [True, True], headers(out)
+    assert len(out) <= 10_000 and "read next: a.py:" in out, (len(out), out[-600:])
+
+
+def test_a_name_with_a_line_printed_beside_another_one_is_not_said_to_be_missed(tmp_path, monkeypatch):
+    written(tmp_path, {"b.py": [("mid", 10), ("big", 100)]})
+    _, out = capped("mid", "big", "b.py:20", "b.py", cwd=tmp_path, cap=3000, monkeypatch=monkeypatch)
+    assert "20:" in out and "read next: " in out and "not printed: big" not in out, out[-600:]
+
+
+def test_a_test_file_given_by_its_name_ranks_as_source(tmp_path, monkeypatch):
+    written(tmp_path, {"src/a.py": [("load", 5)], "src/b.py": [("load", 175)], "tests/test_a.py": [("load", 15)]})
+    _, out = capped("load", "src/*.py", "tests/test_a.py", cwd=tmp_path, cap=10_000, monkeypatch=monkeypatch)
+    assert "tests/test_a.py:1-15" in headers(out), out[-300:]
+
+
+def test_of_two_ranges_the_one_asked_first_keeps_its_place(tmp_path, monkeypatch):
+    written(tmp_path, {"a.py": [("one", 170)], "b.py": [("two", 170)]})
+    _, out = capped("b.py:1-170", "a.py:1-170", cwd=tmp_path, cap=10_000, monkeypatch=monkeypatch)
+    assert "b.py:1-170" in headers(out), headers(out)
+
+
+def test_what_is_read_next_is_named_in_the_order_asked(tmp_path, monkeypatch):
+    written(tmp_path, {"a.py": [("first", 175), ("big", 100), ("small", 17)]})
+    _, out = capped("first,big,small", "a.py", cwd=tmp_path, cap=10_000, monkeypatch=monkeypatch)
+    assert out.endswith("; not printed: big, small; read next: a.py:176-275,276-292\n"), out[-200:]
+
+
+def calls_send(folder, count, deep="lib"):
+    """`count` files in `folder`/`deep`, each a short function that calls send()."""
+    (folder / deep).mkdir(parents=True)
+    for n in range(count):
+        (folder / deep / f"handler_{n:03}.py").write_text(f"def hit{n}():\n    send()\n    b = 1\n")
+
+
+@pytest.mark.parametrize("cap", [5000, 10_000])
+def test_places_of_unasked_hits_take_no_room_from_a_block_that_is_cut(tmp_path, monkeypatch, cap):
+    deep = "packages/service/handlers/notifications"
+    source = written(tmp_path, {"a.py": [("first", cap // 70), ("huge", 600)]})["a.py"]
+    calls_send(tmp_path, cap // 250, deep)
+    monkeypatch.setenv("READDEF_MAX_CHARS", str(cap))
+    _, out = answer("first", "huge", "a.py", cwd=tmp_path, pattern=["-e", "send", "packages"])
+    assert len(out) <= cap and block("a.py", source, 1, cap // 70) in out, (len(out), out[-600:])
+    # The block that is cut has all but the little that the last line takes.
+    assert len(out) > cap - 200 and "handler_" not in out and "(and " in out, (len(out), out[-600:])
+
+
+@pytest.mark.parametrize("files", [1, 150])
+def test_unasked_hit_lines_take_no_room_from_a_block_that_is_cut(tmp_path, files):
+    written(tmp_path, {"a.py": [("small", 5), ("huge", 600)]})
+    (tmp_path / "lib").mkdir()
+    for n in range(files):
+        (tmp_path / f"lib/f{n:03}.py").write_text("send()\n" * (160 if files == 1 else 2))
+    _, out = answer("small", "huge", "a.py", cwd=tmp_path, pattern=["-e", "send", "lib", "--names"])
+    assert 23_500 < len(out) <= 24_000 and headers(out) == ["a.py:1-5", headers(out)[1]], (len(out), out[-600:])
+    assert "read next: a.py:" in out and "hit lines not printed" in out, out[-600:]
+
+
+def test_unasked_hit_lines_get_the_room_that_the_blocks_asked_leave(tmp_path):
+    source = written(tmp_path, {"a.py": [("big", 430)]})["a.py"]
+    (tmp_path / "x.py").write_text("send()\n" * 400)
+    _, out = answer("big", "a.py", cwd=tmp_path, pattern=["-e", "send", "x.py", "--names"])
+    assert block("a.py", source, 1, 430) in out and "x.py:1:send()" in out and len(out) <= 24_000, (
+        len(out),
+        out[-600:],
+    )
+
+
+def test_the_places_of_unasked_hits_give_way_to_a_block_asked_that_fits_without_them(tmp_path, monkeypatch):
+    # Without that, `small` takes the room of `big`, which was asked first.
+    deep = "packages/service/handlers/notifications"
+    source = written(tmp_path, {"a.py": [("big", 158), ("small", 10)]})["a.py"]
+    calls_send(tmp_path, 24, deep)
+    monkeypatch.setenv("READDEF_MAX_CHARS", "9000")
+    _, out = answer("big", "small", "a.py", cwd=tmp_path, pattern=["-e", "send", "packages"])
+    assert block("a.py", source, 1, 158) in out and len(out) <= 9000, (len(out), out[-900:])
+
+
+def test_a_name_that_two_requests_found_is_not_said_to_be_missed(tmp_path):
+    (tmp_path / "a.py").write_text("class C:\n    def load(self):\n" + "        a = 1\n" * 9)
+    written(tmp_path, {"b.py": [("load", 900)], "c.py": [("mid", 100)]})
+    _, out = answer("C.load", "load", "mid", "a.py", "b.py", "c.py", cwd=tmp_path)
+    assert "read next: b.py:" in out and "not printed: load" not in out, out[-300:]
+
+
+def test_the_block_that_is_cut_is_the_next_one_to_take_room(tmp_path, monkeypatch):
+    written(tmp_path, {"a.py": [("first", 5)], "tests/test_a.py": [("slow", 300)], "src/b.py": [("load", 300)]})
+    args = "first", "slow", "load", "a.py", "tests/*.py", "src/*.py"
+    _, out = capped(*args, cwd=tmp_path, cap=10_000, monkeypatch=monkeypatch)
+    assert headers(out)[1].startswith("src/b.py:1-") and "not printed: slow;" in out, out[-600:]
+
+
+@pytest.mark.parametrize("hit", ["send()\n", "def hit():\n    send()\n"], ids=["hit line", "block"])
+@pytest.mark.parametrize(
+    ("cap", "small"),
+    [(None, 5), (None, 60), (None, 150), (None, 250), (None, 300), (5000, 5), (5000, 150), (12000, 60), (12000, 250)],
+)
+def test_the_lines_around_get_only_the_room_left_beside_a_cut_block(tmp_path, monkeypatch, cap, small, hit):
+    line = "    v = '%s'\n" % ("x" * 60)
+    (tmp_path / "a.py").write_text("def small():\n" + line * (small - 1) + "def fa():\n" + line * 499)
+    names = []
+    for n in range(5):
+        (tmp_path / f"f{n}.py").write_text(f"def long{n}():\n" + line * 999)
+        names.append(f"f{n}.py:500")
+    (tmp_path / "x.py").write_text(hit)
+    if cap:
+        monkeypatch.setenv("READDEF_MAX_CHARS", str(cap))
+    _, out = answer("small", "fa", "a.py", *names, cwd=tmp_path, pattern=["-e", "send", "x.py"])
+    assert len(out) <= (cap or 29_000), len(out)
+    if cut := re.search(r"== a\.py:%d-(\d+)\n" % (small + 1), out):
+        assert int(cut[1]) - small >= 10, out[:200]
+
+
+def test_a_limit_that_is_set_holds_beside_lines_asked_of_many_files(tmp_path, monkeypatch):
+    line = "    v = '%s'\n" % ("x" * 20)
+    (tmp_path / "a.py").write_text("def small():\n" + line * 67 + "def fa():\n" + line * 101)
+    names = []
+    for n in range(40):
+        (tmp_path / f"f{n}.py").write_text(f"def long{n}():\n" + line * 999)
+        names.append(f"f{n}.py:500")
+    for cap in (2000, 8000):
+        monkeypatch.setenv("READDEF_MAX_CHARS", str(cap))
+        _, out = answer("small", "a.py", *names, cwd=tmp_path)
+        assert len(out) <= cap, (cap, len(out))
+
+
+@pytest.mark.parametrize("whole", ["one.py", "one.py:1-", "one.py:1-400"])
+def test_a_file_asked_for_keeps_its_lines_before_unasked_hits(tmp_path, whole):
+    source = "def one():\n" + "".join(f"    a{n} = '{'x' * 30}'\n" for n in range(399))
+    (tmp_path / "one.py").write_text(source)
+    (tmp_path / "x.py").write_text("send()\n" * 2000)
+    _, out = answer(whole, cwd=tmp_path, pattern=["-e", "send", "x.py", "--names"])
+    assert block("one.py", source, 1, 400) in out, (len(out), out[-600:])
+
+
+def test_a_block_that_replaces_another_keeps_the_names_of_both():
+    call = core().Call()
+    old, new = ("a.py", 1, 9), ("a.py", 1, 3)
+    call.asked_by = {(os.path.realpath("a.py"), 1, 9): ("load",), (os.path.realpath("a.py"), 1, 3): ("save",)}
+    call.moved(old, new)
+    assert call.asked_by == {(os.path.realpath("a.py"), 1, 3): ("save", "load")}
+
+
+@pytest.mark.parametrize(
+    ("body", "count", "more"),
+    [
+        (199, 7, ["f6.py:35-112"]),
+        (199, 36, ["f6.py:35-112"]),
+        (199, 20, ["f0.py:20-40", "f1.py:20-40"]),
+        (999, 36, ["f6.py:35-112"]),
+    ],
+)
+def test_a_limit_that_is_set_holds_when_the_lines_to_read_next_are_split(tmp_path, monkeypatch, body, count, more):
+    line = "    v = '%s'\n" % ("x" * 20)
+    for n in range(count):
+        (tmp_path / f"f{n}.py").write_text(f"def long{n}():\n" + line * body)
+    names = [f"f{n}.py:{min(500, body // 2)}" for n in range(count)]
+    for cap in (1000, 1100, 1200, 1300, 1500, 2000, 2200, 2400, 3000, 5000):
+        monkeypatch.setenv("READDEF_MAX_CHARS", str(cap))
+        _, out = answer(*names, *more, cwd=tmp_path)
+        assert len(out) <= cap, (cap, len(out))
+
+
+def test_a_limit_that_is_set_holds_beside_hit_lines_and_many_lines_asked_of_long_functions(tmp_path, monkeypatch):
+    names = []
+    for n in range(97):
+        (tmp_path / f"f{n}.py").write_text(f"def long{n}():\n" + "    v = 'x'\n" * 999)
+        names.append(f"f{n}.py:99")
+    (tmp_path / "hits.py").write_text("".join(f"def h{n}():\n    send()\n" for n in range(200)))
+    for cap in (1000, 2000, 3500, 6000):
+        monkeypatch.setenv("READDEF_MAX_CHARS", str(cap))
+        _, out = answer(*names, cwd=tmp_path, pattern=["-e", "send", "hits.py", "--names"])
+        assert len(out) <= cap, (cap, len(out))
+
+
+def test_two_whole_blocks_leave_room_for_the_line_about_lines_asked_of_many_files(tmp_path):
+    line = "    v = '%s'\n" % ("x" * 60)
+    (tmp_path / "a.py").write_text("def small():\n" + line * 67 + "def fa():\n" + line * 307)
+    names = []
+    for n in range(12):
+        (tmp_path / f"f{n}.py").write_text(f"def long{n}():\n" + line * 999)
+        names.append(f"f{n}.py:500")
+    _, out = answer("small", "fa", "nothing_here", "a.py", *names, cwd=tmp_path)
+    assert len(out) <= 29_000
+
+
+def test_the_note_of_replaced_characters_says_nothing_of_a_block_cut_before_its_line(tmp_path, monkeypatch):
+    lines = [b"# Title", *(b"text %d " % n + b"x" * 20 for n in range(2, 202))]
+    for n in (6, 7, 8, 193):
+        lines[n - 1] = b"bad \xe9 " + b"y" * 20
+    (tmp_path / "a.md").write_bytes(b"\n".join(lines) + b"\n")
+    _, out = capped("a.md:100", cwd=tmp_path, cap=1200, monkeypatch=monkeypatch)
+    assert "\n100:" in out, out
+    assert "not UTF-8" not in out, out
+
+
+def test_lines_asked_of_long_functions_take_no_hit_line_while_there_is_room_past_the_limit(tmp_path):
+    for n in range(3):
+        (tmp_path / f"f{n}.py").write_text(f"def long{n}():\n" + f"    v = '{'x' * 60}'\n" * 999)
+    (tmp_path / "hits.py").write_text("".join(f"def hh{n}():\n    send(1234)\n" for n in range(350)))
+    asked = [f"f{n}.py:500" for n in range(3)]
+    _, out = answer(*asked, cwd=tmp_path, pattern=["-e", "send", "hits.py", "--names"])
+    assert out.count("send(1234)\n") == 350, out[-900:]
+    assert out.count("\n500:") == 3
+    assert len(out) <= 29_000
+
+
+def numbered_files(folder, *numbers):
+    """f<n>.py for each n: a function of 3 to 400 lines and a short one that calls send(), and hits.py of many."""
+    for n in numbers:
+        body = [3, 12, 40, 90, 199, 400][n % 6]
+        line = f"    v = '{'x' * [8, 30, 70][n % 3]}'\n"
+        (folder / f"f{n}.py").write_text(
+            "# c\n" * (n % 4) + f"def fn{n}():\n" + line * body + f"def g{n}():\n    send()\n"
+        )
+    (folder / "hits.py").write_text("".join(f"def h{n}():\n    send()\n" for n in range(100)))
+
+
+@pytest.mark.parametrize(
+    ("args", "cap", "pattern"),
+    [
+        # A block cut to one line beside whole ones.
+        (["f19.py:1", "f1.py:12-15", "f20.py:41-61"], 1100, ["-e", "send", "hits.py", "--names"]),
+        # The words around the places that the last line names.
+        (["f31.py:3", "f32.py:25", "f13.py:4"], 5000, ["-e", "send", "hits.py"]),
+        (["f1.py:8", "f32.py:6-9"], 1200, ["-e", "send", "hits.py"]),
+    ],
+)
+def test_a_limit_that_is_set_holds_for_ranges_beside_a_pattern(tmp_path, monkeypatch, args, cap, pattern):
+    numbered_files(tmp_path, 1, 13, 19, 20, 31, 32)
+    monkeypatch.setenv("READDEF_MAX_CHARS", str(cap))
+    _, out = answer(*args, cwd=tmp_path, pattern=pattern)
+    assert len(out) <= cap, (len(out), out[-900:])

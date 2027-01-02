@@ -20,6 +20,10 @@ uv run pytest -n auto
 Most tests call `dispatch()` of `src/readdef_core.py` in their own process; what needs a process of its own runs
 `src/readdef` or the server as a user does. Both use the `ast-grep` of the environment and the `rg` of the system.
 
+Each `src/readdef_*.py` but the server and the installed commands ends with a digest of all of them, and a file of
+another version is refused. After a change in one of them or in the server, write it again
+with `uv run python tests/stamp.py`.
+
 For a change that must print what the code before it did, compare the two with
 `uv run python tests/same.py REVISION`; its docstring says what is compared.
 
@@ -35,8 +39,9 @@ Open an issue first for a larger change. A change in behaviour has a test of the
 
 ## Add a language
 
-A language can also be a [plug-in file](docs/languages.md#plug-ins), with no change to readdef. A built-in one is all in
-[`src/readdef_core.py`](src/readdef_core.py).
+A language can also be a [plug-in file](docs/languages.md#plug-ins), with no change to readdef. A built-in one is in
+[`src/readdef_source.py`](src/readdef_source.py) (reading source text) and
+[`src/readdef_rules.py`](src/readdef_rules.py) (`BY_NAME_FIELD` and `rules()`).
 
 1. Add its suffixes to `EXTENSIONS`, under ast-grep's name for the language, and remove them from `UNREAD`.
 2. Add the node kinds that define a name: to `BY_NAME_FIELD` when the grammar has a `name` field, else a rule of its

@@ -415,4 +415,5 @@ def test_a_named_file_with_a_line_break_in_its_name_is_reported_as_any_other(tmp
     if code == 0:
         assert done.stdout.endswith(f"{file}:1-2\n1:void plain() LOCKS(mu) {{\n2:}}\n")
     else:
-        assert done.stdout == why.replace(file, path) + "readdef: not found: plain\n"
+        said = why.replace(file, core().one_line_name(path))
+        assert done.stdout == said + "readdef: not found: plain\n"

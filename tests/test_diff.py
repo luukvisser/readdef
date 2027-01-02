@@ -315,12 +315,13 @@ def test_the_folder_note_counts_files_that_could_define(repo):
 
 
 @needs_scripts
-def test_a_partial_clone_fetches_nothing_without_the_lazy_fetch_setting(repo, tmp_path):
+def test_a_partial_clone_fetches_nothing_without_the_lazy_fetch_setting(repo, tmp_path, monkeypatch):
     git(repo, "config", "uploadpack.allowFilter", "true")
     clone = tmp_path / "clone"
     git(tmp_path, "clone", "-q", "--filter=blob:none", "--no-checkout", repo.as_uri(), str(clone))
     module = core()
-    del module.GIT_SETTINGS["GIT_NO_LAZY_FETCH"]  # as a git that does not know it
+    # As a git that does not know it.
+    monkeypatch.delitem(module.GIT_SETTINGS, "GIT_NO_LAZY_FETCH")
     with contextlib.chdir(clone):
         blob, error = module.git_blob("HEAD", "c.toml")
     assert blob is None and error, (blob, error)
@@ -436,10 +437,10 @@ def test_many_definitions_of_one_name_are_paired_with_few_comparisons(monkeypatc
         compared.append(1)
         return min(*spans)
 
-    monkeypatch.setattr(module, "min", spy, raising=False)
+    monkeypatch.setattr(sys.modules["readdef_compare"], "min", spy, raising=False)
     # One hunk that rewrites the whole file: every old definition overlaps every new one.
     paired = module.paired_defs(named, named, headers, [(1, 2 * count, 1, 2 * count)])
-    assert len(paired) == count and len(compared) <= (2 * module.PAIR_NEAR + 1) * count
+    assert len(paired) == count and 0 < len(compared) <= (2 * module.PAIR_NEAR + 1) * count
 
 
 def changed_in(folder, files):

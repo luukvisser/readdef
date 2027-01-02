@@ -53,6 +53,8 @@ import time
 from collections.abc import Callable, Generator
 from types import ModuleType
 
+# The digest of readdef_text.BUILD, written by tests/stamp.py: readdef_core refuses a server of another one.
+BUILD = "4d157cd6681ee167"
 VERSIONS = ("2024-11-05", "2025-03-26", "2025-06-18", "2025-11-25")
 TIMEOUT_S = 60.0
 LONGEST_S = 2_000_000.0  # poll() takes its timeout in milliseconds as a C int
@@ -225,16 +227,59 @@ def call_name(value: str) -> str:
     return m[1] if m else value
 
 
+# The modules of the core that it imports only for the calls that need them.
+WHEN_NEEDED: tuple[str, ...] = (
+    "readdef_callers",
+    "readdef_compare",
+    "readdef_conditions",
+    "readdef_diff",
+    "readdef_outline",
+    "readdef_pattern",
+    "readdef_plugins",
+)
+NOT_OF_THE_CORE = ("readdef_mcp", "readdef_start")
+
+
+def _loaded() -> list[str]:
+    """The modules of the core that are imported."""
+    return [name for name in sys.modules if name.startswith("readdef_") and name not in NOT_OF_THE_CORE]
+
+
+@contextlib.contextmanager
+def _whole_modules() -> Generator[None]:
+    """Around imports of modules of the core: an ImportError when one of them is cut off, and after a failure none of
+    them stays imported, so that the next call reads all of them again.
+    """
+
+    def whole() -> None:
+        built = getattr(sys.modules.get("readdef_text"), "BUILT", ())
+        for name in _loaded():
+            if name not in built:
+                raise ImportError(f"{sys.modules[name].__file__} is cut off", name=name)
+
+    try:
+        try:
+            yield
+        except Exception:
+            whole()  # a cut module can fail another's import in any way: it is named while it is still there
+            raise
+        whole()
+    except BaseException:
+        for name in _loaded():
+            del sys.modules[name]
+        raise
+
+
 def core_module() -> ModuleType:
     """readdef_core of the file beside this one."""
     if FOLDER not in sys.path:
         # As in the start file readdef: before the installed packages, after the modules of Python's.
         sys.path.insert(next((i for i, p in enumerate(sys.path) if p.endswith("-packages")), len(sys.path)), FOLDER)
-    import readdef_core  # noqa: PLC0415 - here: only when a call or the stay-alive backend needs it
+    with _whole_modules():
+        import readdef_core  # noqa: PLC0415 - here: only when a call or the stay-alive backend needs it
 
-    if not getattr(readdef_core, "LOADED", False):
-        del sys.modules["readdef_core"]  # read again by the next call
-        raise ImportError(f"{readdef_core.__file__} is cut off")
+        if not getattr(readdef_core, "LOADED", False):
+            raise ImportError(f"{readdef_core.__file__} is cut off", name="readdef_core")
     return readdef_core
 
 
@@ -557,15 +602,15 @@ def check(args: object) -> dict[str, object]:
     return {"argv": first, **then}
 
 
-# The modules a forked worker would otherwise import lazily during a call: every module readdef_core imports
-# inside a function — re-derive with: grep -nE '^[[:space:]]+(import|from)[[:space:]]' src/readdef_core.py |
-# grep -vE '^[0-9]+:(import|from)[[:space:]]' (resource sits in a module-level platform if, so the core import
-# itself loads it) — plus this file's own on the worker's paths (ctypes in _death_signal, traceback
-# in _work's crash path). Their own imports come along: glob with
-# pathlib, struct with ctypes, heapq with difflib, random and weakref with tempfile. math already sits at this
-# file's top; it is listed to keep the list identical to readdef_core's. _preload imports them in the parent,
-# once, before readdef_core, so a worker never pays an import during a call;
-# test_a_forked_call_imports_no_new_module fails when a call of any kind still imports one.
+# The modules a forked worker would otherwise import lazily during a call: every module that a module of the core
+# imports inside a function — re-derive with: grep -hE '^[[:space:]]+(import|from)[[:space:]]'
+# $(ls src/readdef_*.py | grep -vE '_(mcp|start)\.py') | grep -v readdef_
+# (resource sits in a module-level platform if, so the core import itself loads it) — plus this file's own on the
+# worker's paths (ctypes in _death_signal, traceback in _work's crash path). Their own imports come along: glob with
+# pathlib, struct with ctypes, heapq with difflib, random and weakref with tempfile. math already sits at this file's
+# top; it is listed to keep the list identical to the core's. _preload imports them in the parent, once, before the
+# core, so a worker never pays an import during a call; test_a_forked_call_imports_no_new_module fails when a call of
+# any kind still imports one.
 LAZY_IMPORTS = (
     "pathlib",
     "ctypes",
@@ -581,13 +626,17 @@ LAZY_IMPORTS = (
 )
 
 
-def _core_stamp() -> tuple[int, ...] | None:
-    """What tells whether the file of the core was replaced; None when it is gone."""
+def _core_stamp() -> tuple[object, ...] | None:
+    """What tells whether a file of the core was replaced; None when the core is gone."""
     try:
-        found = os.stat(os.path.join(FOLDER, "readdef_core.py"))
+        names = os.listdir(FOLDER)
+        if "readdef_core.py" not in names:
+            return None
+        ours = [name for name in sorted(names) if name.startswith("readdef_") and name.endswith(".py")]
+        found = [(name, os.stat(os.path.join(FOLDER, name))) for name in ours if name[:-3] not in NOT_OF_THE_CORE]
     except OSError:
         return None
-    return found.st_dev, found.st_ino, found.st_size, found.st_mtime_ns
+    return tuple((name, s.st_dev, s.st_ino, s.st_size, s.st_mtime_ns) for name, s in found)
 
 
 STARTED_STAMP = _core_stamp()  # taken before the core is imported, so that no replacement is missed
@@ -607,7 +656,8 @@ def select_backend() -> ModuleType | None:
 
 
 def _preload() -> ModuleType:
-    """Import readdef_core beside this file and compile its lazy regexes, once, in the parent.
+    """Import the core beside this file, also the modules that only some calls need, and compile its lazy regexes,
+    once, in the parent.
 
     A worker is forked from this state: it starts each call with the imports and the compiled patterns already
     there, and what a call changes in its own copy of the module's globals dies with the worker. LAZY_IMPORTS goes
@@ -618,9 +668,13 @@ def _preload() -> ModuleType:
         with contextlib.suppress(Exception):
             importlib.import_module(name)
     readdef_core = core_module()
-    for value in vars(readdef_core).values():
-        if type(value) is readdef_core.Lazy:
-            value.pattern  # noqa: B018 - the access compiles the pattern, which re's cache and the instance keep
+    with _whole_modules():
+        for name in WHEN_NEEDED:
+            importlib.import_module(name)
+    for module in _loaded():
+        for value in list(vars(sys.modules[module]).values()):
+            if type(value) is readdef_core.Lazy:
+                value.pattern  # noqa: B018 - the access compiles the pattern, which re's cache and the instance keep
     return readdef_core
 
 
@@ -1177,8 +1231,19 @@ def child(server: int) -> None:
     # As cli() sets stdout: UTF-8 with LF line ends, as the server reads it.
     if isinstance(sys.stderr, io.TextIOWrapper):
         sys.stderr.reconfigure(encoding="utf-8", errors="backslashreplace", newline="\n")
-    core = core_module()
-    core.cli(core.Request(**words))
+
+    try:
+        from readdef_text import refusing  # noqa: PLC0415 - found by CHILD's sys.path
+    except Exception as e:
+        from readdef_start import incomplete_text  # noqa: PLC0415 - only on this path
+
+        incomplete_text(e)
+
+    def call() -> None:
+        core = core_module()
+        core.cli(core.Request(**words))
+
+    refusing(call, os.path.realpath(__file__))
 
 
 def _kill_trees(procs: list[subprocess.Popen]) -> list[subprocess.Popen]:

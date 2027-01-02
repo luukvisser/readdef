@@ -1532,7 +1532,7 @@ def test_a_line_or_range_in_names_is_read_as_a_location(client):
 def test_a_server_without_a_core_beside_it_says_so(tree, tmp_path):
     lone = tmp_path / "lone"
     lone.mkdir()
-    for name in ("readdef_mcp.py", "readdef_start.py"):
+    for name in ("readdef_mcp.py", "readdef_start.py", "readdef_text.py"):
         shutil.copy(ROOT / "src" / name, lone)
     (lone / "readdef_core.py").write_text("raise ImportError('no core here')\n")
     command = lone / "readdef-mcp"

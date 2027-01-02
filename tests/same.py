@@ -2,11 +2,12 @@
 
 OLD and NEW are each a folder with the sources (a checkout or its src/) or else a git revision of this repository; NEW
 is the working tree unless given. Each call below runs with both on the same input files: tests/fixtures and FILES.
-Compared are stdout, stderr, the exit status (MCP: the reply's text and isError, and the server's) and how often rg and
-ast-grep were started. A call whose result differs between two runs of OLD is named and not compared. NEW also makes
-the calls of the command line in one process, one after the other, where each must say what it says alone. Exit 1 when a
-call differs, 2 when the comparison cannot run. Needs rg and ast-grep on PATH; `uv run` gives the locked ast-grep.
-Where a shell script is no program (Windows), the MCP calls and the start counts are left out.
+Compared are stdout, stderr, the exit status (MCP: the reply's text and isError, and the server's), how often rg and
+ast-grep were started, and each start of git with its arguments, folder and GIT_ variables. A call whose result differs
+between two runs of OLD is named and not compared. NEW also makes the calls of the command line in one process, one
+after the other, where each must say what it says alone. Exit 1 when a call differs, 2 when the comparison cannot run.
+Needs rg and ast-grep on PATH; `uv run` gives the locked ast-grep. Where a shell script is no program (Windows), the MCP
+calls and the start counts are left out.
 """
 
 import argparse
@@ -97,6 +98,92 @@ FILES: dict[str, str | bytes] = {
 }
 # what the working tree of repo/ holds in the place of the commit
 CHANGED = {"repo/sub/a.py": "def versioned():\n    return 2\n"}
+
+# The repository beside the input folder, for diffs: path -> content in its first commit, in its second, and in its
+# working tree. None: no such file. mod/ is a repository in it, which the commits hold as a submodule.
+HISTORY: dict[str, tuple] = {
+    "a.py": (
+        "def one():\n    return 1\n\n\ndef two():\n    return 2\n",
+        "def one():\n    return 11\n\n\ndef two():\n    return 2\n",
+        "def one():\n    return 11\n\n\ndef two():\n    return 22\n",
+    ),
+    "src/old_name.py": ("def kept():\n" + "    pass\n" * 20, None, None),
+    "src/moved.py": (
+        None,
+        "def kept():\n" + "    pass\n" * 19 + "    return 0\n",
+        "def kept():\n" + "    pass\n" * 19 + "    return 5\n",
+    ),
+    "src/gone.py": ("def gone():\n    pass\n", None, None),
+    "docs/notes.md": (
+        "# Notes\n\n## One\n\ntext\n",
+        "# Notes\n\n## One\n\nmore text\n",
+        "# Notes\n\n## One\n\nmore text\n",
+    ),
+    "bin.dat": (b"\0\1", b"\0\2", b"\0\2"),
+    "locked.py": ("def locked():\n    return 1\n", "def locked():\n    return 1\n", "def locked():\n    return 2\n"),
+    "w.py": ("def encoded():\n    return 1\n", "def encoded():\n    return 1\n", "def encoded():\n    return 3\n"),
+    "f.txt": ("filtered\n", "filtered twice\n", "filtered thrice\n"),
+    "unindexed.py": ("def dropped():\n    pass\n", "def dropped():\n    pass\n", "def dropped():\n    pass\n"),
+    "assumed.py": ("def assumed():\n    pass\n", "def assumed():\n    pass\n", "def assumed():\n    return 1\n"),
+    ".gitattributes": ("*.txt filter=shout\nw.py working-tree-encoding=latin1\n",) * 3,
+    "new.py": (None, None, "def untracked():\n    pass\n"),
+}
+# one call of readdef per line, made in hist/
+DIFFS = """
+--outline HEAD~1..HEAD
+--outline HEAD~1..
+--outline HEAD..
+--outline HEAD..HEAD
+--outline --names HEAD~1..HEAD
+--outline --signatures HEAD~1..
+--outline HEAD~1..HEAD a.py
+--outline HEAD~1.. a.py src/gone.py docs
+--outline HEAD~1.. 'src/*.py'
+--outline HEAD~1..HEAD src/moved.py
+--outline HEAD~1..HEAD src/old_name.py
+--outline HEAD~1..HEAD HEAD:a.py
+--outline HEAD~1..HEAD HEAD~1:src/gone.py
+--outline HEAD~1..HEAD HEAD~1:./a.py
+--outline HEAD~2..HEAD HEAD~1:a.py
+--outline HEAD~1..HEAD nosuchrev:a.py
+--outline HEAD~1..HEAD nosuch.py
+--outline HEAD~1..HEAD ../tree
+--outline HEAD~1..HEAD -x
+--outline HEAD~1..HEAD from:src/moved.py
+--outline HEAD~1.. 'from:#2'
+--outline HEAD~1.. 'from:#99'
+--outline HEAD~1.. from:c.py
+--outline HEAD~1.. from:zz.py
+--outline HEAD~1.. from:../x
+--outline HEAD~1.. from:a.py from:w.py
+--outline HEAD~1.. mod
+--outline HEAD~1.. mod/inner.py
+--outline HEAD~1..HEAD mod/inner.py
+--outline HEAD.. locked.py
+--outline nosuchrev..HEAD
+--outline HEAD..nosuchrev
+--outline HEAD@{99}..
+--outline HEAD...HEAD~1
+--outline -x..HEAD
+--outline HEAD~1:a.py..HEAD
+HEAD~1:a.py
+HEAD:src
+HEAD:nosuch.py
+HEAD~1:mod/inner.py
+HEAD@{99}:a.py
+one HEAD~1:a.py
+"""
+# calls made in hist/ that are repeated under each of LIMITS
+LIMITED_DIFFS = ("--outline HEAD~1..", "--outline HEAD~1..HEAD src a.py")
+DIFFS_MCP = """
+{"outline": ["HEAD~1..HEAD"]}
+{"outline": ["HEAD~1.."], "paths": ["src", "docs", "a.py"]}
+{"outline": ["HEAD~1..HEAD"], "paths": ["src", "../tree/proj"]}
+{"outline": ["HEAD~1.."], "paths": ["locked.py", "mod"]}
+{"names": ["one"], "outline": ["HEAD~1..HEAD"], "paths": ["a.py", "src"]}
+{"locations": ["HEAD~1:a.py:1-2"]}
+{"names": ["kept"], "paths": ["HEAD:src/moved.py"]}
+"""
 
 # One call per line, as a shell splits it. Before it, `cd DIR && ` runs it in that folder, which is how REF:path finds
 # the repository of repo/, and READDEF_NAME=value sets that variable.
@@ -312,6 +399,9 @@ HEAD:repo/sub/a.py
 --outline long/wide.py:60-80
 --outline long/wide.py:-10
 --outline fixtures
+--outline HEAD..
+cd repo && --outline HEAD..
+cd repo/sub && --outline HEAD.. a.py
 --outline many
 --outline docs/CHANGELOG.md
 --outline odd
@@ -505,7 +595,7 @@ class Result(NamedTuple):
     stdout: str
     stderr: str
     status: str
-    starts: str  # of rg and ast-grep
+    starts: str  # how often rg and ast-grep, then a line for each git
 
 
 class Call(NamedTuple):
@@ -520,6 +610,10 @@ def all_calls(mcp: bool) -> list[Call]:
     cli: list[str] = [line for line in CLI.splitlines() if line]
     cli += ["READDEF_MAX_CHARS=%d %s" % (limit, line) for limit in LIMITS for line in LIMITED]
     served = [line for line in MCP.splitlines() if line] if mcp else []
+    there = "cd ../hist && "
+    cli += [there + line for line in DIFFS.splitlines() if line]
+    cli += [there + "READDEF_MAX_CHARS=%d %s" % (limit, line) for limit in LIMITS for line in LIMITED_DIFFS]
+    served += [there + line for line in DIFFS_MCP.splitlines() if line] if mcp else []
     return [Call(False, line) for line in ["", *cli]] + [Call(True, line) for line in served]
 
 
@@ -554,6 +648,39 @@ def side(spec: str, folder: pathlib.Path) -> pathlib.Path:
     return folder
 
 
+def commit(repo: pathlib.Path, env: dict[str, str]) -> None:
+    git("add", "-A", cwd=repo, env=env)
+    git("-c", "user.name=same", "-c", "user.email=same@invalid", "commit", "-qm", "input", cwd=repo, env=env)
+
+
+def history(hist: pathlib.Path, env: dict[str, str]) -> None:
+    """The repository HISTORY: two commits, and a working tree with changes, an untracked file, one that cannot be
+    read, one the index has dropped, one it takes as unchanged, and a filter that the repository's config names.
+    """
+    mod = hist / "mod"
+    mod.mkdir(parents=True)
+    git("init", "-q", cwd=hist, env=env)
+    git("init", "-q", cwd=mod, env=env)
+    for stage in range(3):
+        if stage < 2:
+            (mod / "inner.py").write_text("def inner():\n    return %d\n" % stage)
+            commit(mod, env)
+        for name, contents in HISTORY.items():
+            path, content = hist / name, contents[stage]
+            if content is None:
+                path.unlink(missing_ok=True)
+            else:
+                path.parent.mkdir(exist_ok=True)
+                path.write_bytes(content.encode() if isinstance(content, str) else content)
+        if stage < 2:
+            commit(hist, env)
+    git("rm", "-q", "--cached", "unindexed.py", cwd=hist, env=env)
+    git("update-index", "--assume-unchanged", "assumed.py", cwd=hist, env=env)
+    git("config", "filter.shout.clean", "tr a-z A-Z", cwd=hist, env=env)
+    git("config", "filter.shout.required", "true", cwd=hist, env=env)
+    (hist / "locked.py").chmod(0)
+
+
 def input_files(tree: pathlib.Path, env: dict[str, str]) -> None:
     shutil.copytree(ROOT / "tests" / "fixtures", tree / "fixtures")
     for name, content in FILES.items():
@@ -562,10 +689,11 @@ def input_files(tree: pathlib.Path, env: dict[str, str]) -> None:
     if shutil.which("git"):
         repo = tree / "repo"
         git("init", "-q", cwd=repo, env=env)
-        git("add", "-A", cwd=repo, env=env)
-        git("-c", "user.name=same", "-c", "user.email=same@invalid", "commit", "-qm", "input", cwd=repo, env=env)
+        commit(repo, env)
+        history(tree.parent / "hist", env)
     else:
-        print("same.py: no git: the REF:path calls compare only what is said without it")
+        (tree.parent / "hist").mkdir()
+        print("same.py: no git: the REF:path and diff calls compare only what is said without it")
     for name, content in CHANGED.items():
         (tree / name).write_bytes(content.encode())
 
@@ -589,6 +717,13 @@ class Runner:
             for tool in ("rg", "ast-grep"):
                 real = shlex.quote(str(shutil.which(tool)))
                 script(box / "shims" / tool, f'echo {tool} >> "$SAME_STARTS"', f'exec {real} "$@"')
+            if found := shutil.which("git"):
+                said = "printf git; printf ' [%s]' \"$@\"; printf ' in %s with' \"$(pwd -P)\""
+                variables = (
+                    "env | grep -E '^(GIT_|LC_ALL=|READDEF_EMPTY=|READDEF_FALSE=)' | LC_ALL=C sort | tr '\\n' ' '"
+                )
+                record = '{ %s; %s; echo; } >> "$SAME_GIT"' % (said, variables)
+                script(box / "shims" / "git", record, f'exec {shlex.quote(found)} "$@"')
             self.env["PATH"] = str(box / "shims") + os.pathsep + self.env.get("PATH", os.defpath)
 
     def asked(self, call: Call) -> tuple[str, pathlib.Path, dict[str, str]]:
@@ -607,7 +742,7 @@ class Runner:
         asked = [self.asked(call) for call in calls]
         done = subprocess.run(
             [sys.executable, "-I", "-c", ONE_PROCESS, str(of / "src")],
-            env=self.env | {"SAME_STARTS": os.devnull},
+            env=self.env | {"SAME_STARTS": os.devnull, "SAME_GIT": os.devnull},
             input=json.dumps([(shlex.split(line), str(folder), settings) for line, folder, settings in asked]).encode(),
             capture_output=True,
             timeout=900,
@@ -622,6 +757,8 @@ class Runner:
         line, folder, settings = self.asked(call)
         handle, log = tempfile.mkstemp(dir=self.box / "logs")
         os.close(handle)
+        git_log = pathlib.Path(log + ".git")
+        git_log.touch()
         stdin = None
         if call.mcp:
             command = [sys.executable, "-I", "-c", SERVE, str(of / "src"), str(of / "bin" / "readdef")]
@@ -637,7 +774,7 @@ class Runner:
             done = subprocess.run(
                 command,
                 cwd=folder,
-                env=self.env | settings | {"SAME_STARTS": log},
+                env=self.env | settings | {"SAME_STARTS": log, "SAME_GIT": str(git_log)},
                 input=stdin if stdin is not None else b"",
                 capture_output=True,
                 timeout=120,
@@ -656,12 +793,15 @@ class Runner:
         starts = collections.Counter(pathlib.Path(log).read_text().split())
         counted = ", ".join(f"{tool} {starts[tool]}" for tool in sorted(starts))
         err = done.stderr.decode(errors="backslashreplace")
+        # the name of the transport that git is allowed is random
+        gits = re.sub(r"none-[0-9a-f]{16}", "none-<random>", git_log.read_text(errors="backslashreplace"))
+        counted = "\n".join(filter(None, (counted, self.normalised(gits, of))))
         return Result(self.normalised(out, of), self.normalised(err, of), status, counted)
 
     def normalised(self, text: str, of: pathlib.Path) -> str:
         """`text` with the paths that differ between runs or sides replaced."""
         text = re.sub(re.escape(str(self.box / "tmp")) + r"[/\\][\w.-]+", "<tmp>", text)
-        for path, name in ((of, "<side>"), (self.box / "tree", "<tree>")):
+        for path, name in ((of, "<side>"), (self.box / "tree", "<tree>"), (self.box / "hist", "<hist>")):
             text = text.replace(str(path), name).replace(path.as_posix(), name)
         return text
 

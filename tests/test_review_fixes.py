@@ -94,7 +94,7 @@ def test_a_rules_file_that_cannot_be_written_is_removed(monkeypatch):
             pass
         raise OSError(28, "No space left on device")
 
-    monkeypatch.setattr(module, "open", failing, raising=False)
+    monkeypatch.setattr(sys.modules["readdef_files"], "open", failing, raising=False)
     monkeypatch.setattr(module.os, "name", "nt")
     assert module.rules_in_a_file(command) == command
     monkeypatch.undo()

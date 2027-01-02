@@ -133,7 +133,9 @@ def test_the_comment_above_is_found_quickly_in_any_text(tmp_path, suffix, code):
     mark = "#" if suffix == "sh" else "//"
     path.write_text(f"{code}\n\n{mark} about\nx\n")
     line = code.count("\n") + 4
-    script = f"import runpy; print(runpy.run_path({str(CORE)!r})['comment_above']({str(path)!r}, {line})[:2])"
+    script = f"import runpy, sys; sys.path.insert(0, {str(CORE.parent)!r}); "
+    script += f"print(runpy.run_path({str(CORE.with_name('readdef_defs.py'))!r})"
+    script += f"['comment_above']({str(path)!r}, {line})[:2])"
     ran = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True, timeout=30, check=True)
     assert ran.stdout == f"({line - 1}, {line - 1})\n"
 

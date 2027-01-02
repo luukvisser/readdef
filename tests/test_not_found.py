@@ -416,8 +416,9 @@ def test_ripgrep_is_killed_when_reading_its_words_is_interrupted(tmp_path, monke
     (tmp_path / "a.py").write_text("x = 1\n")
     module = core()
     # The runs of rg that come first, made before the stand-in takes the place of Popen; both are remembered.
-    module.CALL.rg_before_12()
+    module.CALL.once(module.rg_before_12)()
     module.nested_repositories([str(tmp_path)], None)
+    monkeypatch.setattr(module, "bounded", lambda args, *_: [args])  # the same: its walk is made before
     killed = []
 
     class Rg:

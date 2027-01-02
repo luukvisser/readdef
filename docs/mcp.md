@@ -35,7 +35,8 @@ Several arguments in one call give one result within one size limit.
   `calls` value that is the whole call is a name too, but when a file or folder is called so, it must be an identifier
   (`docs`, not `my-dir` or `a.b`). `./NAME` alone is refused.
 - **`names` with `pattern`:** both are answered, the hits after a `--- pattern ---` line, searched in `locations` and
-  `paths`.
+  `paths`. The hits get only the room that what `names` and `locations` ask for leaves, see the
+  [size of one call](reference.md#size-of-one-call).
 - **`pattern` with `locations` and `paths`:** one call reads and searches: the `locations` are printed, then the hits in
   `paths` after that line. Without `paths`, and without `names`, the `locations` are searched, not printed. A block that
   was printed whole above is not repeated: its hits are lines.
@@ -94,11 +95,11 @@ stderr.
 
 ## Environment variables
 
-Set these for the server or for the command; `READDEF_TIMEOUT_S` and `READDEF_STAY_ALIVE` are read by the server only.
+Set these for the server or for the command; `READDEF_STAY_ALIVE` is read by the server only.
 
 | Variable | Value | What it does |
 |---|---|---|
 | `READDEF_MAX_CHARS` | a positive integer | the [size limit of one call](reference.md#size-of-one-call), 24,000 by default |
 | `READDEF_RANGES` | `0` | experimental, for tests: [refuses ranges](reference.md#messages-and-exit-codes) |
-| `READDEF_TIMEOUT_S` | seconds, above 0 and at most 2,000,000 | the time one call may take, 60 by default |
+| `READDEF_TIMEOUT_S` | seconds, above 0 and at most 2,000,000 | the time one call may take, 60 by default; PCRE2 searches get at most a quarter of it |
 | `READDEF_STAY_ALIVE` | `0` | starts a Python for each call instead of forking a worker |

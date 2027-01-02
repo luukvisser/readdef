@@ -1,8 +1,9 @@
 #!/usr/bin/env -S python3 -I
 """readdef NAME... [PATH...]: print functions, classes, constants and variables, whole and with line numbers.
 
-This starts readdef_core.py, which holds the tool and its documentation and belongs beside this file or beside the
-file that a link to it leads to. As a module, Python keeps its bytecode, when the folder can be written.
+This starts readdef_core.py, which holds the documentation of the tool. It and the other readdef_*.py belong beside
+this file or beside the file that a link to it leads to. As modules, Python keeps their bytecode, when the folder can be
+written.
 """
 
 import io
@@ -14,12 +15,24 @@ import sys
 installed = next((i for i, path in enumerate(sys.path) if path.endswith("-packages")), len(sys.path))
 sys.path.insert(installed, os.path.dirname(os.path.realpath(__file__)))
 try:
-    import readdef_core
-except ModuleNotFoundError as e:
-    if e.name != "readdef_core":
-        raise
+    from readdef_text import check_whole, refusing
+except Exception as e:  # what says what is wrong with the other files is not there itself
+    if isinstance(e, (MemoryError, OSError, RecursionError)):
+        raise  # no damage of the file, and the traceback says what it is
     if isinstance(sys.stdout, io.TextIOWrapper):  # a path that the code page lacks must not end in a traceback
-        sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
-    print(f"readdef: readdef_core.py is missing beside {os.path.realpath(__file__)}; install both files")
+        sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace", newline="\n")
+    missing = isinstance(e, ModuleNotFoundError) and e.name == "readdef_text"
+    state = "missing" if missing else "cut off or damaged"
+    cause = "" if missing else f" ({type(e).__name__}: {e})"
+    print(f"readdef: readdef_text.py is {state} beside {os.path.realpath(__file__)}{cause}; install all files")
     sys.exit(2)
-readdef_core.cli()
+
+
+def command() -> None:
+    import readdef_core  # noqa: PLC0415 - inside what refusing() runs
+
+    check_whole()  # before cli(): a copy of it that is cut off could end without a word
+    readdef_core.cli()
+
+
+refusing(command, os.path.realpath(__file__))

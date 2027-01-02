@@ -194,7 +194,7 @@ def test_a_file_that_vanished_after_the_search_gives_one_line(tmp_path):
 
 @pytest.mark.skipif(sys.platform != "linux", reason="needs RLIMIT_AS bounding the read, verified on Linux")
 def test_a_file_too_large_for_memory_gives_one_line_and_the_other_files_answer(tmp_path):
-    """A read that runs out of memory is a cannot-read line and exit 2, never a traceback."""
+    """A file too large to search in memory is one line, and exit 2 when it is the only file: never a traceback."""
     (tmp_path / "a.py").write_text("def plain():\n    pass\n")
     with open(tmp_path / "big.log", "wb") as f:
         f.truncate(3 << 30)  # sparse: instant to make, 3 GiB to read
@@ -203,7 +203,7 @@ def test_a_file_too_large_for_memory_gives_one_line_and_the_other_files_answer(t
         "soft, hard = resource.getrlimit(resource.RLIMIT_AS)\n"
         "resource.setrlimit(resource.RLIMIT_AS, (2 << 30, hard))"
     )
-    said = "readdef: cannot read big.log: Cannot allocate memory\n"
+    said = "readdef: not searched: big.log: a line over 32 MB\n"
     done = patched(oom, "a.py", "big.log", cwd=tmp_path)
     expected = said + block("a.py", "def plain():\n    pass\n", 1, 2)
     assert (done.returncode, done.stdout, done.stderr) == (0, expected, "")

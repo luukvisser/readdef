@@ -26,7 +26,7 @@ Also found, by name:
   its nearest parent class.
 
 A file without a known suffix is read as its `#!` line says. Suffixes per language: `EXTENSIONS` in
-[`src/readdef_core.py`](../src/readdef_core.py).
+[`src/readdef_source.py`](../src/readdef_source.py).
 
 What is not found is in [limits.md](limits.md); what is printed for each form is in
 [reference.md](reference.md#what-it-finds).

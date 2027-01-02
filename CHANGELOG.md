@@ -24,7 +24,9 @@
 - `REF:path`: a file as it is at a git revision, and `REF:FILE:NAME`. Git runs nothing that the repository's config
   names and fetches nothing. A partial clone is read only with git 2.45 or later, or a security release since 2.39.4
   (2.39.4, 2.40.2, 2.41.1, 2.42.2, 2.43.4, 2.44.1 and later in their series).
-- `-e PATTERN`: the functions around the hits of a regex, long ones in part.
+- `-e PATTERN`: the functions around the hits of a regex, long ones in part. Look-around and backreferences work
+  where `rg` has PCRE2, for at most 10 seconds a call.
+- With no hit, a `-e` pattern that is a name, `\bname\b`, `name\(` or those joined by `|` gets the not-found line of each name.
 - `-e PATTERN --names`: one line per hit, with the name of the definition around it.
 - `--names` prints the code instead when that is shorter and whole, and the hit lines are over 2,000 characters.
 - Of a broad `--names` search, part of the hit lines are printed and the others are counted per file, source first.
@@ -41,8 +43,9 @@
 - Source files come before tests, examples and vendored code.
 - A name with more than 20 definitions gets counts by folder instead of source.
 - A size limit of 24,000 characters per call, set by `READDEF_MAX_CHARS`; the last line says what to read next. Lines
-  asked for by number are kept first, then names in the order asked, and such a line is printed also when its block
-  is not.
+  asked for by number are kept first, then one definition of each name, source before tests, small blocks before large
+  ones, and such a line is printed also when its block is not. Blocks that only a pattern or a caller search found
+  take no room from those asked for, by number, name or file.
 - A name that is not found gets near names, where the word occurs and where it is defined outside the given paths.
 - A likely definition is printed for a name that is not found, such as a misspelled one. A call that asks for names
   alone also prints the only definition of `method` for a `Class.method` that is not there.

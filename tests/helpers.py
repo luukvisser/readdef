@@ -3,6 +3,7 @@ only for what the real one cannot be made to do on demand.
 """
 
 import contextlib
+import importlib
 import io
 import json
 import os
@@ -18,6 +19,7 @@ import types
 from unittest import mock
 
 import pytest
+from stamp import modules
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
 
@@ -26,16 +28,67 @@ READDEF = ROOT / "src" / "readdef"
 
 
 CORE = ROOT / "src" / "readdef_core.py"  # what the start file loads
+# The module files of the core, the start file's first.
+MODULE_FILES = (CORE, *(path for path in modules() if path != CORE))
 # Compiled once: each core() runs it anew, which takes a few milliseconds.
 CORE_CODE = compile(CORE.read_bytes(), str(CORE), "exec")
 
 
+class Core:
+    """A copy of all modules of the core, as one: a name is read from the module that has it, and set or deleted in all
+    that have it; a name that none has is not set. Its modules are those in sys.modules while it is used, so that an
+    import during a call gets them.
+    """
+
+    __slots__ = ("modules",)
+    used = None
+
+    def __init__(self, modules):
+        object.__setattr__(self, "modules", modules)
+        Core.used = self
+
+    @property
+    def __dict__(self):
+        """The names of all modules, as vars() gives them: monkeypatch puts back what it finds here, and deletes what
+        it does not find.
+        """
+        self.use()
+        return {name: value for module in reversed(self.modules.values()) for name, value in vars(module).items()}
+
+    def use(self):
+        if Core.used is not self:
+            sys.modules.update(self.modules)
+            Core.used = self
+
+    def having(self, name):
+        self.use()
+        found = [module for module in self.modules.values() if name in vars(module)]
+        if not found:
+            raise AttributeError(name)
+        return found
+
+    def __getattr__(self, name):
+        return vars(self.having(name)[0])[name]
+
+    def __setattr__(self, name, value):
+        self.use()
+        for module in self.having(name):
+            setattr(module, name, value)
+
+    def __delattr__(self, name):
+        for module in self.having(name):
+            delattr(module, name)
+
+
 def core():
-    """A new module of the core: nothing that one call leaves behind is there for the next."""
+    """A new copy of the core: nothing that one call leaves behind is there for the next."""
+    for path in MODULE_FILES:
+        sys.modules.pop(path.stem, None)
     module = types.ModuleType("readdef_core")
     module.__file__ = str(CORE)
+    sys.modules["readdef_core"] = module
     exec(CORE_CODE, module.__dict__)  # noqa: S102
-    return module
+    return Core({path.stem: importlib.import_module(path.stem) for path in MODULE_FILES})
 
 
 USAGE = (

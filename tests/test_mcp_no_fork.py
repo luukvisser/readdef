@@ -21,6 +21,11 @@ pytestmark = pytest.mark.process
 # shares its output pipes. Both add to a file of their own for as long as they run, until the file `release` is there
 # and for 30 seconds at most.
 SLOW_CORE = """
+import os
+import subprocess
+import sys
+import time
+
 
 def _beat(beats, release):
     for _ in range(600):

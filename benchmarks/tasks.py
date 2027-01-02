@@ -404,7 +404,7 @@ def main():
         help=f"repeat for several; default: {' and '.join(DEFAULT_MODELS)}",
     )
     parser.add_argument("--claude", default="claude", help="the claude program")
-    parser.add_argument("--readdef", default=queries.ROOT / "src", help="the folder with readdef and readdef_core.py")
+    parser.add_argument("--readdef", default=queries.ROOT / "src", help="the folder with readdef and readdef_*.py")
     parser.add_argument("--ast-grep", default="ast-grep", help="the ast-grep program readdef gets")
     parser.add_argument("--rounds", type=int, help="runs per task and side, for every model; writes no result")
     parser.add_argument("--tasks", type=pathlib.Path, default=TASKS, help="the task file; default: tasks.json")

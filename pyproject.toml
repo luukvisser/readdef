@@ -50,7 +50,15 @@ dev = ["pytest==9.2.0", "pytest-xdist==3.9.0", "ruff==0.17.8", "ty==1.5.0"]
 
 [tool.hatch.build.targets.wheel]
 # Modules at the top level, so that a command starts without a package to load.
-only-include = ["src/readdef_core.py", "src/readdef_mcp.py", "src/readdef_start.py"]
+only-include = [
+    "src/readdef_args.py", "src/readdef_astgrep.py", "src/readdef_blocks.py", "src/readdef_callers.py",
+    "src/readdef_compare.py", "src/readdef_conditions.py", "src/readdef_core.py", "src/readdef_defs.py",
+    "src/readdef_diff.py", "src/readdef_files.py", "src/readdef_find.py", "src/readdef_git.py",
+    "src/readdef_limit.py", "src/readdef_lines.py", "src/readdef_lookup.py", "src/readdef_markdown.py",
+    "src/readdef_mcp.py", "src/readdef_missing.py", "src/readdef_outline.py", "src/readdef_pattern.py",
+    "src/readdef_plugins.py", "src/readdef_revs.py", "src/readdef_rules.py", "src/readdef_source.py",
+    "src/readdef_start.py", "src/readdef_state.py", "src/readdef_text.py",
+]
 sources = ["src"]
 
 [tool.hatch.build.targets.sdist]
@@ -61,7 +69,7 @@ include = [
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
-pythonpath = ["tests", "benchmarks"]
+pythonpath = ["tests", "benchmarks", "src"]
 addopts = "-q -p no:cacheprovider"
 markers = ["process: tests of the process itself, as of its signals, the server and the installed commands"]
 

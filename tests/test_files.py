@@ -7,8 +7,8 @@ import sys
 
 import pytest
 from helpers import (
-    CORE,
     DEFINITION,
+    MODULE_FILES,
     NO_FOLDER,
     READDEF,
     answer,
@@ -123,8 +123,8 @@ def install(folder, how):
     if how == "link":
         (folder / "readdef").symlink_to(READDEF)
     else:
-        shutil.copy(READDEF, folder)
-        shutil.copy(CORE, folder)
+        for path in (READDEF, *MODULE_FILES):
+            shutil.copy(path, folder)
     return folder / "readdef"
 
 
@@ -176,7 +176,7 @@ def test_the_start_file_without_its_module_says_so(tmp_path):
         check=False,
         timeout=60,
     )
-    assert done.returncode == 2 and b"readdef_core.py is missing beside" in done.stdout, done.stderr
+    assert done.returncode == 2 and b"readdef_text.py is missing beside" in done.stdout, done.stderr
 
 
 # The defaults of a Windows pipe: cp1252 and CRLF for what is written, cp1252 for a file opened without an encoding.

@@ -148,7 +148,8 @@ container it is in.
   the size limit or is cut before it, is printed with up to 40 lines on each side, after the blocks and before an outline
   or pattern hits of the same MCP call. The line itself is whole unless the limit requires a cut. Long lines around it,
   or little room, give fewer, and lines that still do not fit are named to read next. These lines take no room from a block that fits
-  whole without them: beside such blocks they get what is left, see [the size of one call](#size-of-one-call).
+  whole without them: beside such blocks they get what is left, and beside a block that is cut, what is left less an
+  eighth of the limit for that one. See [the size of one call](#size-of-one-call).
 - A definition too long for the call that only a line asks for is not cut before that line: the lines around it are
   printed instead of its start.
 - With `--code`, a comment line stands for the nearest line of code in its definition.
@@ -211,11 +212,27 @@ in a language that is not covered and where ast-grep cannot read the file. `--co
 
 `readdef -e PATTERN [PATH...] [FILE:A-B...]` prints the innermost function or method around each line that `PATTERN`
 finds: ripgrep's regex, case-sensitive, taken as it is also when it starts with `-`. Names do not go with `-e`.
+A pattern with look-around or a backreference is searched with ripgrep's PCRE2 engine (`rg -P`), where `rg` has it.
+It reads some things otherwise, so that with look-around or a backreference these are refused: a line break (`\n` in
+any spelling, also a class that holds nothing else), `\v` and `\R` (outside a negative look-around; a negated class
+is never taken as one), `\<`, `\>`, `\b{...}`, and a class with a class in it, `&&`, `--` or `~~`.
+The CR of a CRLF line end belongs to the line end: what matches it along with other characters does not match it,
+such as `.`, `\s`, `\W`, `\D`, `\p{Cc}` or a negated class. `\r`, and a class of line breaks such as `[\r\n]`, do.
+With a part that names the CR, a CRLF line is searched both with and without it, so that `a(?!\r)` also finds the
+lines that end in `a` and CR LF.
+A POSIX class such as `[[:alpha:]]` holds ASCII characters only, as without look-around. A possessive quantifier, such
+as `a++`, is refused there.
+PCRE2 also differs where readdef does not refuse: `\w`, `\W` and `\b` for some Unicode characters, such as combining
+marks and superscripts; a space inside a class under `(?x)`; and `$` and `^` at a CR that no LF follows.
+The PCRE2 searches of a call get 10 seconds together, or a quarter of `READDEF_TIMEOUT_S` when that is less. One line
+counts the files not searched when the time ran out. When PCRE2 gives up on a file, ripgrep's line on it is quoted, and
+the hits found in it before that are printed. With no hit, the line then says
+`readdef: no hit in the files searched: PATTERN`, as it does for other files that could not be searched.
 
 - `FILE:A-B` (also `FILE:LINE`) counts only the hits in those lines, unless `FILE` is also given whole. When all hits of
   a file lie outside them, one line says how many there are.
-- With no hit at all, each plain name in the pattern that has no definition gets the not-found line of a name lookup,
-  with near names.
+- With no hit at all and a `PATTERN` that is a name, also with `\b` around it or `\(` after it, or such names joined
+  by `|`, each name without a definition gets the not-found line of a name lookup, with near names. Any other pattern gets the no-hit line alone.
 - Binary files in folders are passed over.
 - Source files print first, then documentation files (`.md`, `.rst`, `.txt`, `.adoc`), then tests and the others that
   are [put last](#source-files-first); within each, by file and line.
@@ -454,14 +471,27 @@ more than 30,000 by its first 2 KB and a file path. So give several big calls as
 
 - The block that crosses 24,000 is finished, and lines around lines asked for are added after whole blocks, when the
   output then stays within 29,000. The outline of a folder or a glob stays within 24,000.
-- `READDEF_MAX_CHARS` sets another limit, a positive integer in characters, not bytes. Anything else is bad use. A
-  limit that you set is passed, from about 1,000 up, only by a line that names lines to read next.
+- `READDEF_MAX_CHARS` sets another limit, a positive integer in characters, not bytes. Anything else is bad use. Below
+  about 3,000 the lines that name and describe what is left out can pass it, with many arguments by some hundreds of
+  characters.
 - Longer output keeps whole blocks while they fit, and the last line names the others as arguments for the next call:
-  `readdef: over 24000 characters; not printed, read next: src/a.c:10-90 src/b.c:5-300`.
+  `readdef: over 24000 characters; not printed, read next: src/a.c:10-90 src/b.c:5-300`. Where there is room, it also
+  gives the names asked for of which nothing is printed: `not printed: load, save; read next: ...`.
 - When no block fits, or less than an eighth of the limit would be used, the highest-ranked block that does not fit is
   cut at the end of a line: its header gives the lines printed, and the last line names the rest as `FILE:A-B`.
-- Messages and hit lines are kept before blocks. Among blocks, lines given by number are kept first, then names in the
-  order asked, then the other blocks; the lines that finish a function begun in a range come after all of these.
+- A block that no line number, name or file asked for, such as one around a hit of `pattern` beside names, takes no
+  room from one that was asked for, also not to name its place: the last line then names those places only as far as
+  there is room, at least one when it names nothing else, and counts the others. The hit lines of `pattern` beside names
+  get only what the blocks asked for leave, and are counted per file when that is nothing. When a block that was asked
+  for does not fit, no other one is printed while at least an eighth of the limit is left, and the one asked for is cut
+  into that room.
+- Messages and hit lines are kept before blocks. Among blocks, lines given by number are kept first, then names, then
+  the other blocks; the lines that finish a function begun in a range come after all of these. Of the names, each gets
+  its first definition, in a source file where it has one, before any gets a further one. Then source comes before
+  tests, also tests that a glob names, and then blocks of at most a tenth of the limit take their room before larger
+  ones, otherwise in the order asked. Of what is left after lines given by number, the first block of the first
+  argument keeps its place; of a comma list, that is the first one in the output, in source where there is one. The
+  output keeps its order.
   What a range leaves of the definition around a line asked for is not a line given by number: it is printed after the
   others, and the line gets the lines around it when that is left out.
 - The limit changes no exit code.
@@ -515,8 +545,14 @@ Some spellings work but are not in the usage text: `--grep`, `--around` and `--c
 - A file or folder that was not looked into gets `readdef: not searched: PATH` with the reason: not valid UTF-8, no
   permission, too large (over 3,000,000 bytes and 200,000 lines or more), a type that is not covered, or a crash of
   ast-grep. A line of an ignore file that ripgrep cannot read is skipped, with a line that says so.
+- A text search takes a line whole into memory. A file with a line over 32 MB is therefore not searched or printed
+  whole: one `readdef: not searched: PATH: a line over 32 MB` says so. `FILE:LINE` and `FILE:A-B` still read it.
+- Memory can still run out on a shorter line with millions of matches, on a huge ignore file of one line, and on
+  `FILE:LINE` in a file with a line over 32 MB.
 - A path that starts with `-` or `#` is spelled `./PATH`, and suggested commands are shell-quoted, so that output pastes
-  back as arguments. In messages, control characters in a path are escaped as `$'...'`. Source lines are
+  back as arguments. In messages, control characters in a path are escaped as `$'...'`. A line that quotes ripgrep has them escaped as
+  `\t` or `\x1b`; a name with a line break gives several such lines, each with its own `readdef:` prefix, and at most 50
+  lines of a run of ripgrep are quoted, then one counts the rest. Source lines are
   [printed as they are](limits.md#every-language).
 - `READDEF_RANGES=0` (experimental, for tests) refuses a range: one line gives the command to use instead, and the exit
   code is 2.
